@@ -146,7 +146,13 @@ function step(k, dx0 = 0) {
     card.style.transition = 'none'; card.style.transform = `translateX(${k * W2}px)`; card.offsetWidth;
     card.style.transition = EASE; card.style.transform = ''; card.style.opacity = ''; setTimeout(() => { sliding = false; }, 210); }, 200); }
 $('#prev').onclick = e => { e.stopPropagation(); step(-1); }; $('#next').onclick = e => { e.stopPropagation(); step(1); };
-addEventListener('keydown', e => { if (!sel || /INPUT|SELECT|TEXTAREA/.test(e.target.tagName)) return; if (e.key === 'ArrowLeft') step(-1); if (e.key === 'ArrowRight') step(1); });
+// keys (Kevin 2026-12-08): left/right = previous/next event (from the "|" when none is open, or from a site card), Escape closes the open card
+addEventListener('keydown', e => { if (extTab || e.metaKey || e.ctrlKey || e.altKey || /INPUT|SELECT|TEXTAREA/.test(e.target.tagName) || (e.target.closest && e.target.closest('#list'))) return;
+  if (e.key === 'Escape') { if ($('#card').classList.contains('show')) { e.preventDefault(); clearSel(); lastKey = ''; updatePins(true); } return; }
+  if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return; const k = e.key === 'ArrowLeft' ? -1 : 1; e.preventDefault();
+  if (sel && list.includes(sel) && $('#card').classList.contains('show')) return step(k);
+  const ref = sel && sel.y != null && list.includes(sel) ? sel.y : mode === 'hist' ? window.ccHistYear : TNOW, L = list.filter(d => d.y != null).sort((a, b) => a.y - b.y); if (!L.length) return;
+  const d = k < 0 ? [...L].reverse().find(d => d.y <= ref) || L[0] : L.find(d => d.y > ref) || L[L.length - 1]; select(d); fly(d); });
 { let sx = null, sy = 0, dx = 0, horiz = null; // touch events on phones (iOS cancels pointer streams inside the app's frame), pointer events for a mouse
   card.style.touchAction = 'pan-y';
   const down = (x, y, t) => { if (t.closest('a,button,select') || sliding) return false; sx = x; sy = y; dx = 0; horiz = null; return true; };

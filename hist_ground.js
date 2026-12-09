@@ -39,29 +39,36 @@ async function build() {
   const tT = new THREE.Texture(typIm); tT.flipY = false; tT.needsUpdate = true;
   const eT = new THREE.Texture(eIm); eT.flipY = false; eT.magFilter = eT.minFilter = THREE.NearestFilter; eT.generateMipmaps = false; eT.premultiplyAlpha = false; eT.needsUpdate = true; // map1900: land state codes
   const lT = new THREE.Texture(tlIm); lT.flipY = false; lT.colorSpace = THREE.SRGBColorSpace; lT.anisotropy = 8; lT.needsUpdate = true;
-  // aerial photo mosaics, one grey image per decade (0 = no photo), packed into two RGBA textures: decades 0-3 and 4-6
-  const aw = big ? 8000 : 4096, ah = big ? 4300 : 2202, PA = new Uint8Array(aw * ah * 4), PB = new Uint8Array(aw * ah * 4), aerY = { value: Array(8).fill(9999) };
-  for (const d of aer) { const im = await bmp(`aer_${d.d}${big ? '_10m' : ''}.webp`); const p = px(im); const P = d.ch < 4 ? PA : PB, o = d.ch % 4;   // one at a time (memory)
+  // aerial photo mosaics: grey decades packed one per channel into two RGBA textures (0 = no photo); colour NAIP decades as their own textures
+  const aw = 4096, ah = 2202, PA = new Uint8Array(aw * ah * 4), PB = new Uint8Array(aw * ah * 4), aerY = { value: Array(8).fill(9999) };
+  for (const d of aer.filter(d => d.kind === 'grey')) { const im = await bmp(`aer_${d.d}.webp`); const p = px(im); const P = d.ch < 4 ? PA : PB, o = d.ch % 4;   // one at a time (memory)
     for (let i = 0, n = aw * ah; i < n; i++) P[i * 4 + o] = p[i * 4]; aerY.value[d.ch] = d.y; im.close && im.close(); }
   const dTex = P => { const t = new THREE.DataTexture(P, aw, ah, THREE.RGBAFormat); t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearMipmapLinearFilter; t.generateMipmaps = true; t.anisotropy = 8; t.needsUpdate = true; return t; };
   const nT = dTex(PA), bT = dTex(PB);
+  const col = aer.filter(d => d.kind === 'colour').slice(0, 3), colY = { value: [9999, 9999, 9999] }, colT = [];
+  for (let k = 0; k < 3; k++) { const d = col[k]; let t;
+    if (d) { t = new THREE.Texture(await bmp(d.file || `aer_${d.d}_c.webp`)); t.flipY = false; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; t.needsUpdate = true; colY.value[k] = d.y; }
+    else t = new THREE.DataTexture(new Uint8Array(4), 1, 1);
+    colT.push({ value: t }); }
   const nsT = new THREE.Texture(nsIm); nsT.flipY = false; nsT.needsUpdate = true;
   const yearU = { value: -1e5 };
   const m = new THREE.MeshStandardMaterial({ map: gT, alphaMap: top.material.alphaMap, alphaTest: 0.5, roughness: 1, metalness: 0, side: THREE.DoubleSide });
   m.onBeforeCompile = s => { s.uniforms.shadeT = { value: sT }; s.uniforms.detT = { value: dT }; s.uniforms.typT = { value: tT }; s.uniforms.waterTint = { value: new THREE.Color(0x3a7f9c) }; // same tint and opacity as the page's bay water
-    Object.assign(s.uniforms, { eraT: { value: eT }, tileT: { value: lT }, nowT: { value: nT }, aerB: { value: bT }, nowShT: { value: nsT }, uYear: yearU, uAerY: aerY });
+    Object.assign(s.uniforms, { eraT: { value: eT }, tileT: { value: lT }, nowT: { value: nT }, aerB: { value: bT }, nowShT: { value: nsT }, uYear: yearU, uAerY: aerY, uColY: colY, col0: colT[0], col1: colT[1], col2: colT[2] });
     s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nattribute vec3 normal0; attribute float dz; uniform sampler2D eraT; uniform float uYear; float preCol;')
       .replace('#include <beginnormal_vertex>', 'float m19 = floor(texture2D(eraT, vMapUv).r * 255.0 + 0.5); preCol = (uYear < 1896.0 || ((m19 < 0.5 || m19 > 254.5) && uYear < 1940.0)) ? 1.0 : 0.0;\nvec3 objectNormal = normalize(mix(normal, normal0, preCol));\n#ifdef USE_TANGENT\nvec3 objectTangent = vec3(tangent.xyz);\n#endif')
       .replace('#include <begin_vertex>', 'vec3 transformed = vec3(position); transformed.y += dz * preCol;');
-    s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nuniform sampler2D shadeT, detT, typT, eraT, tileT, nowT, aerB, nowShT; uniform vec3 waterTint; uniform float uYear; uniform float uAerY[8];')
+    s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nuniform sampler2D shadeT, detT, typT, eraT, tileT, nowT, aerB, nowShT, col0, col1, col2; uniform vec3 waterTint; uniform float uYear; uniform float uAerY[8]; uniform float uColY[3];')
       .replace('#include <map_fragment>', '#include <map_fragment>\nfloat bay = clamp((0.75 - sampledDiffuseColor.a) * 4.0, 0.0, 1.0); float river = clamp(1.0 - abs(sampledDiffuseColor.a - 0.784) * 8.0, 0.0, 1.0) * (1.0 - bay); diffuseColor.a = opacity;\ndiffuseColor.rgb *= mix(texture2D(shadeT, vMapUv).r * 1.4, 1.0, bay * 0.7);\ndiffuseColor.rgb = mix(diffuseColor.rgb, waterTint, bay * 0.55) * (1.0 - 0.45 * river); // creeks: painted dark in the picture, darker still here\nvec2 wp = vMapUv * vec2(62.5, 33.59); vec4 g1 = texture2D(detT, wp), g2 = texture2D(detT, mat2(0.8, -0.6, 0.6, 0.8) * wp * 0.61 + vec2(0.37, 0.21));\nfloat grain = dot(texture2D(typT, vMapUv).rgb, (g1.rgb + g2.rgb) - 1.0);\ndiffuseColor.rgb *= 1.0 + grain * 0.6 * (1.0 - bay) * (1.0 - river);\n' +
         // land use at the dial year: e = (first change year, uses, second change year, year today's use is reached), years as year-1769, 255 = never
         'float st = 0.0; if (uYear >= 1896.0) { float m19 = floor(texture2D(eraT, vMapUv).r * 255.0 + 0.5); if (m19 < 254.5) st = m19; }\n' +
         // latest decade photo at or before the dial year that covers this cell
         'vec4 pa = texture2D(nowT, vMapUv), pb = texture2D(aerB, vMapUv); float ph = 0.0;\n' +
         'if (uYear >= uAerY[0] && pa.r > 0.03) ph = pa.r; if (uYear >= uAerY[1] && pa.g > 0.03) ph = pa.g; if (uYear >= uAerY[2] && pa.b > 0.03) ph = pa.b; if (uYear >= uAerY[3] && pa.a > 0.03) ph = pa.a;\n' +
-        'if (uYear >= uAerY[4] && pb.r > 0.03) ph = pb.r; if (uYear >= uAerY[5] && pb.g > 0.03) ph = pb.g; if (uYear >= uAerY[6] && pb.b > 0.03) ph = pb.b;\n' +
-        'if (ph > 0.0) { diffuseColor.rgb = vec3(pow(ph, 2.2) * 1.3); bay = 0.0; river = 0.0; }\n' +
+        'if (uYear >= uAerY[4] && pb.r > 0.03) ph = pb.r; if (uYear >= uAerY[5] && pb.g > 0.03) ph = pb.g; if (uYear >= uAerY[6] && pb.b > 0.03) ph = pb.b; if (uYear >= uAerY[7] && pb.a > 0.03) ph = pb.a;\n' +
+        'vec3 pc = vec3(-1.0); if (uYear >= uColY[0]) pc = texture2D(col0, vMapUv).rgb; if (uYear >= uColY[1]) pc = texture2D(col1, vMapUv).rgb; if (uYear >= uColY[2]) pc = texture2D(col2, vMapUv).rgb;\n' +
+        'if (pc.r >= 0.0) { diffuseColor.rgb = pc * 1.15; bay = 0.0; river = 0.0; }\n' +
+        'else if (ph > 0.0) { diffuseColor.rgb = vec3(pow(ph, 2.2) * 1.1); bay = 0.0; river = 0.0; }\n' +
         'else if (st > 0.5) { float shN = texture2D(nowShT, vMapUv).r * 1.4; vec3 c;\n' +
         '  if (abs(st - 4.0) < 0.5) c = waterTint * 0.55;\n' +
         '  else { float k = abs(st - 2.0) < 0.5 ? 1.0 : 0.0; vec2 q = abs(mod(vMapUv * vec2(62.5, 33.59), 2.0) - 1.0) * 0.98 + 0.01;\n' +

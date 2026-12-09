@@ -471,7 +471,19 @@ function drawShapes() {
       for (let k = 0; k < 14 && placed.some(b => ly < b[1] + b[3] && b[1] < ly + bh && Math.abs(b[0] - lx) < b[2] + tw2); k++) ly += lh; placed.push([lx, ly, tw2, bh]); // no overlapping labels
       g2.fillStyle = sh.kind === 'city' ? '#fff' : st.s; lines.forEach((l, i) => { g2.strokeText(l, lx, ly + i * lh); g2.fillText(l, lx, ly + i * lh); }); });
   }
+  if (open && sel.counts) drawCounts(sel.counts, cam, v, w, h, labels, placed);
   g2.globalAlpha = 1; labels.forEach(f => f());
+}
+// people counted per community (Kevin 2026-12-08): a circle on the ground, area proportional to the count, at the middle of each community
+function drawCounts(C, cam, v, w, h, labels, placed) {
+  for (const c of C) { const R = 95 * Math.sqrt(c.n), [cx, cz] = c.xz; c.ring = c.ring || Array.from({ length: 33 }, (_, i) => { const a = i / 32 * Math.PI * 2, x = cx + R * Math.cos(a), z = cz + R * Math.sin(a); return [x, ground(x, z) + 20, z]; });
+    g2.beginPath(); let ok = true, top = null;
+    for (const [x, y, z] of c.ring) { v.set(x, y, z).project(cam); if (v.z > 1 || v.z < -1) { ok = false; break; } const sx = (v.x + 1) / 2 * w, sy = (1 - v.y) / 2 * h; g2.lineTo(sx, sy); if (!top || sy < top[1]) top = [sx, sy]; }
+    if (!ok) continue; g2.closePath(); g2.fillStyle = 'rgba(200,68,58,.5)'; g2.fill(); g2.lineWidth = LW * 3.5; g2.strokeStyle = 'rgba(0,0,0,.45)'; g2.stroke(); g2.lineWidth = LW * 1.6; g2.strokeStyle = '#ff8a7a'; g2.stroke();
+    labels.push(() => { g2.font = (PHONE ? '600 10px' : '600 12px') + ' system-ui, -apple-system, Segoe UI, sans-serif'; g2.textAlign = 'center'; g2.lineWidth = LW * 3; g2.strokeStyle = 'rgba(0,0,0,.7)';
+      const t = c.label + ' ' + c.txt, tw = g2.measureText(t).width / 2 + 4, lx = Math.min(Math.max(top[0], tw), w - tw); let ly = Math.max(top[1] - 6, 14);
+      for (let k = 0; k < 8 && placed.some(b => ly - 12 < b[1] + b[3] && b[1] < ly + 2 && Math.abs(b[0] - lx) < b[2] + tw); k++) ly -= 13; placed.push([lx, ly - 12, tw, 14]);
+      if (lx < 0 || lx > w || ly < 0 || ly > h) return; g2.fillStyle = '#ffd0c8'; g2.strokeText(t, lx, ly); g2.fillText(t, lx, ly); }); }
 }
 const pinsEl = $('#pins'); let pinEls = new Map();
 function below(c) { const p = c.position; return p.y < Math.max(ground(p.x, p.z), 0) + 5; }

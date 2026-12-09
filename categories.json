@@ -1,0 +1,221 @@
+{
+ "_note": "News tab interest categories. Kevin 2026-12-07 list (industry, commerce, retail, education, public transportation, power, sanitation, population, urban density) plus the issues Contra Costa voters rank highest in the EMC Research Jan 2025 Bay Area voter poll (600 Contra Costa voters): affordable housing, drugs/crime, homelessness. Order: voters' top issues first. A story's categories: tags[id], else its 'cats' field, else topics[topic]. Colours (Kevin 2026-12-07: education purple, transit blue, industry yellow, disasters red, environment green, health care magenta): a story's dot takes the colour of its first category, or of the selected topic. Roads, bridges and tolls are part of Transportation (transit blue), Kevin 2026-12-07. Immigration is white like crime and justice (Kevin 2026-12-07). Housing is barn red and fire/disasters bright orange (Kevin 2026-12-07). Mass surveillance is light pink (Kevin 2026-12-09).",
+ "categories": [
+  [
+   "housing",
+   "Housing and homelessness",
+   "#c8443a"
+  ],
+  [
+   "safety",
+   "Crime and justice",
+   "#ffffff"
+  ],
+  [
+   "cost",
+   "Cost of living and taxes",
+   "#2ed3c6"
+  ],
+  [
+   "transit",
+   "Transportation",
+   "#3d9bff"
+  ],
+  [
+   "industry",
+   "Industry",
+   "#ffd23f"
+  ],
+  [
+   "commerce",
+   "Commerce and retail",
+   "#d79b5e"
+  ],
+  [
+   "power",
+   "Power and energy",
+   "#f9f871"
+  ],
+  [
+   "sanitation",
+   "Sanitation and water",
+   "#5ee7ff"
+  ],
+  [
+   "education",
+   "Education",
+   "#b37dff"
+  ],
+  [
+   "growth",
+   "Population and density",
+   "#e3c08d"
+  ],
+  [
+   "health",
+   "Health care",
+   "#ff3df0"
+  ],
+  [
+   "environment",
+   "Pollution and environment",
+   "#3ddc84"
+  ],
+  [
+   "surveillance",
+   "Mass surveillance",
+   "#ff9ec4"
+  ],
+  [
+   "immigration",
+   "Immigration",
+   "#ffffff"
+  ],
+  [
+   "disasters",
+   "Fire and disasters",
+   "#ff7a1a"
+  ],
+  [
+   "government",
+   "Government and budget",
+   "#9aa3ad"
+  ]
+ ],
+ "tags": {
+  "mrc-settlement-2026": [
+   "industry",
+   "environment"
+  ],
+  "antioch-pd-doj-2026": [
+   "safety"
+  ],
+  "oakley-datacenter-2026": [
+   "industry",
+   "power",
+   "growth"
+  ],
+  "delta-diablo-spill-2026": [
+   "sanitation",
+   "environment"
+  ],
+  "oakley-dc-moratorium-2026": [
+   "power",
+   "industry"
+  ],
+  "county-budget-2026": [
+   "government",
+   "cost",
+   "health"
+  ],
+  "cnws-2026": [
+   "housing",
+   "growth"
+  ],
+  "measure-a-ull-2026": [
+   "growth"
+  ],
+  "measure-b-2026": [
+   "cost",
+   "health"
+  ],
+  "homeless-count-2026": [
+   "housing"
+  ],
+  "bart-budget-2026": [
+   "transit"
+  ],
+  "pittsburg-datacenter-2026": [
+   "power",
+   "industry"
+  ],
+  "brentwood-datacenter-ban-2026": [
+   "power",
+   "industry"
+  ],
+  "deer-fire-2026": [
+   "disasters"
+  ],
+  "ice-noncooperation-2026": [
+   "immigration",
+   "government"
+  ],
+  "thorpe-doj-2026": [
+   "government",
+   "safety"
+  ],
+  "ice-concord-homedepot-2026": [
+   "immigration"
+  ],
+  "martinez-oversight-2026": [
+   "industry",
+   "environment"
+  ],
+  "flare-plans-2026": [
+   "industry",
+   "environment"
+  ],
+  "rtm-2026": [
+   "transit",
+   "cost"
+  ]
+ },
+ "topics": {
+  "Air and refineries": [
+   "industry",
+   "environment"
+  ],
+  "Courts and justice reform": [
+   "safety"
+  ],
+  "Land use and energy": [
+   "power",
+   "growth"
+  ],
+  "Water and pollution": [
+   "sanitation",
+   "environment"
+  ],
+  "Taxes and budget": [
+   "government",
+   "cost"
+  ],
+  "Land use and sprawl": [
+   "growth"
+  ],
+  "Housing and homelessness": [
+   "housing"
+  ],
+  "Transit": [
+   "transit"
+  ],
+  "Fire and disaster readiness": [
+   "disasters"
+  ],
+  "Immigration": [
+   "immigration"
+  ],
+  "Government and ethics": [
+   "government"
+  ],
+  "Education": [
+   "education"
+  ],
+  "Business and jobs": [
+   "commerce"
+  ],
+  "Roads and traffic": [
+   "transit"
+  ],
+  "Health": [
+   "health"
+  ],
+  "Crime and public safety": [
+   "safety"
+  ],
+  "Surveillance": [
+   "surveillance",
+   "safety"
+  ]
+ }
+}

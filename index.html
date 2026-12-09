@@ -1,0 +1,518 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Contra Costa cutout</title>
+<style>
+/* VOICE: quiet museum diorama
+   IDEA: a cut block of the county on a plinth of air
+   PICTURE: the block itself, nothing else
+   COLOUR and TYPE: deep slate studio ground, no type
+   LAYOUT: full-bleed canvas */
+html,body{margin:0;height:100%;overflow:hidden;background:radial-gradient(ellipse at 50% 35%,#3a4550 0%,#1b2127 60%,#101418 100%)}
+canvas{display:block;width:100%;height:100%;touch-action:none}
+#load{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);width:160px;height:3px;background:#ffffff22;border-radius:2px;overflow:hidden}
+#pick{position:fixed;left:16px;bottom:16px;font:13px/1.3 system-ui,-apple-system,sans-serif;color:#e8edf1}
+#btn,#nb{font:inherit;color:inherit;background:#0e1317cc;border:1px solid #ffffff2e;border-radius:8px;padding:10px 14px;min-height:40px;cursor:pointer;backdrop-filter:blur(6px)}
+#btn:focus-visible,#nb:focus-visible,#list li:focus-visible{outline:2px solid #9cc3e0;outline-offset:2px}
+#btn.busy,#nb.busy{opacity:.6}
+#list{position:absolute;left:0;bottom:48px;margin:0;padding:6px;list-style:none;background:#0e1317ee;border:1px solid #ffffff2e;border-radius:8px;max-height:70vh;overflow:auto;white-space:nowrap}
+#list li{padding:9px 12px;border-radius:5px;cursor:pointer}
+#list li:hover{background:#ffffff1a}#list li[aria-selected=true]{background:#ffffff2e}
+#attr{position:fixed;right:10px;bottom:8px;font:11px/1.3 system-ui,-apple-system,sans-serif;color:#e8edf1cc;max-width:60vw;text-align:right;pointer-events:none}
+#load i{display:block;height:100%;width:0;background:#cfd8df;transition:width .2s}
+</style>
+</head>
+<body>
+<div id="attr" hidden></div>
+<div id="load"><i id="loadbar"></i></div>
+<div id="pick"><button id="btn" type="button" aria-haspopup="listbox" aria-expanded="false"></button> <button id="nb" type="button" aria-pressed="false" hidden></button><ul id="list" role="listbox" hidden></ul></div>
+<script type="module">
+import * as THREE from './three.module.js';
+import { OrbitControls } from './OrbitControls.js';
+import { setupTiles } from './tiles.js';
+const lod = () => import('./lod.js'); // 3D Tiles / Google mesh code, only fetched when a site has t3d/ or Google is picked
+{
+// detail follows the view on every device: a light overview surface (60 m mesh, 4096 px pictures) is always there,
+// and zoom tiles (tiles.js) add sharper ground and pictures only where the camera is close enough for a screen to show them
+const Q = new URLSearchParams(location.search);
+const P = 'lite/';
+// phones and tablets (touch screen, small side under 900 px): much less memory, or iOS Safari kills the page
+const PHONE = matchMedia('(pointer: coarse)').matches && Math.min(screen.width, screen.height) < 900;
+const bar = document.getElementById('loadbar');
+let done = 0; const tick = () => { done++; bar.style.width = Math.min(100, done / 10 * 100) + '%'; };
+const bitmap = async u => { const b = await (await fetch(u)).blob(); const im = await createImageBitmap(b, { colorSpaceConversion: 'none', premultiplyAlpha: 'none' }); tick(); return im; };
+const pixels = im => { const c = document.createElement('canvas'); c.width = im.width; c.height = im.height; const x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(im, 0, 0); return x.getImageData(0, 0, im.width, im.height).data; };
+const tex = (im, srgb) => { const t = new THREE.Texture(im); t.flipY = true; if (srgb) t.colorSpace = THREE.SRGBColorSpace; t.needsUpdate = true; return t; };
+
+const IMG = [
+  ['l1972', 'Landsat 1 · Oct 1972'], ['l1986', 'Landsat 5 · May 1986'], ['l1993', 'Landsat 5 · Jun 1993'],
+  ['l2000', 'Landsat 7 · Apr 2000'], ['l2010', 'Landsat 5 · Apr 2010'], ['l2015', 'Landsat 8 · Aug 2015'],
+  ['s2017', 'Sentinel-2 · Sep 2017'], ['wc2021', 'Sentinel-2 · 2021'], ['s2025spring', 'Sentinel-2 · Mar 2025'],
+  ['s2025summer', 'Sentinel-2 · Aug 2025']];
+let cur = 9, nb = false; const NB = new Set(['s2017', 's2025spring', 's2025summer']);
+const file = (i, b) => IMG[i][0] === 'zoom' ? P + 'img_naip.jpg' : IMG[i][0] === 'seasons' ? P + 'img_m01.jpg' : P + 'img_' + IMG[i][0] + (b && NB.has(IMG[i][0]) ? '_nb' : '') + '.jpg';
+// first load only what the model needs plus a small photo; the full photo, shading and relief pictures follow once it shows (lateLoad)
+const [meta, hIm, cIm, satIm0, maskIm0, wallIm0, stratBuf, lut, sIm, wIm0, wcIm] = await Promise.all([
+  fetch(P + 'meta.json').then(r => r.json()).then(j => { tick(); return j; }),
+  bitmap(P + 'height.png'), bitmap(P + 'cells.png'), bitmap(P + 'img_naip_s.jpg').catch(() => bitmap(file(cur, false))), bitmap(PHONE ? P + 'mask.png' : 'mask.png').catch(() => bitmap(P + 'mask.png')), bitmap('zone.png'), bitmap('strat.png'), fetch('lut.json').then(r => r.json()), bitmap(P + 'surface.png'), bitmap(PHONE ? P + 'water.png' : 'water.png').catch(() => bitmap(P + 'water.png')), bitmap(P + 'wcells.png')]);
+// Fit pictures to what the device's WebGL can hold: never over its largest texture side, and on phones 4096 for the
+// county pictures and 2048 for the relief and shade pictures (iOS Safari drops the GL context when memory runs out).
+const MAXT = (() => { try { const g = document.createElement('canvas').getContext('webgl2'); const v = g.getParameter(g.MAX_TEXTURE_SIZE); const l = g.getExtension('WEBGL_lose_context'); if (l) l.loseContext(); return v || 4096; } catch (e) { return 4096; } })();
+const shrink = async (im, w, h, smooth = true) => { w = Math.min(w, im.width); h = Math.min(h, im.height); if (w === im.width && h === im.height) return im;
+  const c = document.createElement('canvas'); c.width = w; c.height = h; const x = c.getContext('2d'); x.imageSmoothingEnabled = smooth; x.drawImage(im, 0, 0, w, h); if (im.close) im.close();
+  return createImageBitmap(c, { colorSpaceConversion: 'none', premultiplyAlpha: 'none' }); };
+const PIC = Math.min(MAXT, PHONE ? 2048 : 8192), MASK = Math.min(MAXT, PHONE ? 4096 : 16384);
+const fitPic = im => shrink(im, PIC, Math.round(im.height * Math.min(1, PIC / im.width)));
+const fitMask = im => shrink(im, MASK, Math.round(im.height * Math.min(1, MASK / im.width)));
+const [satIm, maskIm, wIm, wallIm] = await Promise.all([fitMask(satIm0), fitMask(maskIm0), fitMask(wIm0), shrink(wallIm0, MAXT, wallIm0.height, false)]);
+// flipY on ImageBitmap is ignored by WebGL, so build flipped bitmaps for textures
+const flip = async im => createImageBitmap(im, { imageOrientation: 'flipY', colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
+const [satF, maskF, wallF] = await Promise.all([flip(satIm), flip(maskIm), flip(wallIm)]);
+
+const { cols, rows, grid: G, zmax, zmin } = meta;
+const W = meta.x1 - meta.x0, H = meta.y1 - meta.y0, cx = W / 2, cy = H / 2;
+const hp = pixels(hIm), cp = pixels(cIm);
+const hgt = new Float32Array(cols * rows);
+for (let i = 0; i < cols * rows; i++) hgt[i] = (hp[i * 4] * 256 + hp[i * 4 + 1]) / 50 - 60;
+
+// grid mesh over the cells a mask keeps, with only the vertices those cells use (keeps memory down at 20 m)
+const gridMesh = (A, cpx) => {
+  const vid = new Int32Array(cols * rows).fill(-1); let nv = 0, nc = 0;
+  for (let r = 0; r < rows - 1; r++) for (let c = 0; c < cols - 1; c++) if (cpx[(r * (cols - 1) + c) * 4]) {
+    nc++; for (const k of [r * cols + c, r * cols + c + 1, (r + 1) * cols + c, (r + 1) * cols + c + 1]) if (vid[k] < 0) vid[k] = nv++; }
+  const P = new Float32Array(nv * 3), U = new Float32Array(nv * 2), I = new Uint32Array(nc * 6);
+  for (let k = 0; k < cols * rows; k++) { const v = vid[k]; if (v < 0) continue; const r = (k / cols) | 0, c = k - r * cols;
+    P[v * 3] = c * G - cx; P[v * 3 + 1] = A[k]; P[v * 3 + 2] = r * G - cy; U[v * 2] = c * G / W; U[v * 2 + 1] = 1 - r * G / H; }
+  let t = 0;
+  for (let r = 0; r < rows - 1; r++) for (let c = 0; c < cols - 1; c++) if (cpx[(r * (cols - 1) + c) * 4]) {
+    const a = vid[r * cols + c], b = vid[r * cols + c + 1], d = vid[(r + 1) * cols + c], e = vid[(r + 1) * cols + c + 1];
+    I[t++] = a; I[t++] = d; I[t++] = b; I[t++] = b; I[t++] = d; I[t++] = e; }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(P, 3)); g.setAttribute('uv', new THREE.BufferAttribute(U, 2));
+  g.setIndex(new THREE.BufferAttribute(I, 1)); g.computeVertexNormals(); return g;
+};
+const topG = gridMesh(hgt, cp);
+let satT = tex(satF, true); satT.flipY = false; satT.anisotropy = 8;
+const maskT = tex(maskF, false); maskT.flipY = false;
+// relief normals and shading start neutral (1 px) and are swapped in by lateLoad
+const px1 = rgb => { const c = document.createElement('canvas'); c.width = c.height = 1; const x = c.getContext('2d'); x.fillStyle = rgb; x.fillRect(0, 0, 1, 1); return c; };
+const detT = tex(px1('rgb(128,128,255)'), false); detT.flipY = false; detT.anisotropy = 8;
+const topM = new THREE.MeshStandardMaterial({ map: satT, normalMap: detT, alphaMap: maskT, alphaTest: 0.5, roughness: 1, metalness: 0, side: THREE.DoubleSide });
+// terrain shading baked from the 10 m DEM at 1:1 (cast shadows from the page's sun, less sky in valleys), multiplied into the photo
+const shadeT = tex(px1('rgb(182,182,182)'), false); shadeT.flipY = false;
+// map2/uMix cross-fade to the next picture (Seasons 2025)
+const map2U = { value: null }, mixU = { value: 0 };
+topM.onBeforeCompile = sh => { sh.uniforms.shadeT = { value: shadeT }; sh.uniforms.map2 = map2U; sh.uniforms.uMix = mixU;
+  sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform sampler2D shadeT, map2; uniform float uMix;')
+    .replace('#include <map_fragment>', '#include <map_fragment>\nif (uMix > 0.0) diffuseColor.rgb = mix(diffuseColor.rgb, texture2D(map2, vMapUv).rgb, uMix);\ndiffuseColor.rgb *= texture2D(shadeT, vMapUv).r * 1.4;'); };
+
+// height on the mesh's own triangles (so the wall meets the surface exactly)
+const hAtA = (A, e, n) => {
+  const c = e / G, r = (H - n) / G;
+  const c0 = Math.min(cols - 2, Math.max(0, Math.floor(c))), r0 = Math.min(rows - 2, Math.max(0, Math.floor(r)));
+  const u = c - c0, v = r - r0, a = r0 * cols + c0;
+  const ha = A[a], hb = A[a + 1], hc = A[a + cols], hd = A[a + cols + 1];
+  return u + v <= 1 ? ha + (hb - ha) * u + (hc - ha) * v : hd + (hc - hd) * (1 - u) + (hb - hd) * (1 - v);
+};
+
+const hAt = (e, n) => hAtA(hgt, e, n);
+// side walls along the county line
+const ring = meta.ring, n = ring.length, R = wallIm.height;
+const gt = new Float32Array((n + 1) * 2), wp = new Float32Array((n + 1) * 2 * 3), wu = new Float32Array((n + 1) * 2 * 2), ws = new Float32Array((n + 1) * 2), wi = [];
+let sd = 0;
+const vOf = z => 1 - (((zmax - z) / (zmax - zmin)) * (R - 1) + 0.5) / R;
+for (let k = 0; k <= n; k++) {
+  const [e, nn] = ring[k % n], h = hAt(e, nn), x = e - cx, z = (H - nn) - cy, u = (k + 0.5) / n;
+  if (k > 0) { const [pe, pn] = ring[k - 1]; sd += Math.hypot(e - pe, nn - pn); }
+  wp.set([x, h, z, x, zmin, z], k * 6); gt.set([h, h], k * 2); wu.set([u, vOf(h), u, vOf(zmin)], k * 4); ws.set([sd, sd], k * 2);
+  if (k < n) { const a = k * 2; wi.push(a, a + 1, a + 2, a + 2, a + 1, a + 3); }
+}
+const wallG = new THREE.BufferGeometry();
+wallG.setAttribute('position', new THREE.BufferAttribute(wp, 3));
+wallG.setAttribute('uv', new THREE.BufferAttribute(wu, 2));
+wallG.setAttribute('sd', new THREE.BufferAttribute(ws, 1)); wallG.setAttribute('gtop', new THREE.BufferAttribute(gt, 1));
+wallG.setIndex(wi); wallG.computeVertexNormals();
+// light the wall by the line's direction averaged over about 2 km, so the 50 m zigzags of the county line don't show as vertical stripes
+{ const nr = wallG.attributes.normal.array, K = 40;
+  for (let k = 0; k <= n; k++) { let tx = 0, tz = 0;
+    for (let j = -K; j <= K; j++) { const a = ring[((k + j - 1) % n + n) % n], b = ring[((k + j + 1) % n + n) % n], g = Math.exp(-(j * j) / (2 * 400));
+      tx += (b[0] - a[0]) * g; tz += -(b[1] - a[1]) * g; }
+    let nx = tz, nz = -tx; const L = Math.hypot(nx, nz) || 1; nx /= L; nz /= L;
+    for (const v of [k * 2, k * 2 + 1]) { const s0 = nr[v * 3] * nx + nr[v * 3 + 2] * nz < 0 ? -1 : 1; nr[v * 3] = nx * s0; nr[v * 3 + 1] = 0; nr[v * 3 + 2] = nz * s0; } }
+  wallG.attributes.normal.needsUpdate = true; }
+// zone texture (USGS model unit along the wall): R = unit slot, G = tone per fault block; nearest so units never blend
+const wallT = tex(wallF, false); wallT.flipY = false; wallT.wrapS = THREE.RepeatWrapping;
+wallT.magFilter = wallT.minFilter = THREE.NearestFilter; wallT.generateMipmaps = false;
+// bedding phase: height above the base of each bedded unit (m + 3000), 20 m rows, top row = zmax
+const sp = pixels(stratBuf), SR = stratBuf.height, sf0 = new Float32Array(n * SR);
+for (let i = 0; i < n * SR; i++) sf0[i] = (sp[i * 4] * 256 + sp[i * 4 + 1]) / 4;
+const SW = Math.min(n, MAXT), sf = SW === n ? sf0 : new Float32Array(SW * SR); // wider than the GPU allows: keep evenly spaced columns
+if (SW !== n) for (let r = 0; r < SR; r++) for (let i = 0; i < SW; i++) sf[r * SW + i] = sf0[r * n + Math.floor((i + 0.5) * n / SW)];
+const stratT = new THREE.DataTexture(sf, SW, SR, THREE.RedFormat, THREE.FloatType);
+stratT.wrapS = THREE.RepeatWrapping; stratT.magFilter = stratT.minFilter = THREE.LinearFilter; stratT.needsUpdate = true;
+const lutT = new THREE.DataTexture(new Float32Array(lut.data), lut.w, lut.h, THREE.RGBAFormat, THREE.FloatType);
+lutT.magFilter = lutT.minFilter = THREE.NearestFilter; lutT.needsUpdate = true;
+const wallM = new THREE.ShaderMaterial({
+  side: THREE.DoubleSide,
+  uniforms: { zoneT: { value: wallT }, stratT: { value: stratT }, lutT: { value: lutT }, zmax: { value: zmax }, srows: { value: SR }, L: { value: new THREE.Vector3(-0.55, 0.55, 0.65).normalize() } },
+  vertexShader: `#include <common>
+#include <logdepthbuf_pars_vertex>
+attribute float sd; attribute float bay; attribute float gtop; varying vec2 vUv; varying vec2 vP; varying vec3 vN; varying vec3 vW; varying float vBay; varying float vTop;
+void main(){ vUv = uv; vP = vec2(sd, position.y); vN = normalize(mat3(modelMatrix) * normal); vW = (modelMatrix * vec4(position, 1.0)).xyz; vBay = bay; vTop = gtop;
+gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+#include <logdepthbuf_vertex>
+}`,
+  fragmentShader: `precision highp float;
+#include <common>
+#include <logdepthbuf_pars_fragment>
+uniform sampler2D zoneT; uniform sampler2D stratT; uniform sampler2D lutT; uniform float zmax; uniform float srows; uniform vec3 L;
+varying vec2 vUv; varying vec2 vP; varying vec3 vN; varying vec3 vW; varying float vBay; varying float vTop;
+float gH = 0.0; // surface relief in metres: harder beds stand out, softer ones and cracks sit back
+float h1(float n){ return fract(sin(n * 127.1) * 43758.5453); }
+float h2(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+vec2 h22(vec2 p){ return fract(sin(vec2(dot(p, vec2(127.1, 311.7)), dot(p, vec2(269.5, 183.3)))) * 43758.5453); }
+float vn(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(h2(i), h2(i + vec2(1, 0)), f.x), mix(h2(i + vec2(0, 1)), h2(i + vec2(1, 1)), f.x), f.y); }
+float fbm(vec2 p){ float a = 0.5, s = 0.0; for (int i = 0; i < 4; i++){ s += a * vn(p); p *= 2.03; a *= 0.5; } return s; }
+// cells: x = distance to nearest seed, y = id hash
+vec2 cells(vec2 p){ vec2 i = floor(p), f = fract(p); float d = 9.0; float id = 0.0;
+  for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++){ vec2 g = vec2(x, y); vec2 o = h22(i + g); vec2 r = g + o - f; float e = dot(r, r);
+    if (e < d){ d = e; id = h2(i + g + 7.3); } } return vec2(sqrt(d), id); }
+// fade a detail term by how many metres one pixel covers
+float vis(float scale, float w){ return 1.0 - smoothstep(0.3 * scale, 1.2 * scale, w); }
+vec3 bedded(float s, vec2 P, float w, float ws, vec3 a, vec3 b, vec3 c, float bedT, float pkgT, float sandRatio){
+  float wob = (fbm(P / vec2(900.0, 300.0)) - 0.5) * bedT * 1.5;
+  // sequences of several packages: either massive (thick, low-contrast sandstone beds) or laminated (thin, banded)
+  float sq = floor((s + wob * 4.0) / (pkgT * 6.0)); float massive = step(0.55, h1(sq * 3.7 + 1.1));
+  float bt = bedT * mix(mix(0.5, 1.0, h1(sq * 5.3)), mix(4.0, 10.0, h1(sq * 2.9)), massive);
+  float pt = pkgT * mix(mix(0.6, 1.0, h1(sq * 1.3)), 3.0, massive);
+  float pk = floor((s + wob * 4.0) / pt); float pr = h1(pk + sq * 7.0);
+  float bi = floor((s + wob) / bt); float br = h1(bi + pk * 13.0);
+  float pq = mix(0.5, pr, vis(pt, ws)), bv = vis(bt, ws);
+  float shale = step(sandRatio + mix(0.25 * (pr - 0.5), 0.15, massive), br);
+  vec3 sand = mix(a, c, pq * 0.6);
+  vec3 col = mix(sand, mix(sand, b, mix(1.0, 0.35, massive)), shale * bv);
+  col *= 0.88 + 0.24 * pq * mix(1.0, 0.6, massive);
+  col *= 0.93 + 0.14 * fbm(P / 3.0) * vis(3.0, w) + 0.07 * (1.0 - vis(3.0, w));
+  gH = ((1.0 - shale) * bt * 0.2 - shale * 0.1) * bv + (pr - 0.5) * pt * 0.12 * vis(pt, ws) * mix(1.0, 1.6, massive);
+  return col;
+}
+// formation from the USGS county map column: LUT row 2k = (top height above base, rock type), row 2k+1 = colour
+vec3 formation(float k, float s, vec2 P, float w, float ws){
+  int row = int(k) * 2; float lt = 0.0; vec3 fc = vec3(0.5); float topv = 0.0, prev = 0.0;
+  for (int i = 0; i < 32; i++){ vec4 a = texelFetch(lutT, ivec2(i, row), 0);
+    if (s < a.r || i == 31){ lt = a.g; fc = texelFetch(lutT, ivec2(i, row + 1), 0).rgb; topv = a.r; break; } prev = a.r; }
+  vec3 dark = fc * 0.62, light = min(fc * 1.12 + 0.03, vec3(1.0));
+  vec3 col;
+  if (lt < 0.5)      col = bedded(s, P, w, ws, fc, dark, light, 3.0, 40.0, 0.82);            // sandstone
+  else if (lt < 1.5) col = bedded(s, P, w, ws, fc, fc * 0.8, light, 0.6, 25.0, 0.5);        // shale, siltstone, mudstone
+  else if (lt < 2.5){ col = bedded(s, P, w, ws, fc, dark, light, 4.0, 30.0, 0.8);          // conglomerate
+    vec2 c = cells(P / 1.8); col = mix(col, vec3(0.35 + 0.45 * c.y), smoothstep(0.34, 0.24, c.x) * 0.55 * vis(1.8, w)); }
+  else if (lt < 3.5){ float fl = fract((s + (fbm(P / 400.0) - 0.5) * 20.0) / 15.0);       // lava flows
+    col = fc * (0.85 + 0.2 * fbm(P / 6.0)) * mix(1.0, 0.7, smoothstep(0.85, 1.0, fl) * vis(15.0, ws)); }
+  else if (lt < 4.5) col = bedded(s, P, w, ws, fc, fc * 0.9, light, 1.0, 20.0, 0.9);       // tuff, diatomite
+  else if (lt < 5.5) col = bedded(s, P, w, ws, fc, fc * 0.7, light, 0.8, 30.0, 0.5);       // chert
+  else               col = bedded(s, P, w, ws, fc, dark * 0.85, light, 1.5, 50.0, 0.5);    // interbedded sandstone and shale
+  // a thin darker line at each formation contact
+  float edge = min(s - prev, topv - s); col *= mix(1.0, 0.8, (1.0 - smoothstep(0.0, max(2.0 * ws, 1.5), edge)));
+  float hard = lt < 0.5 ? 1.0 : lt < 1.5 ? -1.0 : lt < 2.5 ? 1.3 : lt < 3.5 ? 1.5 : lt < 4.5 ? -0.3 : lt < 5.5 ? 1.6 : 0.1;
+  float lw = max(30.0, 5.0 * w); gH += hard * 0.5 * lw * smoothstep(0.0, lw, edge); // ledge width grows with distance so the ledges stay visible
+  return col;
+}
+void main(){
+#include <logdepthbuf_fragment>
+  vec2 zs = vec2(textureSize(zoneT, 0)); vec4 zt = texture2D(zoneT, vUv + (vec2(fbm(vP / 35.0), fbm(vP / 35.0 + 5.0)) - 0.5) * 1.6 / zs); float slot = floor(zt.r * 255.0 + 0.5); float tone = zt.g * 255.0 / 248.0;
+  vec2 P = vP; float w = max(length(fwidth(P)), 0.01);
+  float s = texture2D(stratT, vec2(vUv.x, ((zmax - P.y) / 20.0 + 0.5) / srows)).r; float ws = fwidth(s);
+  vec3 col;
+  if (slot < 0.5){ col = vec3(0.16, 0.33, 0.48); }
+  else if (zt.b < 0.99){ col = formation(floor(zt.b * 255.0 + 0.5), s, P, w, ws); }
+  else if (slot < 1.5 && vBay > 0.5){ // under the bay: dark grey bay mud with thin silt and sand layers
+    col = bedded(s, P, w, ws, vec3(0.36, 0.37, 0.34), vec3(0.26, 0.27, 0.26), vec3(0.44, 0.44, 0.40), 0.4, 6.0, 0.25);
+  } else if (slot < 1.5){ // Quaternary sand and gravel
+    col = bedded(s, P, w, ws, vec3(0.80, 0.72, 0.55), vec3(0.62, 0.55, 0.42), vec3(0.74, 0.68, 0.58), 1.2, 15.0, 0.6);
+    vec2 c = cells(P / 1.5); col = mix(col, vec3(0.55 + 0.35 * c.y, 0.5 + 0.3 * c.y, 0.42 + 0.25 * c.y), smoothstep(0.35, 0.25, c.x) * 0.6 * vis(1.5, w));
+  } else if (slot < 2.5){ // Cenozoic marine and non-marine sandstone, siltstone, shale
+    col = bedded(s, P, w, ws, vec3(0.80, 0.70, 0.52), vec3(0.50, 0.48, 0.43), vec3(0.70, 0.62, 0.48), 4.0, 120.0, 0.55);
+  } else if (slot < 3.5){ // Tertiary rocks of the Berkeley / Bay blocks: conglomerate, sandstone, volcanics
+    col = bedded(s, P, w, ws, vec3(0.66, 0.50, 0.38), vec3(0.47, 0.36, 0.31), vec3(0.58, 0.52, 0.45), 6.0, 150.0, 0.6);
+    vec2 c = cells(P / 2.5); col = mix(col, vec3(0.45, 0.42, 0.40) + 0.3 * c.y, smoothstep(0.32, 0.22, c.x) * 0.5 * vis(2.5, w));
+  } else if (slot < 4.5){ // Great Valley Sequence turbidites: rhythmic sandstone and dark shale
+    col = bedded(s, P, w, ws, vec3(0.60, 0.56, 0.44), vec3(0.27, 0.27, 0.27), vec3(0.52, 0.50, 0.42), 1.6, 60.0, 0.45);
+  } else if (slot < 5.5){ // Franciscan Complex: slabs of sheared greywacke sandstone and dark shale melange, with lens-shaped blocks of chert, greenstone and blueschist
+    vec2 Pw = P + vec2(fbm(P / 1500.0), fbm(P / 1500.0 + 9.0)) * 600.0;
+    // stacked thrust slabs: fault-bounded sheets dipping gently east, each its own rock (sheet thickness varies 300-1500 m)
+    float u = Pw.y + Pw.x * 0.28 + (fbm(Pw / vec2(5000.0, 900.0)) - 0.5) * 700.0;
+    float sid = floor(u / 900.0), sf = fract(u / 900.0);
+    float cut = 0.15 + 0.7 * h1(sid * 7.3);                                   // a second fault splits some sheets
+    float id = sf < cut ? sid * 2.0 : sid * 2.0 + 1.0;
+    float kind = h1(id * 13.7);
+    float isMel = step(0.55, kind);                                            // ~45% melange, the rest coherent greywacke
+    float fol = fbm(Pw / vec2(260.0, 40.0) + fbm(Pw / 700.0) * 2.5);           // anastomosing foliation (melange)
+    float bed = fract((u + 37.0 * h1(id)) / mix(6.0, 14.0, h1(id * 3.1)));     // thick sandstone beds parallel to the sheet
+    vec3 gw = mix(vec3(0.47, 0.47, 0.41), vec3(0.53, 0.52, 0.45), h1(id * 17.0));  // greywacke, tone per sheet
+    gw *= 1.0 - 0.10 * smoothstep(0.85, 0.95, bed) * vis(10.0, w);
+    vec3 mel = mix(vec3(0.33, 0.34, 0.32), vec3(0.42, 0.42, 0.38), fol);          // sheared shale matrix
+    col = mix(gw, mel, isMel);
+    if (kind > 0.97) col = mix(col, vec3(0.36, 0.40, 0.34) * (0.9 + 0.2 * fol), 0.6);  // occasional greenstone sheet (chert only as small blocks below)
+    col = mix(col, col * 0.82, smoothstep(0.06, 0.0, abs(fol - 0.5)) * vis(40.0, w) * isMel); // shear surfaces
+    float fd = min(min(sf, 1.0 - sf), abs(sf - cut)) * 900.0;                  // distance to a sheet-bounding thrust
+    col = mix(col, vec3(0.17, 0.18, 0.17), smoothstep(max(2.0 * w, 6.0), 0.0, fd) * 0.45); // dark crushed rock along each thrust
+    // knockers: lenses stretched along the foliation, mostly in the melange
+    vec2 c = cells(Pw / vec2(700.0, 180.0));
+    float isBlock = step(mix(0.88, 0.62, isMel), h1(c.y * 91.0)) * smoothstep(0.42, 0.30, c.x) * vis(180.0, w);
+    float t = h1(c.y * 53.0);
+    vec3 blk = t < 0.3 ? mix(vec3(0.50, 0.27, 0.21), vec3(0.62, 0.36, 0.27), step(0.5, fract((P.y + P.x * 0.2) / 4.0)) * vis(4.0, w)) // ribbon chert
+             : t < 0.65 ? vec3(0.33, 0.39, 0.31)   // greenstone (altered basalt)
+             : t < 0.9 ? vec3(0.55, 0.53, 0.47)    // sandstone block
+             : vec3(0.40, 0.44, 0.48);             // blueschist
+    col = mix(col, blk * (0.88 + 0.24 * fbm(P / 40.0)), isBlock * 0.9);
+    col *= 0.94 + 0.12 * fbm(P / 6.0) * vis(6.0, w) + 0.06 * (1.0 - vis(6.0, w));
+    gH += isBlock * 14.0 + (1.0 - isMel) * fol * 6.0 - isMel * 4.0;
+  } else { // Coast Range ophiolite: serpentinite with pale veins
+    float r = abs(fbm(P / 25.0 + fbm(P / 80.0) * 2.0) - 0.5);
+    col = mix(vec3(0.20, 0.27, 0.23), mix(vec3(0.16, 0.23, 0.19), vec3(0.28, 0.37, 0.30), fbm(P / 8.0)), vis(8.0, w));
+    col = mix(col, vec3(0.55, 0.66, 0.54), smoothstep(0.03, 0.0, r) * vis(4.0, w) * 0.8);
+  }
+  // fault zone: a dark crushed-rock line where the USGS fault block changes along the wall
+  { float Nt = float(textureSize(zoneT, 0).x); float x = vUv.x * Nt; float fx = fract(x);
+    float nb = fx < 0.5 ? floor(x) - 1.0 : floor(x) + 1.0;
+    vec4 zn = texture2D(zoneT, vec2((nb + 0.5) / Nt, vUv.y));
+    float mpu = fwidth(P.x) / max(fwidth(vUv.x), 1e-9) / Nt; // metres per texel
+    float d = min(fx, 1.0 - fx) * mpu; // distance to the texel edge, where the nearest-filtered unit changes
+    if (abs(zn.g - zt.g) > 0.002 || abs(zn.r - zt.r) > 0.002){
+      float gw = max(12.0, 1.5 * w); float g = 1.0 - smoothstep(gw * 0.5, gw, d);
+      col = mix(col, vec3(0.20, 0.20, 0.19) * (0.8 + 0.4 * fbm(P / 2.0)), g * 0.85); gH -= g * 1.5; } }
+  // big joints (near-vertical cracks) and a rough, cleaved face, so the cut reads as broken rock rather than a sliced surface
+  { float r = abs(fbm(P / vec2(180.0, 900.0) + 7.7) - 0.5); float jc = smoothstep(0.018, 0.0, r) * vis(40.0, w);
+    col *= 1.0 - 0.35 * jc; gH -= 10.0 * jc;
+    gH += (fbm(P / vec2(40.0, 14.0)) - 0.5) * 6.0 * vis(14.0, w) + (fbm(P / vec2(9.0, 4.0)) - 0.5) * 1.5 * vis(4.0, w);
+    gH += (fbm(P / vec2(160.0, 60.0) + 3.0) - 0.5) * 30.0 * vis(60.0, w) + (fbm(P / vec2(700.0, 250.0) + 9.0) - 0.5) * 120.0 * vis(250.0, w); }
+  // weathered zone: soil and broken, oxidised rock just under the ground (thickness is an illustration, about 15-40 m)
+  if (vBay < 0.5 && slot > 0.5){ float d = vTop - P.y, wz = 15.0 + 25.0 * fbm(vec2(P.x / 300.0, 1.7));
+    float t = 1.0 - smoothstep(wz * 0.6, wz, d);
+    vec3 soil = mix(vec3(0.33, 0.25, 0.19), vec3(0.45, 0.35, 0.26), fbm(P / vec2(12.0, 5.0)));
+    col = mix(col, mix(col * vec3(1.05, 0.92, 0.80), soil, smoothstep(wz * 0.85, wz * 0.2, d)), t);
+    gH += t * (fbm(P / vec2(10.0, 6.0)) - 0.5) * 6.0 * vis(6.0, w); }
+  // joints and fractures across the cut face
+  { float r = abs(fbm(P / vec2(9.0, 22.0) + 3.1) - 0.5); float cr = smoothstep(0.025, 0.0, r) * vis(6.0, w);
+    col *= 1.0 - 0.22 * cr; gH += -0.5 * cr + (fbm(P / 1.5) - 0.5) * 0.35 * vis(1.5, w); }
+  col *= tone;
+  vec3 n = normalize(vN); if (!gl_FrontFacing) n = -n;
+  { vec3 sx = dFdx(vW), sy = dFdy(vW); vec3 r1 = cross(sy, n), r2 = cross(n, sx); float det = dot(sx, r1);
+    vec3 grad = sign(det) * (dFdx(gH) * r1 + dFdy(gH) * r2); n = normalize(abs(det) * n - grad); }
+  col *= (0.62 + 0.28 * max(dot(n, L), 0.0)) * 0.6 * vec3(0.93, 0.96, 1.04); // underground faces read as in shade: mostly cool sky light, only a little sun for relief
+  gl_FragColor = vec4(col, 1.0);
+}
+`
+});
+// Far away the wall reads a picture of itself, baked once at load (about 15 m a pixel); close up it runs the full rock
+// shader. The procedural rock is the costliest thing on screen while spinning, so this is the main frame-rate saving.
+const rep1 = (x, a, b) => { if (x.split(a).length !== 2) throw new Error('wall shader: ' + a); return x.replace(a, b); };
+const WALL_FS = wallM.fragmentShader, WALL_VS = wallM.vertexShader;
+const bakeM = new THREE.ShaderMaterial({ side: THREE.DoubleSide, uniforms: { ...wallM.uniforms, uOff: { value: 0 } },
+  vertexShader: 'uniform float uOff;\n' + rep1(WALL_VS, 'gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);', 'gl_Position = vec4((uv + vec2(uOff, 0.0)) * 2.0 - 1.0, 0.0, 1.0);'),
+  fragmentShader: rep1(WALL_FS, '  vec3 n = normalize(vN);', '  gl_FragColor = vec4(col, clamp((gH + 150.0) / 300.0, 0.0, 1.0)); return;\n  vec3 n = normalize(vN);') });
+let wf = rep1(WALL_FS, 'uniform sampler2D zoneT;', 'uniform sampler2D bakeT; uniform float BW; uniform sampler2D zoneT;');
+wf = rep1(wf, '  vec2 zs = vec2(textureSize(zoneT, 0));', '  vec3 col; { vec2 P0 = vP; float w0 = max(length(fwidth(P0)), 0.01);\n  if (w0 > BW) { vec4 bk = texture2D(bakeT, vUv); col = bk.rgb; gH = bk.a * 300.0 - 150.0; } else {\n  vec2 zs = vec2(textureSize(zoneT, 0));');
+wf = rep1(wf, '  vec3 col;\n  if (slot < 0.5)', '  if (slot < 0.5)');
+wf = rep1(wf, '  col *= tone;\n', '  col *= tone; } }\n');
+wallM.fragmentShader = wf; wallM.uniforms.BW = { value: 1e9 }; wallM.uniforms.bakeT = { value: null };
+
+// base
+const shape = new THREE.Shape(ring.map(([e, nn]) => new THREE.Vector2(e - cx, -((H - nn) - cy))));
+const baseG = new THREE.ShapeGeometry(shape); baseG.rotateX(-Math.PI / 2); baseG.translate(0, zmin, 0);
+const baseM = new THREE.MeshLambertMaterial({ color: 0x2b2624, side: THREE.DoubleSide });
+
+// scene
+const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, logarithmicDepthBuffer: false });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 3));
+document.body.appendChild(renderer.domElement);
+if (!renderer.extensions.has('OES_texture_float_linear')) { stratT.magFilter = stratT.minFilter = THREE.NearestFilter; stratT.needsUpdate = true; }
+const scene = new THREE.Scene();
+const model = new THREE.Group();
+const topMesh = new THREE.Mesh(topG, topM); topMesh.renderOrder = 1; // after the zoom tiles, so the depth test skips it where they cover it
+model.add(topMesh, new THREE.Mesh(wallG, wallM), new THREE.Mesh(baseG, baseM));
+// water: 3DEP water surface over the NOAA CUDEM bay floor, see-through
+const sp2 = pixels(sIm), wcp = pixels(wcIm), surf = new Float32Array(cols * rows);
+for (let i = 0; i < cols * rows; i++) surf[i] = (sp2[i * 4] * 256 + sp2[i * 4 + 1]) / 50 - 60;
+const watG = gridMesh(surf, wcp);
+const wMaskT = tex(await flip(wIm), false); wMaskT.flipY = false;
+const watM = new THREE.MeshStandardMaterial({ color: 0x3a7f9c, roughness: 0.15, metalness: 0, transparent: true, opacity: 0.32, alphaMap: wMaskT, depthWrite: false, side: THREE.DoubleSide });
+const watMesh = new THREE.Mesh(watG, watM); watMesh.renderOrder = 2;
+// water on the side walls, from the floor up to the surface
+const sAt = (e, nn) => hAtA(surf, e, nn), fw = [], fi = [];
+for (let k = 0; k <= n; k++) {
+  const [e, nn] = ring[k % n], hs = sAt(e, nn), hf = hAt(e, nn), x = e - cx, z = (H - nn) - cy;
+  fw.push(x, Math.max(hs, hf), z, x, hf, z);
+  if (k < n) { const [e2, n2] = ring[(k + 1) % n]; if (hs - hf > 0.3 && sAt(e2, n2) - hAt(e2, n2) > 0.3) { const a = k * 2; fi.push(a, a + 1, a + 2, a + 2, a + 1, a + 3); } }
+}
+{ const bay = new Float32Array((n + 1) * 2); for (let k = 0; k <= n; k++) { const [e, nn] = ring[k % n]; bay[k * 2] = bay[k * 2 + 1] = sAt(e, nn) - hAt(e, nn) > 0.3 ? 1 : 0; }
+  wallG.setAttribute('bay', new THREE.BufferAttribute(bay, 1)); }
+const wwG = new THREE.BufferGeometry(); wwG.setAttribute('position', new THREE.Float32BufferAttribute(fw, 3)); wwG.setIndex(fi); wwG.computeVertexNormals();
+const wwMesh = new THREE.Mesh(wwG, new THREE.MeshStandardMaterial({ color: 0x3a7f9c, roughness: 0.15, metalness: 0, transparent: true, opacity: 0.32, depthWrite: false, side: THREE.DoubleSide }));
+wwMesh.renderOrder = 2;
+model.add(watMesh, wwMesh);
+{ const max = renderer.capabilities.maxTextureSize, bw = Math.min(PHONE ? 4096 : 16384, max);
+  const rt = new THREE.WebGLRenderTarget(bw, 1024, { generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter, magFilter: THREE.LinearFilter, wrapS: THREE.RepeatWrapping, depthBuffer: false });
+  rt.texture.anisotropy = renderer.capabilities.getMaxAnisotropy(); rt.texture.wrapS = THREE.RepeatWrapping;
+  const bs = new THREE.Scene(); bs.add(new THREE.Mesh(wallG, bakeM)); const bc = new THREE.OrthographicCamera();
+  renderer.setRenderTarget(rt); renderer.setClearColor(0x000000, 0); renderer.clear(); const ac = renderer.autoClear; renderer.autoClear = false;
+  renderer.render(bs, bc); bakeM.uniforms.uOff.value = -1; renderer.render(bs, bc); renderer.autoClear = ac; renderer.setRenderTarget(null); // second pass fills the seam where the ring closes
+  wallM.uniforms.bakeT.value = rt.texture; wallM.uniforms.BW.value = 2.0 * 253000 / bw; } // switch where a screen pixel covers two baked pixels
+scene.add(model);
+
+// soft shadow below the floating block
+const sc = document.createElement('canvas'); sc.width = sc.height = 256;
+const sx = sc.getContext('2d'), gr = sx.createRadialGradient(128, 128, 10, 128, 128, 128);
+gr.addColorStop(0, 'rgba(0,0,0,0.55)'); gr.addColorStop(1, 'rgba(0,0,0,0)'); sx.fillStyle = gr; sx.fillRect(0, 0, 256, 256);
+const shadow = new THREE.Mesh(new THREE.PlaneGeometry(W * 1.15, H * 1.6), new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(sc), transparent: true, depthWrite: false }));
+shadow.rotation.x = -Math.PI / 2; shadow.position.y = zmin - 9000; scene.add(shadow);
+
+scene.add(new THREE.HemisphereLight(0xeef3f7, 0x3a3430, 0.6));
+// sun low in the west-south-west (azimuth 240, elevation 28 degrees), the same sun shade.py casts the shadows from
+const sun = new THREE.DirectionalLight(0xfff4e6, 2.3); sun.position.set(-0.866 * 40000, 0.532 * 40000, 0.5 * 40000); scene.add(sun);
+const fill = new THREE.DirectionalLight(0xdfe8f0, 0.3); fill.position.set(30000, 10000, -40000); scene.add(fill);
+
+const camera = new THREE.PerspectiveCamera(35, 1, 1, 2e6);
+camera.position.set(10900, 25300, 92500);
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.target.set(3000, -2500, 2000); controls.enableDamping = true; controls.dampingFactor = 0.08;
+controls.minDistance = 20; controls.maxDistance = 400000; controls.zoomToCursor = true;
+let saved = null; try { saved = JSON.parse(localStorage.getItem('cc-cutout-view') || 'null'); } catch (e) { }
+if (saved) { camera.position.fromArray(saved.p); controls.target.fromArray(saved.t); }
+else { const asp = innerWidth / innerHeight; if (asp < 1.6) camera.position.sub(controls.target).multiplyScalar(Math.min(3, 1.6 / asp)).add(controls.target); } // narrow screens: step back so the whole county fits across
+controls.addEventListener('end', () => { try { localStorage.setItem('cc-cutout-view', JSON.stringify({ p: camera.position.toArray(), t: controls.target.toArray() })); } catch (e) { } });
+controls.update();
+
+const size = () => { const w = innerWidth, h = innerHeight; renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix(); };
+addEventListener('resize', size); size();
+window.cc = { camera, controls, renderer, THREE, scene, model }; // used by the flyover renderer and the news timeline (news.js) // used only by the offline flyover renderer
+document.getElementById('load').remove();
+// zoom sets: sharper ground and pictures that load only where the camera is close; a set is opened the first time its picture is picked
+const ZS = { s2025summer: ['tpk/'], s2025spring: ['tpk_s2025spring/'] }; // no zoom set for the buildings-removed pictures (artifact size); those stay at the county picture
+const zsets = new Map();
+const zoomSet = base => { if (!zsets.has(base)) zsets.set(base, setupTiles({ THREE, model, camera, renderer, maskT, shadeT, meta, cx, cy, base, lite: PHONE })); return zsets.get(base); };
+// draw the model right away; the full loop below takes over once the zoom photo sets are set up
+camera.near = 100; camera.updateProjectionMatrix(); renderer.setAnimationLoop(() => { controls.update(); renderer.render(scene, camera); });
+// the sharpest set, aerial photos: standard 3D Tiles on a website, loose tiles on the Mac, packs in the claude.ai viewer
+const aerial = await fetch('t3d/tileset.json', { method: 'HEAD' }).then(r => r.ok ? lod().then(m => m.setup3DTiles({ url: 't3d/tileset.json', model, camera, renderer, maskT, shadeT, meta, cx, cy })) : null).catch(() => null)
+  || await setupTiles({ THREE, model, camera, renderer, maskT, shadeT, meta, cx, cy, lite: PHONE })
+  || await setupTiles({ THREE, model, camera, renderer, maskT, shadeT, meta, cx, cy, base: 'tpk_naip/', lite: PHONE });
+if (aerial) IMG.push(['zoom', /NAIP/.test(aerial.label) ? 'NAIP · ' + ((aerial.label.match(/\d{4}/) || [''])[0]) : aerial.label]);
+// Seasons 2025: one cloud-free Sentinel-2 scene per month over the county (none in Nov or Dec 2025, so those are left out), shown in turn
+const SEAS = [['m01', 'Jan 23'], ['m02', 'Feb 22'], ['s2025spring', 'Mar 24'], ['m04', 'Apr 8'], ['m05', 'May 8'], ['m06', 'Jun 17'], ['m07', 'Jul 7'], ['m08', 'Aug 18'], ['m09', 'Sep 15'], ['m10', 'Oct 20']];
+IMG.push(['seasons', 'Seasons 2025']);
+let zoom = null;
+const setZoom = z => { if (zoom && zoom !== z) zoom.setActive(false); zoom = z || null; if (zoom) zoom.setActive(true); };
+const zoomFor = async (i, b) => IMG[i][0] === 'zoom' ? aerial : ZS[IMG[i][0]] && ZS[IMG[i][0]][b ? 1 : 0] ? await zoomSet(ZS[IMG[i][0]][b ? 1 : 0]) : null;
+const ONLINE_OK = !/claude/.test(location.hostname); // the claude.ai viewer blocks other hosts, so Google's mesh only works on your own site or this Mac copy
+// Google 3D (setupGoogle in lod.js) stays in the code but is out of the picture list: it needs a paid API key
+// Google's photorealistic 3D mesh: needs the viewer's own Map Tiles API key, kept only in this browser
+let google = null; const attr = document.getElementById('attr');
+const gKey = () => { let k = Q.get('gkey') || localStorage.getItem('cc-gkey'); if (!k) { k = (prompt('Google Maps API key (Map Tiles API)') || '').trim(); if (k) localStorage.setItem('cc-gkey', k); } return k; };
+const setGoogle = v => { if (google) google.setActive(v); attr.hidden = !v; if (v) { topMesh.visible = false; setZoom(null); } else topMesh.visible = true; };
+const btn = document.getElementById('btn'), list = document.getElementById('list');
+const nbBtn = document.getElementById('nb');
+const label = () => { btn.textContent = IMG[cur][1] + (IMG[cur][0] === 'seasons' && seas ? ' · ' + SEAS[seas.k][1] : '') + ' ▾'; nbBtn.hidden = !NB.has(IMG[cur][0]); nbBtn.textContent = nb ? 'Buildings removed' : 'Buildings shown'; nbBtn.setAttribute('aria-pressed', String(nb)); };
+list.innerHTML = IMG.map((m, i) => `<li role="option" tabindex="0" data-i="${i}">${m[1]}</li>`).join('');
+const mark = () => list.querySelectorAll('li').forEach(li => li.setAttribute('aria-selected', String(+li.dataset.i === cur)));
+const open = v => { list.hidden = !v; btn.setAttribute('aria-expanded', String(v)); };
+btn.addEventListener('click', () => open(list.hidden));
+let want = cur;
+// season cycle: holds only the shown and the next month on the GPU (phone memory); 2.5 s per month, 0.8 s cross-fade
+let seas = null;
+const loadPic = async u => { const b = await (await fetch(u)).blob();
+  const im = await createImageBitmap(await fitMask(await createImageBitmap(b, { colorSpaceConversion: 'none', premultiplyAlpha: 'none' })), { imageOrientation: 'flipY', colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
+  const t = new THREE.Texture(im); t.flipY = false; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; t.needsUpdate = true; return t; };
+const stopSeasons = () => { if (!seas) return; seas.on = false; if (seas.next) seas.next.dispose(); seas = null; map2U.value = null; mixU.value = 0; };
+const startSeasons = () => { stopSeasons(); const S = seas = { on: true, k: 0, next: null };
+  (async () => { while (S.on) {
+    const k2 = (S.k + 1) % SEAS.length, t0 = performance.now();
+    try { S.next = await loadPic(P + 'img_' + SEAS[k2][0] + '.jpg'); } catch (e) { await new Promise(r => setTimeout(r, 2000)); continue; }
+    if (!S.on) { S.next.dispose(); return; }
+    await new Promise(r => setTimeout(r, Math.max(0, 2500 - (performance.now() - t0))));
+    if (!S.on) return; map2U.value = S.next;
+    const f0 = performance.now(); await new Promise(r => { const step = () => { if (!S.on) return r(); mixU.value = Math.min(1, (performance.now() - f0) / 800); dirty = Math.max(dirty, 2); if (mixU.value < 1) requestAnimationFrame(step); else r(); }; step(); });
+    if (!S.on) return; const old = satT; satT = S.next; topM.map = satT; S.next = null; mixU.value = 0; map2U.value = null; old.dispose(); S.k = k2; label(); } })(); };
+let baseFile = P + 'img_naip.jpg';  // the NAIP base picture loads first, so the page opens on the aerial photo
+let wantNb = nb;
+const choose = async (i, b2 = nb) => {
+  open(false); if (i === cur && b2 === nb) return; want = i; wantNb = b2; btn.classList.add('busy'); nbBtn.classList.add('busy'); btn.textContent = IMG[i][1] + ' …';
+  if (IMG[i][0] === 'google') { const k = gKey(); if (!k) { btn.classList.remove('busy'); nbBtn.classList.remove('busy'); label(); return; }
+    if (!google) google = (await lod()).setupGoogle({ model, camera, renderer, maskT, meta, cx, cy, key: k, onAttrib: a => { attr.textContent = ['Google', ...a.map(x => x.value)].filter((x, j, all) => x && all.indexOf(x) === j).join(' · '); } });
+    setGoogle(true); cur = i; nb = b2; btn.classList.remove('busy'); nbBtn.classList.remove('busy'); label(); mark(); return; }
+  setGoogle(false); stopSeasons();
+  if (IMG[i][0] === 'zoom' && baseFile === file(i, b2)) { setZoom(aerial); cur = i; nb = b2; btn.classList.remove('busy'); nbBtn.classList.remove('busy'); label(); mark(); return; }
+  try {
+    const b = await (await fetch(file(i, b2))).blob();
+    const im = await createImageBitmap(await fitMask(await createImageBitmap(b, { colorSpaceConversion: 'none', premultiplyAlpha: 'none' })), { imageOrientation: 'flipY', colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
+    if (want !== i || wantNb !== b2) return;
+    const t = new THREE.Texture(im); t.flipY = false; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; t.needsUpdate = true;
+    const old = satT; satT = t; topM.map = t; topM.needsUpdate = true; old.dispose(); baseFile = file(i, b2); cur = i; nb = b2; setZoom(await zoomFor(i, b2)); topMesh.visible = true; if (IMG[i][0] === 'seasons') startSeasons();
+  } catch (e) { }
+  btn.classList.remove('busy'); nbBtn.classList.remove('busy'); label(); mark();
+};
+nbBtn.addEventListener('click', () => choose(cur, !nb));
+list.addEventListener('click', e => { const li = e.target.closest('li'); if (li) choose(+li.dataset.i); });
+list.addEventListener('keydown', e => { const li = e.target.closest('li'); if (li && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); choose(+li.dataset.i); } if (e.key === 'Escape') { open(false); btn.focus(); } });
+addEventListener('pointerdown', e => { if (!e.target.closest('#pick')) open(false); });
+label(); mark();
+if (aerial) choose(IMG.findIndex(m => m[0] === 'zoom')); else setZoom(await zoomFor(cur, nb));
+// after the model shows: the news and calendar tabs, then the full photo, terrain shading and relief pictures
+const swapIm = (t, im) => { t.dispose(); t.image = im; t.needsUpdate = true; dirty = Math.max(dirty, 3); };
+const lateLoad = async () => {
+  await new Promise(r => requestAnimationFrame(() => setTimeout(r, 50)));
+  import('./news.js').then(() => import('./calendar.js')).catch(e => console.error(e));
+  const preview = satT;
+  const [sh, det, sat] = await Promise.all([bitmap(P + 'shade.jpg').then(fitPic).then(flip), bitmap(P + 'detail.jpg').then(fitPic).then(flip), bitmap(P + 'img_naip.jpg').then(fitMask).then(flip)].map(q => q.catch(() => null)));
+  if (sh) swapIm(shadeT, sh); if (det) swapIm(detT, det);
+  if (sat && topM.map === preview) { const t = new THREE.Texture(sat); t.flipY = false; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; t.needsUpdate = true; satT = t; topM.map = t; preview.dispose(); dirty = Math.max(dirty, 3); }
+};
+// in zoom mode the 20 m surface sits 15 m lower under the tiles, so any crack between tiles shows ground instead of the background
+// keep the camera above the ground: highest surface (land or water top) within 30 m of the camera, plus a few metres
+const ground = (x, z) => {
+  const c = (x + cx) / G, r = (z + cy) / G;
+  if (c < 0 || r < 0 || c >= cols - 1 || r >= rows - 1 || !cp[((r | 0) * (cols - 1) + (c | 0)) * 4]) return null;
+  let g = -1e9; for (const [dx, dz] of [[0, 0], [30, 0], [-30, 0], [0, 30], [0, -30]]) { const e = x + dx + cx, nn = H - (z + dz + cy); g = Math.max(g, hAtA(hgt, e, nn), hAtA(surf, e, nn)); }
+  return g;
+};
+// near and far planes follow the camera (instead of a logarithmic depth buffer, which makes the GPU shade every hidden
+// layer): near is a quarter of the distance to the nearest ground or block face, far reaches the block's far corner
+// far also reaches everything else in the scene (the neighbouring counties and overlays), so nothing is cut off with distance
+const mbox = new THREE.Box3(), xbox = new THREE.Box3(), corner = new THREE.Vector3(); let mboxOk = false, xKey = '';
+const fitDepth = () => {
+  const key = scene.children.map(o => o.id + (o.visible ? 'v' : 'h')).join();
+  if (!mboxOk || key !== xKey) { mbox.setFromObject(model); for (const o of scene.children) if (o !== model && o.visible && !o.isLight && !o.isCamera) { xbox.makeEmpty().expandByObject(o); if (!xbox.isEmpty() && isFinite(xbox.min.x + xbox.max.x + xbox.min.y + xbox.max.y)) mbox.union(xbox); } mboxOk = true; xKey = key; }
+  const p = camera.position, g = ground(p.x, p.z);
+  const d = Math.max(1, g !== null && p.y > g ? p.y - g : mbox.distanceToPoint(p));
+  let far = 0; for (let i = 0; i < 8; i++) { corner.set(i & 1 ? mbox.max.x : mbox.min.x, i & 2 ? mbox.max.y : mbox.min.y, i & 4 ? mbox.max.z : mbox.min.z); far = Math.max(far, corner.distanceTo(p)); }
+  const near = Math.min(Math.max(d * 0.25, 0.5), 20000); far = far * 1.05 + 100;
+  if (Math.abs(near / camera.near - 1) > 0.1 || Math.abs(far / camera.far - 1) > 0.1) { camera.near = near; camera.far = far; camera.updateProjectionMatrix(); }
+};
+// closest view, set by the sharpest photo level
+const closest = () => { const tx = zoom && zoom.texel ? zoom.texel : aerial && aerial.texel ? aerial.texel : W / 4096; return Math.max(12, tx * renderer.domElement.clientHeight / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2)) / 4); }; // sharpest photo pixel may fill about 4 screen points; History and pictures without their own zoom set use the aerial set's limit
+const keepAbove = () => { const p = camera.position, g = ground(p.x, p.z), cl = closest(); controls.minDistance = cl; if (g !== null && p.y < g + cl && p.y > g - 10500) p.y = g + cl;
+  // close in, the point the camera turns around and zooms toward sits on the ground, not inside the block under it
+  const t = controls.target; if (p.distanceTo(t) < 3000) { const tg = ground(t.x, t.z); if (tg !== null && t.y < tg - 1) t.y = tg; } };
+// draw only when something changed: the camera moved, tiles are loading or arrived, or the viewer touched the page;
+// otherwise a frame every half second. While moving, the drawing resolution follows the frame time (down to 1 pixel per
+// screen point when frames take over 25 ms, back up to the screen's own when under 14 ms).
+const PRMAX = Math.min(devicePixelRatio, 3), PRMIN = PHONE ? Math.min(PRMAX, 2) : 1; let pr = PRMAX, dirty = 30, lastDraw = 0, lastT = 0, acc = 0, cnt = 0;
+const lastCam = new THREE.Matrix4();
+for (const ev of ['pointerdown', 'pointermove', 'wheel', 'keydown', 'click', 'resize', 'touchmove']) addEventListener(ev, () => { dirty = Math.max(dirty, 60); }, { passive: true });
+renderer.setAnimationLoop(t => { controls.update(); keepAbove();
+  camera.updateMatrixWorld(); if (!lastCam.equals(camera.matrixWorld)) { lastCam.copy(camera.matrixWorld); dirty = Math.max(dirty, 30); }
+  const zb = zoom && zoom.busy && zoom.busy();
+  if (!(dirty > 0 || zb || t - lastDraw > 500)) { lastT = 0; return; }
+  if (dirty > 0) dirty--;
+  if (lastT) { acc += t - lastT; if (++cnt === 20) { const ms = acc / cnt; acc = cnt = 0;
+    const np = ms > 25 ? Math.max(PRMIN, pr - 0.25) : ms < 14 ? Math.min(PRMAX, pr + 0.25) : pr; if (np !== pr) { pr = np; renderer.setPixelRatio(pr); size(); } } }
+  lastT = t; lastDraw = t; fitDepth(); if (google && IMG[cur][0] === 'google') google.update(controls.target); const z = !!(zoom && zoom.update()); topMesh.position.y = z ? -15 : 0; renderer.render(scene, camera); });
+lateLoad();
+}
+</script>
+</body>
+</html>

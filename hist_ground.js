@@ -64,8 +64,8 @@ async function build() {
         'float st = 0.0; if (uYear >= 1896.0) { float m19 = floor(texture2D(eraT, vMapUv).r * 255.0 + 0.5); if (m19 < 254.5) st = m19; }\n' +
         // latest decade photo at or before the dial year that covers this cell
         'vec4 pa = texture2D(nowT, vMapUv), pb = texture2D(aerB, vMapUv); float ph = 0.0;\n' +
-        'if (uYear >= uAerY[0] && pa.r > 0.03) ph = pa.r; if (uYear >= uAerY[1] && pa.g > 0.03) ph = pa.g; if (uYear >= uAerY[2] && pa.b > 0.03) ph = pa.b; if (uYear >= uAerY[3] && pa.a > 0.03) ph = pa.a;\n' +
-        'if (uYear >= uAerY[4] && pb.r > 0.03) ph = pb.r; if (uYear >= uAerY[5] && pb.g > 0.03) ph = pb.g; if (uYear >= uAerY[6] && pb.b > 0.03) ph = pb.b; if (uYear >= uAerY[7] && pb.a > 0.03) ph = pb.a;\n' +
+        'if (uYear >= uAerY[0] && pa.r > 0.11) ph = pa.r; if (uYear >= uAerY[1] && pa.g > 0.11) ph = pa.g; if (uYear >= uAerY[2] && pa.b > 0.11) ph = pa.b; if (uYear >= uAerY[3] && pa.a > 0.11) ph = pa.a;\n' +
+        'if (uYear >= uAerY[4] && pb.r > 0.11) ph = pb.r; if (uYear >= uAerY[5] && pb.g > 0.11) ph = pb.g; if (uYear >= uAerY[6] && pb.b > 0.11) ph = pb.b; if (uYear >= uAerY[7] && pb.a > 0.11) ph = pb.a;\n' +
         'vec3 pc = vec3(-1.0); if (uYear >= uColY[0]) pc = texture2D(col0, vMapUv).rgb; if (uYear >= uColY[1]) pc = texture2D(col1, vMapUv).rgb; if (uYear >= uColY[2]) pc = texture2D(col2, vMapUv).rgb;\n' +
         'if (pc.r >= 0.0) { diffuseColor.rgb = pc * 1.15; bay = 0.0; river = 0.0; }\n' +
         'else if (ph > 0.0) { diffuseColor.rgb = vec3(pow(ph, 2.2) * 1.1); bay = 0.0; river = 0.0; }\n' +

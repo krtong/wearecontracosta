@@ -11,7 +11,16 @@ let NOW = NOWALL, cat = ''; // interest category filter (Kevin 2026-12-07); cate
 const CATS = await fetch('categories.json').then(r => r.json()).catch(() => null);
 const catsOf = d => !CATS ? [] : CATS.tags[d.id] || d.cats || CATS.topics[d.topic] || [];
 const CCOL = Object.fromEntries((CATS ? CATS.categories : []).map(c => [c[0], c[2]]));
-const colOf = d => { if (d.kind !== 'issue') return ''; const cs = catsOf(d); return CCOL[cat && cs.includes(cat) ? cat : cs[0]] || ''; }; // dot colour by topic (Kevin 2026-12-07)
+// History colours (Kevin 2026-12-08: History dots need colours too): events grouped by their dataset category
+const HGROUPS = [['native', 'Native peoples', '#e8a75a', ['indigenous']], ['colonial', 'Spanish and Mexican era', '#d0644a', ['mission', 'rancho', 'exploration']],
+  ['towns', 'Towns and settlement', '#f1e3b3', ['town', 'settlement', 'firsts']], ['transport', 'Railroads and transport', '#4ea3ff', ['railroad', 'transport']],
+  ['work', 'Farms, mines and industry', '#ffd23f', ['agriculture', 'industry', 'mining', 'land_use']], ['nature', 'Land, water and parks', '#3ddc84', ['landscape', 'water', 'parks', 'mount_diablo']],
+  ['disasters', 'Earthquakes, floods and drought', '#ff7a1a', ['disaster_quake', 'disaster_flood', 'disaster_drought']], ['war', 'War', '#9aa9bb', ['war']],
+  ['society', 'People, rights and government', '#b98cff', ['civil_rights', 'people', 'culture', 'government']]];
+const HG_OF = Object.fromEntries(HGROUPS.flatMap(([g, , , cs]) => cs.map(c => [c, g]))), HG_COL = Object.fromEntries(HGROUPS.map(g => [g[0], g[2]]));
+const hgOf = d => HG_OF[d.cat] || 'towns';
+let hcat = '', HISTF = HIST;
+const colOf = d => { if (d.kind === 'history') return HG_COL[hgOf(d)] || ''; if (d.kind !== 'issue') return ''; const cs = catsOf(d); return CCOL[cat && cs.includes(cat) ? cat : cs[0]] || ''; }; // dot colour by topic (Kevin 2026-12-07)
 let mode = 'now', list = NOW, sel = null;
 
 // ---- time scales: News = months, History = piecewise so recent centuries get room
@@ -72,7 +81,7 @@ track.addEventListener('pointermove', e => dragging && pick(e));
 track.addEventListener('pointerup', () => { dragging = false; track.classList.remove('scrub'); if (picked) fly(picked); picked = null; });
 for (const b of document.querySelectorAll('#mode button')) b.onclick = () => {
   if (extTab) leaveExt();
-  mode = b.dataset.m; list = mode === 'now' ? NOW : HIST; document.querySelectorAll('#mode button').forEach(x => x.classList.toggle('on', x === b));
+  mode = b.dataset.m; list = mode === 'now' ? NOW : HISTF; document.querySelectorAll('#mode button').forEach(x => x.classList.toggle('on', x === b));
   clearSel(); drawTrack(); lastKey = ''; histPicture(mode === 'hist'); if (mode !== 'hist') histYear(null); updatePins(true); catVis(); }; // no story opens until its dot or pin is tapped (Kevin 2026-12-06)
 // ---- tab API for other modules (e.g. calendar.js): window.ccTabs.add({ id, label, enter(slot), leave() })
 // A module tab gets the bar's middle area (slot) while active; News/History hide their pins, card, outlines and track.
@@ -88,18 +97,22 @@ window.ccTabs = { add(t) { if (tabs.has(t.id)) return; tabs.set(t.id, t); const 
 // interest categories (Kevin 2026-12-07): one picker; only categories with stories are listed, with counts
 const catSel = $('#cat');
 { const mq = matchMedia('(max-width: 700px)'), place = () => mq.matches ? document.body.append(catSel) : $('#mode').after(catSel); place(); mq.addEventListener('change', place); } // phones: top-right corner, out of the narrow bar
-function catVis() { catSel.style.display = CATS && mode === 'now' && !extTab ? '' : 'none'; }
+function catVis() { catSel.style.display = (mode === 'hist' || CATS) && !extTab ? '' : 'none'; if (window.ccKeyPaint) window.ccKeyPaint(); }
 // colour key (Kevin 2026-12-09): a Key button opens the list of topic colours; pick one to show only that topic, or All
-if (CATS) { const n = c => NOWALL.filter(d => catsOf(d).includes(c)).length, kb = $('#keyb'), km = $('#keym'), esc2 = t => String(t).replace(/[&<>"]/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[m]);
-  const rows = [['', 'All topics', null, NOWALL.length]].concat(CATS.categories.filter(([c]) => n(c)).map(([c, l, col]) => [c, l, col, n(c)]));
-  const paint = () => { const r = rows.find(r => r[0] === cat) || rows[0]; kb.innerHTML = `<i class="sw${r[2] ? '' : ' all'}"${r[2] ? ` style="background:${r[2]}"` : ''}></i>${cat ? esc2(r[1]) : 'Key'}`;
-    km.innerHTML = rows.map(([c, l, col, k]) => `<button role="menuitemradio" aria-checked="${c === cat}" data-c="${c}" class="${c === cat ? 'on' : ''}"><i class="sw${col ? '' : ' all'}"${col ? ` style="background:${col}"` : ''}></i>${esc2(l)}<em>${k}</em></button>`).join(''); };
+{ const kb = $('#keyb'), km = $('#keym'), esc2 = t => String(t).replace(/[&<>"]/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[m]);
+  const rowsNow = () => { const n = c => NOWALL.filter(d => catsOf(d).includes(c)).length; return [['', 'All topics', null, NOWALL.length]].concat((CATS ? CATS.categories : []).filter(([c]) => n(c)).map(([c, l, col]) => [c, l, col, n(c)])); };
+  const rowsHist = () => { const n = g => HIST.filter(d => hgOf(d) === g).length; return [['', 'All history', null, HIST.length]].concat(HGROUPS.filter(([g]) => n(g)).map(([g, l, col]) => [g, l, col, n(g)])); };
+  const cur = () => mode === 'hist' ? hcat : cat;
+  const paint = () => { const rows = mode === 'hist' ? rowsHist() : rowsNow(), c0 = cur(), r = rows.find(r => r[0] === c0) || rows[0]; kb.innerHTML = `<i class="sw${r[2] ? '' : ' all'}"${r[2] ? ` style="background:${r[2]}"` : ''}></i>${c0 ? esc2(r[1]) : 'Key'}`;
+    km.innerHTML = rows.map(([c, l, col, k]) => `<button role="menuitemradio" aria-checked="${c === c0}" data-c="${c}" class="${c === c0 ? 'on' : ''}"><i class="sw${col ? '' : ' all'}"${col ? ` style="background:${col}"` : ''}></i>${esc2(l)}<em>${k}</em></button>`).join(''); };
   const shut = () => { catSel.classList.remove('open'); kb.setAttribute('aria-expanded', 'false'); };
   kb.onclick = e => { e.stopPropagation(); const o = catSel.classList.toggle('open'); kb.setAttribute('aria-expanded', o); };
-  km.onclick = e => { const b = e.target.closest('button'); if (!b) return; e.stopPropagation(); cat = b.dataset.c; NOW = cat ? NOWALL.filter(d => catsOf(d).includes(cat)) : NOWALL; if (mode === 'now') list = NOW;
+  km.onclick = e => { const b = e.target.closest('button'); if (!b) return; e.stopPropagation(); const c = b.dataset.c;
+    if (mode === 'hist') { hcat = c; HISTF = c ? HIST.filter(d => hgOf(d) === c) : HIST; list = HISTF; }
+    else { cat = c; NOW = c ? NOWALL.filter(d => catsOf(d).includes(c)) : NOWALL; list = NOW; }
     clearSel(); drawTrack(); lastKey = ''; updatePins(true); paint(); shut(); };
   addEventListener('pointerdown', e => { if (!e.target.closest('#cat')) shut(); }, true); addEventListener('keydown', e => { if (e.key === 'Escape') shut(); });
-  paint(); }
+  window.ccKeyPaint = paint; paint(); }
 catVis();
 window.dispatchEvent(new Event('cctabs-ready'));
 // History (Kevin 2026-12-06): show the picture with the buildings removed (Sentinel-2 Mar 2025, built-up areas GENERATED from nearby open land and terrain)
@@ -109,12 +122,7 @@ const idle = async () => { await new Promise(r => setTimeout(r, 60)); for (let k
 async function setPic(li, wantNb) {
   if (!li) return; if (li.getAttribute('aria-selected') !== 'true') { li.click(); await idle(); }
   const nb = document.getElementById('nb'); if (nb && !nb.hidden && (nb.getAttribute('aria-pressed') === 'true') !== wantNb) { nb.click(); await idle(); } }
-async function histPicture(on) {
-  const lis = [...document.querySelectorAll('#list li')]; if (!lis.length) return;
-  if (on) return; // History no longer switches pictures (hist_ground.js hides today's ground); the Mar 2025 no-buildings zoom set was removed, which capped zoom at ~13 km (Kevin 2026-12-07)
-  if (false) { const curLi = lis.find(l => l.getAttribute('aria-selected') === 'true') || lis.find(l => /NAIP/.test(l.textContent)); if (!prevPic) prevPic = { i: curLi && curLi.dataset.i, nb: document.getElementById('nb').getAttribute('aria-pressed') === 'true' };
-    await setPic(lis.find(l => /Mar 2025/.test(l.textContent)), true); }
-  else if (prevPic) { const p = prevPic; prevPic = null; await setPic(lis.find(l => l.dataset.i === p.i), p.nb); } }
+async function histPicture(on) {} // the map-style picker is gone (Kevin 2026-12-08): History never switches pictures
 
 // ---- card
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -122,7 +130,7 @@ const WHERE = { site: 'Location: the site', town: 'Location: town (approximate)'
 function select(d) {
   if (!d) return; sel = d; if (d.kind === 'landmark') { $('#head').style.display = 'none'; for (const e of dotEls.values()) e.classList.remove('on'); } else setHead(d); if (mode === 'hist' && d.kind === 'history') setNow(d.y);
   const isI = d.kind === 'issue', body = d.text ? `<p>${esc(d.text)}</p>` : '', q = !isI && d.quote ? `<blockquote>“${esc(d.quote)}”</blockquote>` : '';
-  $('#cbody').innerHTML = `<div class="k"><i style="background:${isI ? colOf(d) || 'var(--issue)' : 'var(--hist)'}"></i>${esc(isI ? d.cat : d.era)}</div>
+  $('#cbody').innerHTML = `<div class="k"><i style="background:${isI ? colOf(d) || 'var(--issue)' : colOf(d) || 'var(--hist)'}"></i>${esc(isI ? d.cat : d.era)}</div>
     <h2>${esc(d.title)}</h2><div class="m">${esc(fmtDate(d))} · ${d.kind === 'landmark' ? esc(d.addr || '') : WHERE[d.where] || ''}</div><div class="more">${body}${q}
     <a href="${esc(d.src.url)}" target="_blank" rel="noopener">Source: ${esc(d.src.name)}${d.src.title && d.src.name !== d.src.title ? ' · ' + esc(d.src.title) : ''} ↗</a>${(d.more || []).map(m => `<br><a href="${esc(m.url)}" target="_blank" rel="noopener">Also: ${esc(m.name)} · ${esc(m.title)} ↗</a>`).join('')}</div>`;
   if (routesFor(d).length || ovHas(d, 'creeks')) { const ags = [...new Set(routesFor(d).map(r => r.agency))];
@@ -498,7 +506,7 @@ const pinsEl = $('#pins'); let pinEls = new Map();
 function below(c) { const p = c.position; return p.y < Math.max(ground(p.x, p.z), 0) + 5; }
 function updatePins(rebuild) {
   if (!cc) return;
-  const show = (mode === 'now' ? NOW : HIST.filter(d => hlife(d) > .02).concat(LMS.filter(d => !(window.ccHistYear < 1769) || /Mount Diablo$|CA-CCO/.test(d.title)))).filter(d => d.xz); // sites built after contact are hidden on the pre-colonial map
+  const show = (mode === 'now' ? NOW : HISTF.filter(d => hlife(d) > .02).concat(LMS.filter(d => !(window.ccHistYear < 1769) || /Mount Diablo$|CA-CCO/.test(d.title)))).filter(d => d.xz); // sites built after contact are hidden on the pre-colonial map
   if (sel && sel.xz && !show.includes(sel)) show.push(sel);
   if (rebuild) { pinsEl.innerHTML = ''; pinEls = new Map();
     for (const d of show) { const e = document.createElement('div'); e.className = 'pin ' + (d.kind === 'issue' ? 'i' : d.kind === 'landmark' ? 'lm' : 'h') + (d.where === 'area' ? ' area' : '') + (d === sel && $('#card').classList.contains('show') ? ' sel' : '');

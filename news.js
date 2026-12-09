@@ -15,7 +15,7 @@ const CCOL = Object.fromEntries((CATS ? CATS.categories : []).map(c => [c[0], c[
 const HGROUPS = [['native', 'Native peoples', '#e8a75a', ['indigenous']], ['colonial', 'Spanish and Mexican era', '#d0644a', ['mission', 'rancho', 'exploration']],
   ['towns', 'Towns and settlement', '#f1e3b3', ['town', 'settlement', 'firsts']], ['transport', 'Railroads and transport', '#4ea3ff', ['railroad', 'transport']],
   ['work', 'Farms, mines and industry', '#ffd23f', ['agriculture', 'industry', 'mining', 'land_use']], ['nature', 'Land, water and parks', '#3ddc84', ['landscape', 'water', 'parks', 'mount_diablo']],
-  ['disasters', 'Earthquakes, floods and drought', '#ff7a1a', ['disaster_quake', 'disaster_flood', 'disaster_drought']], ['war', 'War', '#9aa9bb', ['war']],
+  ['disasters', 'Earthquakes, fires, floods and drought', '#ff7a1a', ['disaster_quake', 'disaster_flood', 'disaster_drought', 'disaster_fire']], ['war', 'War', '#9aa9bb', ['war']],
   ['society', 'People, rights and government', '#b98cff', ['civil_rights', 'people', 'culture', 'government']]];
 const HG_OF = Object.fromEntries(HGROUPS.flatMap(([g, , , cs]) => cs.map(c => [c, g]))), HG_COL = Object.fromEntries(HGROUPS.map(g => [g[0], g[2]]));
 const hgOf = d => HG_OF[d.cat] || 'towns';
@@ -429,7 +429,7 @@ function drawRegions(cam, v, w, h) {
 let tribe3 = null;
 function drawTribes(cam, v, w, h) {
   const T = LAY.tribes; tribe3 = tribe3 || lines3(T.lines);
-  strokeParts(tribe3, cam, v, w, h); g2.setLineDash([]); g2.strokeStyle = 'rgba(0,0,0,.35)'; g2.lineWidth = LW * 7; g2.stroke(); g2.strokeStyle = 'rgba(235,225,200,.55)'; g2.lineWidth = LW * 4; g2.stroke();
+  strokeParts(tribe3, cam, v, w, h); g2.lineJoin = g2.lineCap = 'round'; g2.setLineDash([]); g2.strokeStyle = 'rgba(245,232,200,.10)'; g2.lineWidth = LW * 14; g2.stroke(); g2.strokeStyle = 'rgba(245,232,200,.16)'; g2.lineWidth = LW * 7; g2.stroke(); g2.strokeStyle = 'rgba(0,0,0,.45)'; g2.lineWidth = LW * 3; g2.stroke(); g2.setLineDash([LW * 9, LW * 6]); g2.strokeStyle = 'rgba(250,240,215,.9)'; g2.lineWidth = LW * 1.6; g2.stroke(); g2.setLineDash([]); // soft band + dashed centre line: the borders were approximate (Kevin 2026-12-08: make them look better)
   g2.font = 'italic 600 ' + (PHONE ? 11 : 14) + 'px system-ui, -apple-system, Segoe UI, sans-serif'; g2.textAlign = 'center'; g2.lineWidth = LW * 3; g2.strokeStyle = 'rgba(0,0,0,.7)'; g2.fillStyle = '#f3ead6';
   const GC = { miwok: '#f3d98a', ohlone: '#9fd6ff', karkin: '#b8f0c0', yokuts: '#f5b3a0' }; // one colour per language group, so each tribe's side of the line is clear
   for (const n of T.names) { g2.fillStyle = GC[n.group] || '#f3ead6'; v.set(n.xz[0], ground(n.xz[0], n.xz[1]) + 30, n.xz[1]).project(cam); if (v.z > 1 || v.z < -1) continue;
@@ -506,7 +506,7 @@ const pinsEl = $('#pins'); let pinEls = new Map();
 function below(c) { const p = c.position; return p.y < Math.max(ground(p.x, p.z), 0) + 5; }
 function updatePins(rebuild) {
   if (!cc) return;
-  const show = (mode === 'now' ? NOW : HISTF.filter(d => hlife(d) > .02).concat(LMS.filter(d => !(window.ccHistYear < 1769) || /Mount Diablo$|CA-CCO/.test(d.title)))).filter(d => d.xz); // sites built after contact are hidden on the pre-colonial map
+  const show = (mode === 'now' ? NOW : HISTF.filter(d => hlife(d) > .02).concat(LMS.filter(d => /Mount Diablo$|CA-CCO/.test(d.title) || (d.y0 != null && window.ccHistYear >= d.y0)))).filter(d => d.xz); // sites built after contact are hidden on the pre-colonial map
   if (sel && sel.xz && !show.includes(sel)) show.push(sel);
   if (rebuild) { pinsEl.innerHTML = ''; pinEls = new Map();
     for (const d of show) { const e = document.createElement('div'); e.className = 'pin ' + (d.kind === 'issue' ? 'i' : d.kind === 'landmark' ? 'lm' : 'h') + (d.where === 'area' ? ' area' : '') + (d === sel && $('#card').classList.contains('show') ? ' sel' : '');

@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Contra Costa cutout</title>
+<link rel="preload" href="coin.webp" as="image" fetchpriority="high">
 <style>
 /* VOICE: quiet museum diorama
    IDEA: a cut block of the county on a plinth of air
@@ -12,7 +13,20 @@
    LAYOUT: full-bleed canvas */
 html,body{margin:0;height:100%;overflow:hidden;background:radial-gradient(ellipse at 50% 35%,#3a4550 0%,#1b2127 60%,#101418 100%)}
 canvas{display:block;width:100%;height:100%;touch-action:none}
-#load{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);width:160px;height:3px;background:#ffffff22;border-radius:2px;overflow:hidden}
+#load{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);display:flex;flex-direction:column;align-items:center;gap:34px;transition:opacity .5s;pointer-events:none;--d:min(168px,42vw);--t:calc(var(--d)*.075)}
+#load b{display:block;width:160px;height:3px;background:#ffffff22;border-radius:2px;overflow:hidden}
+#coin{width:var(--d);height:var(--d);perspective:calc(var(--d)*6)}
+#coin>s{display:block;position:relative;width:100%;height:100%;transform-style:preserve-3d;transform:rotateX(14deg)}
+#coin>s>s{position:absolute;inset:0;transform-style:preserve-3d;animation:spin 2.6s linear infinite}
+#coin u{position:absolute;inset:0;border-radius:50%;background:url(coin.webp) 0 0/200% 100%;backface-visibility:hidden;transform:translateZ(calc(var(--t)/2))}
+#coin u+u{transform:rotateY(180deg) translateZ(calc(var(--t)/2))}
+#coin u i{position:absolute;inset:0;border-radius:50%;background:inherit;background-position:100% 0;animation:litf 2.6s linear infinite}
+#coin u+u i{animation-name:litb}
+#coin em{position:absolute;left:50%;top:50%;height:var(--t);margin:calc(var(--t)/-2) 0 0 calc(var(--h)/-2);width:var(--h);background:repeating-linear-gradient(90deg,#0003 0 1px,#0000 1px 3px),linear-gradient(180deg,#6e4a12,#e9c46a 30%,#fff1b8 50%,#e0b04f 70%,#6e4a12);filter:brightness(var(--l))}
+@keyframes spin{to{transform:rotateY(360deg)}}
+@keyframes litf{0%,100%{opacity:.5}25%{opacity:1}50%{opacity:.5}75%{opacity:0}}
+@keyframes litb{0%,100%{opacity:.5}25%{opacity:0}50%{opacity:.5}75%{opacity:1}}
+@media (prefers-reduced-motion:reduce){#coin>s>s,#coin u i{animation-duration:12s}}
 #pick{position:fixed;left:16px;bottom:16px;font:13px/1.3 system-ui,-apple-system,sans-serif;color:#e8edf1}
 #btn,#nb{font:inherit;color:inherit;background:#0e1317cc;border:1px solid #ffffff2e;border-radius:8px;padding:10px 14px;min-height:40px;cursor:pointer;backdrop-filter:blur(6px)}
 #btn:focus-visible,#nb:focus-visible,#list li:focus-visible{outline:2px solid #9cc3e0;outline-offset:2px}
@@ -21,12 +35,13 @@ canvas{display:block;width:100%;height:100%;touch-action:none}
 #list li{padding:9px 12px;border-radius:5px;cursor:pointer}
 #list li:hover{background:#ffffff1a}#list li[aria-selected=true]{background:#ffffff2e}
 #attr{position:fixed;right:10px;bottom:8px;font:11px/1.3 system-ui,-apple-system,sans-serif;color:#e8edf1cc;max-width:60vw;text-align:right;pointer-events:none}
-#load i{display:block;height:100%;width:0;background:#cfd8df;transition:width .2s}
+#load b i{display:block;height:100%;width:0;background:#cfd8df;transition:width .2s}
 </style>
 </head>
 <body>
 <div id="attr" hidden></div>
-<div id="load"><i id="loadbar"></i></div>
+<div id="load"><div id="coin"><s><s id="cs"><u><i></i></u><u><i></i></u></s></s></div><b><i id="loadbar"></i></b></div>
+<script>{const c=document.getElementById('cs'),N=40,h='calc(var(--d)*'+(Math.PI/N*1.04).toFixed(4)+')';for(let k=0;k<N;k++){const a=k*360/N,e=document.createElement('em');e.style.cssText='--h:'+h+';--l:'+(0.62+0.45*Math.max(0,Math.cos((a+30)*Math.PI/180))).toFixed(2)+';transform:rotateZ('+a+'deg) translateY(calc(var(--d)/-2)) rotateX(90deg)';c.appendChild(e);}}</script>
 <div id="pick"><button id="btn" type="button" aria-haspopup="listbox" aria-expanded="false"></button> <button id="nb" type="button" aria-pressed="false" hidden></button><ul id="list" role="listbox" hidden></ul></div>
 <script type="module">
 import * as THREE from './three.module.js';
@@ -390,7 +405,7 @@ controls.update();
 const size = () => { const w = innerWidth, h = innerHeight; renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix(); };
 addEventListener('resize', size); size();
 window.cc = { camera, controls, renderer, THREE, scene, model }; // used by the flyover renderer and the news timeline (news.js) // used only by the offline flyover renderer
-document.getElementById('load').remove();
+{ const ld = document.getElementById('load'); ld.style.opacity = 0; setTimeout(() => ld.remove(), 600); }
 // zoom sets: sharper ground and pictures that load only where the camera is close; a set is opened the first time its picture is picked
 const ZS = { s2025summer: ['tpk/'], s2025spring: ['tpk_s2025spring/'] }; // no zoom set for the buildings-removed pictures (artifact size); those stay at the county picture
 const zsets = new Map();

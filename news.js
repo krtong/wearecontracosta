@@ -472,7 +472,16 @@ function drawShapes() {
       g2.fillStyle = sh.kind === 'city' ? '#fff' : st.s; lines.forEach((l, i) => { g2.strokeText(l, lx, ly + i * lh); g2.fillText(l, lx, ly + i * lh); }); });
   }
   if (open && sel.counts) drawCounts(sel.counts, cam, v, w, h, labels, placed);
+  if (open && sel.alpr && LAY.alpr) drawAlpr(cam, v, w, h);
   g2.globalAlpha = 1; labels.forEach(f => f());
+}
+// license plate reader cameras on the plate reader stories (Kevin 2026-12-08): OpenStreetMap's ALPR points, Flock pink, other makers grey
+let alpr3 = null;
+function drawAlpr(cam, v, w, h) {
+  alpr3 = alpr3 || LAY.alpr.pts.map(([x, z, f]) => [x, ground(x, z) + 10, z, f]); const r = PHONE ? 2.2 : 2.8;
+  for (const f of [0, 1]) { g2.beginPath();
+    for (const [x, y, z, ff] of alpr3) { if (ff !== f) continue; v.set(x, y, z).project(cam); if (v.z > 1 || v.z < -1) continue; const sx = (v.x + 1) / 2 * w, sy = (1 - v.y) / 2 * h; if (sx < -5 || sx > w + 5 || sy < -5 || sy > h + 5) continue; g2.moveTo(sx + r, sy); g2.arc(sx, sy, r, 0, Math.PI * 2); }
+    g2.fillStyle = f ? '#ff9ec4' : '#c9ced4'; g2.fill(); g2.lineWidth = 1; g2.strokeStyle = 'rgba(0,0,0,.6)'; g2.stroke(); }
 }
 // people counted per community (Kevin 2026-12-08): a circle on the ground, area proportional to the count, at the middle of each community
 function drawCounts(C, cam, v, w, h, labels, placed) {

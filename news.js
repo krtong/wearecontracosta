@@ -60,6 +60,7 @@ const track = $('#track'), dotsEl = $('#dots');
 function drawTrack() {
   dotsEl.innerHTML = '';
   for (const [y, t, c] of SC[mode].ticks) { const e = document.createElement('div'); e.className = 'tick ' + (c || ''); e.style.left = pos(y) * 100 + '%'; e.textContent = t; dotsEl.append(e); }
+  { let end = -1e9; for (const e of dotsEl.querySelectorAll('.tick')) { if (getComputedStyle(e).display === 'none') continue; const r = e.getBoundingClientRect(); if (r.left < end + 6) e.classList.add('hide'); else end = r.right; } } // a label that would run into the one before it is left out
   // every dot is its own tap target (Kevin 2026-12-06); dots that would overlap fan out upward into lanes
   const tw = track.clientWidth || 800, small = innerWidth < 700, gap = small ? 8 : 10, step = small ? 5 : 7, top0 = small ? 19 : 31, ends = [-99, -99, -99, -99];
   dotEls = new Map();
@@ -511,13 +512,16 @@ function drawSheets(cam, v, w, h, Y) {
 }
 // Town maps: Sanborn key sheets (1884-1920), recorded town plats (1868-1891) and 1938 Thomas Bros. tract maps. An edition shows until the
 // same series' next edition; printed limits and Sanborn's mapped area stop at 1947, where the dated city limits (bounds.js) begin.
-const TOWNS = {}; for (const q of (RG.towns || [])) { (TOWNS[q.grp] = TOWNS[q.grp] || []).push(q);
+// their street blocks and buildings (3 MB) are in hist_towns.json, loaded the first time History shows a year they cover (as hist_water.json)
+const TOWNS = {}; let townsLoading = false; const addTowns = L => { for (const q of L) { (TOWNS[q.grp] = TOWNS[q.grp] || []).push(q);
   for (const f of q.feats) if (f.ring && (f.c === 'own' || f.c === 'area' || f.c === 'tract')) Object.assign(f, { rings: [f.ring], kind: 'landmark', where: 'town', era: 'Towns and tracts', reg: q.src.title.split(',')[0], when: String(q.year), addr: '',
     title: f.c === 'own' ? (f.lab || 'Unnamed holding') : f.c === 'area' ? q.place + ' as mapped in ' + q.year : (f.lab || q.place + ' tract') ,
     text: f.c === 'area' ? 'The part of ' + q.place + ' drawn on the ' + q.src.title + '.' : (f.lab ? f.lab + ' on the ' : 'As drawn on the ') + q.src.title + '.' + (f.ac ? ' The map gives ' + f.ac + ' acres.' : ''), src: q.src, more: [] }); }
-for (const k in TOWNS) TOWNS[k].sort((a, b) => a.year - b.year);
+for (const k in TOWNS) TOWNS[k].sort((a, b) => a.year - b.year); };
+if (RG.towns) addTowns(RG.towns); // an older news.json that still holds them
 const TSTY = { limit: ['rgba(255,255,255,.95)', 1.6, [8, 3, 2, 3]], area: ['rgba(255,236,200,.8)', 1, null], block: ['rgba(240,225,190,.7)', .7, null], bldg: ['rgba(255,240,215,.8)', .5, null], tract: ['rgba(232,188,120,.9)', 1.3, null], own: ['rgba(232,188,120,.85)', 1.1, null] };
 function drawTowns(cam, v, w, h, Y) {
+  if (!RG.towns && !townsLoading) { townsLoading = true; fetch('hist_towns.json').then(r => r.json()).then(L => { addTowns(L); lastKey = ''; }).catch(() => { }); }
   // street blocks, buildings and tract/owner lines only when zoomed in on a town (Kevin 2026-12-10: no masses of lines over the county view)
   const gz = ground(cam.position.x, cam.position.z), near = cam.position.y - (gz === null ? 0 : gz) < 7000;
   for (const k in TOWNS) { let s = null; for (const q of TOWNS[k]) if (Y >= q.year) s = q; if (!s) continue;
@@ -546,10 +550,10 @@ function drawRegions(cam, v, w, h) {
     g2.strokeStyle = 'rgba(0,0,0,.35)'; g2.lineWidth = LW * 3.5; g2.stroke(); g2.strokeStyle = on ? 'rgba(255,214,150,1)' : 'rgba(232,188,120,.8)'; g2.lineWidth = LW * (on ? 2.4 : 1.3); g2.stroke(); g2.setLineDash([]); }
     for (const p of r.p3) { const pts = []; for (const [x, y, z] of p) { v.set(x, y, z).project(cam); if (v.z > 1 || v.z < -1) continue; pts.push([(v.x + 1) / 2 * w, (1 - v.y) / 2 * h]); } if (pts.length > 2) dimHits.push({ pts, d: r }); }
     g2.globalAlpha = 1; v.set(r.xz[0], ground(r.xz[0], r.xz[1]) + 20, r.xz[1]).project(cam); if (v.z > 1 || v.z < -1) continue; labs.push([r, (v.x + 1) / 2 * w, (1 - v.y) / 2 * h]); }
-  g2.font = '500 ' + (PHONE ? 9 : 11.5) + 'px ' + F; g2.textAlign = 'center'; g2.lineWidth = LW * 3; g2.strokeStyle = 'rgba(0,0,0,.7)'; g2.fillStyle = '#ecc98f';
+  g2.font = '500 ' + (PHONE ? 10.5 : 11.5) + 'px ' + F; g2.textAlign = 'center'; g2.lineWidth = LW * 3; g2.strokeStyle = 'rgba(0,0,0,.7)'; g2.fillStyle = '#ecc98f';
   // no two names on top of each other, and none under a pin or a town name (Kevin 2026-12-10: Las Juntas sat on El Hambre y las Bolsas):
   // each name tries its spot, then just above, then just below; if all are taken it is left out at this view
-  const fs = PHONE ? 9 : 11.5, pins = window.ccPinBoxes || [], taken = [...(window.ccTownBoxes || [])], ov = (L, b) => L.some(o => b[0] < o[2] && b[2] > o[0] && b[1] < o[3] && b[3] > o[1]), hit = b => ov(pins, b) || ov(taken, b);
+  const fs = PHONE ? 10.5 : 11.5, pins = window.ccPinBoxes || [], taken = [...(window.ccTownBoxes || [])], ov = (L, b) => L.some(o => b[0] < o[2] && b[2] > o[0] && b[1] < o[3] && b[3] > o[1]), hit = b => ov(pins, b) || ov(taken, b);
   for (const [r, x, y] of labs) { if (x < 0 || x > w || y < 0 || y > h) continue; const t = r.name.replace(/^Rancho /, ''), tw = g2.measureText(t).width / 2 + 3;
     if (ov(taken, [x - tw, y - fs, x + tw, y + 3])) continue; const dy = [0, -(fs + 9), fs + 9].find(o => !hit([x - tw, y + o - fs, x + tw, y + o + 3])); if (dy === undefined) continue; // another name here: this one is left out; a pin here: it moves aside taken.push([x - tw, y + dy - fs, x + tw, y + dy + 3]);
     g2.globalAlpha = r.al; g2.strokeText(t, x, y + dy); g2.fillText(t, x, y + dy); } g2.globalAlpha = 1;

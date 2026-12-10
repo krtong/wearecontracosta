@@ -1,8 +1,11 @@
 // Zoom tiles: the top surface as a quadtree of 256 px photo tiles with 65 x 65 heights, sharper levels loading as you zoom in.
 // Tile files come from build_zoom.py: tiles/{z}/{x}/{y}.jpg and .png, listed in tiles/manifest.json.
-export async function setupTiles({ THREE, model, camera, renderer, maskT, shadeT, meta, cx, cy, lite = false, base = 'tiles/' }) {
+// The tiles are the county's top surface at every distance (index.html draws no whole-county ground mesh); a county-wide
+// picture from the picker can be laid over them (pic: { tex, use, tex2, mix } uniforms shared with index.html).
+export async function setupTiles({ THREE, model, camera, renderer, maskT, shadeT, meta, cx, cy, lite = false, base = 'tiles/', manP = null, pic = null, maxLevel = 99, paint = null, water = false, allow = null }) {
+  // paint(key, hIm, img) -> { tex, dz }: a set that draws its own picture per tile (History: layers composed for the dial year) and may lift heights
   let man;
-  try { const r = await fetch(base + 'manifest.json'); if (!r.ok) return null; man = await r.json(); } catch (e) { return null; }
+  try { if (manP) man = await manP; else { const r = await fetch(base + 'manifest.json'); if (!r.ok) return null; man = await r.json(); } if (!man) return null; } catch (e) { return null; }
   // tiles may come one file each (tiles/{z}/{x}/{y}.jpg/.png) or bundled: levels 0-3 in one pack, deeper tiles by their level-3 ancestor
   const packs = new Map();
   // pack = one level of one level-3 area, so a pack holds only tiles the view is about to need; a picture-only set takes its heights from another set
@@ -18,7 +21,8 @@ export async function setupTiles({ THREE, model, camera, renderer, maskT, shadeT
   // and level (t_<z> for the top levels), tile (x, y) at its offset inside; the last few atlases stay decoded
   const atlases = new Map();
   const atlas = id => { let v = atlases.get(id); if (v) atlases.delete(id); else v = Promise.all([loadImg(base + 'h_' + id + '.webp'), loadImg(base + 'p_' + id + '.webp')]);
-    atlases.set(id, v); while (atlases.size > (lite ? 2 : 8))  /* a deep-level atlas decodes to 64 MB; phones keep only two */ atlases.delete(atlases.keys().next().value); return v; };
+    atlases.set(id, v); /* a deep-level atlas decodes to 64 MB; phones keep one, plus the small whole-county ones (t_0..t_3) */
+    const deep = [...atlases.keys()].filter(k => k[0] !== 't'); while (deep.length > (lite ? 1 : 8)) atlases.delete(deep.shift()); return v; };
   const cut = (im, i, j, w) => { const c = document.createElement('canvas'); c.width = c.height = w; c.getContext('2d').drawImage(im, i * w, j * w, w, w, 0, 0, w, w); return c; };
   const pair = async key => {
     if (!man.atlas) return Promise.all([src(key, 'png').then(loadImg), src(key, 'jpg').then(loadImg)]);
@@ -26,14 +30,14 @@ export async function setupTiles({ THREE, model, camera, renderer, maskT, shadeT
     const ox = z <= 3 ? 0 : (x >> sh) << sh, oy = z <= 3 ? 0 : (y >> sh) << sh, [h, p] = await atlas(id);
     return [cut(h, x - ox, y - oy, man.nv), cut(p, x - ox, y - oy, man.px)];
   };
-  const { levels: LMAX, s0: S0, nv: NV, x0: X0, y1: Y1 } = man;
+  const { s0: S0, nv: NV, x0: X0, y1: Y1 } = man, LMAX = Math.min(man.levels, maxLevel);
   const W = meta.x1 - meta.x0, H = meta.y1 - meta.y0;
   const group = new THREE.Group(); group.visible = false; model.add(group);
-  const has = k => k in man.tiles;
-  const SKIRT = false; // cracks show the 20 m surface, lowered underneath (see index.html)
+  const has = k => k in man.tiles && (!allow || allow(k)); // allow: a set may stop short of the finest level except where it has detail
+  const SKIRT = true; // the tiles are the whole top surface: skirts hide cracks between levels
   const cache = new Map(); // key -> { mesh, state: 'loading'|'ready'|'failed', used }
-  let frame = 0, active = false, inflight = 0, fresh = 0;
-  const MAXQ = lite ? 6 : 16, SHARP = 1.0, KEEP = lite ? 400 : 1400; // phones: fewer parallel loads and a smaller cache, same sharpness
+  let drawE = [], frame = 0, active = false, inflight = 0, fresh = 0, gen = 0, stale = 0;
+  const MAXQ = lite ? 4 : 16, SHARP = 1.0, KEEP = lite ? 180 : 1400; // phones: about 60 MB of tile pictures at most // phones: fewer parallel loads and a smaller cache, same sharpness
   const queue = [], PR = Math.min(devicePixelRatio, 2);
 
   // one material per tile (own photo), sharing the county mask so tiles stop at the county line
@@ -41,13 +45,18 @@ export async function setupTiles({ THREE, model, camera, renderer, maskT, shadeT
     const m = new THREE.MeshStandardMaterial({ map: tex, roughness: 1, metalness: 0, side: THREE.DoubleSide });
     m.onBeforeCompile = sh => {
       sh.uniforms.cMask = { value: maskT }; sh.uniforms.cShade = { value: shadeT };
+      const P0 = pic || { tex: { value: null }, use: { value: 0 }, tex2: { value: null }, mix: { value: 0 } }; sh.uniforms.cPic = P0.tex; sh.uniforms.cUse = P0.use; sh.uniforms.cPic2 = P0.tex2; sh.uniforms.cMix = P0.mix;
       sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec2 vMaskUv;')
         .replace('#include <begin_vertex>', `#include <begin_vertex>\nvMaskUv = vec2((position.x + ${cx.toFixed(1)}) / ${W.toFixed(1)}, 1.0 - (position.z + ${cy.toFixed(1)}) / ${H.toFixed(1)});`);
-      sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform sampler2D cMask; uniform sampler2D cShade; varying vec2 vMaskUv;')
+      sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform sampler2D cMask; uniform sampler2D cShade; uniform sampler2D cPic, cPic2; uniform float cUse, cMix; varying vec2 vMaskUv;')
         .replace('#include <clipping_planes_fragment>', '#include <clipping_planes_fragment>\nif (texture2D(cMask, vMaskUv).r < 0.5) discard;')
-        .replace('#include <map_fragment>', man.shaded ? '#include <map_fragment>' : '#include <map_fragment>\ndiffuseColor.rgb *= texture2D(cShade, vMaskUv).r * 1.4;'); // some tile sets carry the shading in their pictures
+        .replace('#include <map_fragment>', '#include <map_fragment>\nbool pk = cUse > 0.5; if (pk) { diffuseColor.rgb = texture2D(cPic, vMaskUv).rgb; if (cMix > 0.0) diffuseColor.rgb = mix(diffuseColor.rgb, texture2D(cPic2, vMaskUv).rgb, cMix); }\n' + (man.shaded ? 'if (pk) ' : '') + 'diffuseColor.rgb *= texture2D(cShade, vMaskUv).r * 1.4;' + (water ?
+          // picture alpha = water code: bay < 0.75, creek ~0.784, land 1 (glossy water with the sky reflected, as hist_ground.js had it)
+          '\nfloat bay = clamp((0.75 - sampledDiffuseColor.a) * 4.0, 0.0, 1.0); float river = clamp(1.0 - abs(sampledDiffuseColor.a - 0.784) * 8.0, 0.0, 1.0) * (1.0 - bay); diffuseColor.a = 1.0;' : ''))
+        .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>' + (water ? '\nfloat fres = 0.12 + 0.88 * pow(1.0 - abs(dot(normalize(vViewPosition), normal)), 4.0); totalEmissiveRadiance += bay * fres * vec3(0.30, 0.42, 0.55);' : ''))
+        .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>' + (water ? '\nroughnessFactor = mix(mix(roughnessFactor, 0.08, bay), 0.4, river);' : '')); // a picker picture over the tiles; some tile sets carry the shading in their own pictures // some tile sets carry the shading in their pictures
     };
-    m.customProgramCacheKey = () => 'cc-tile' + (man.shaded ? '-s' : '');
+    m.customProgramCacheKey = () => 'cc-tile' + (man.shaded ? '-s' : '') + (water ? '-w' : '');
     return m;
   };
 
@@ -55,9 +64,9 @@ export async function setupTiles({ THREE, model, camera, renderer, maskT, shadeT
 
   const pixels = im => { const c = document.createElement('canvas'); c.width = im.width; c.height = im.height; const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(im, 0, 0); return g.getImageData(0, 0, im.width, im.height).data; };
 
-  const build = (z, x, y, hIm, img) => {
+  const build = (z, x, y, hIm, img, pt = null) => {
     const { S, x0, z0 } = box(z, x, y), sp = S / (NV - 1), hp = pixels(hIm), N = NV * NV;
-    const h = new Float32Array(N); for (let i = 0; i < N; i++) h[i] = (hp[i * 4] * 256 + hp[i * 4 + 1]) / 50 - 60;
+    const h = new Float32Array(N); for (let i = 0; i < N; i++) h[i] = (hp[i * 4] * 256 + hp[i * 4 + 1]) / 50 - 60 + (pt && pt.dz ? pt.dz[i] : 0);
     const sk = Math.max(4, S / 30), nE = 4 * NV, P = new Float32Array((N + nE) * 3), U = new Float32Array((N + nE) * 2), Nn = new Float32Array((N + nE) * 3);
     for (let j = 0; j < NV; j++) for (let i = 0; i < NV; i++) {
       const k = j * NV + i; P[k * 3] = x0 + i * sp; P[k * 3 + 1] = h[k]; P[k * 3 + 2] = z0 + j * sp; U[k * 2] = (0.5 + 255 * i / (NV - 1)) / 256; U[k * 2 + 1] = 1 - (0.5 + 255 * j / (NV - 1)) / 256; // texel centres at the edges, so no bleed
@@ -69,29 +78,34 @@ export async function setupTiles({ THREE, model, camera, renderer, maskT, shadeT
     const edge = []; for (let i = 0; i < NV; i++) edge.push(i); for (let j = 0; j < NV; j++) edge.push(j * NV + NV - 1);
     for (let i = NV - 1; i >= 0; i--) edge.push((NV - 1) * NV + i); for (let j = NV - 1; j >= 0; j--) edge.push(j * NV);
     const mx = x0 + S / 2, mz = z0 + S / 2;
-    edge.forEach((k, e) => { const v = N + e; P[v * 3] = P[k * 3] + (mx - P[k * 3]) * 0.04; P[v * 3 + 1] = P[k * 3 + 1] - sk; P[v * 3 + 2] = P[k * 3 + 2] + (mz - P[k * 3 + 2]) * 0.04; /* leans under its own tile */ U[v * 2] = U[k * 2]; U[v * 2 + 1] = U[k * 2 + 1]; Nn.set(Nn.subarray(k * 3, k * 3 + 3), v * 3); });
+    edge.forEach((k, e) => { const v = N + e; P[v * 3] = P[k * 3]; P[v * 3 + 1] = P[k * 3 + 1] - sk; P[v * 3 + 2] = P[k * 3 + 2]; /* straight down, so it fills any crack against a neighbour at another level */ U[v * 2] = U[k * 2]; U[v * 2 + 1] = U[k * 2 + 1]; Nn.set(Nn.subarray(k * 3, k * 3 + 3), v * 3); });
     const I = new Uint32Array((NV - 1) * (NV - 1) * 6 + nE * 6); let t = 0;
     for (let j = 0; j < NV - 1; j++) for (let i = 0; i < NV - 1; i++) { const a = j * NV + i, b = a + 1, d = a + NV, f = d + 1; I[t++] = a; I[t++] = d; I[t++] = b; I[t++] = b; I[t++] = d; I[t++] = f; } // same winding as the 20 m surface: up normals face front
     for (let e = 0; e < (SKIRT ? nE - 1 : 0); e++) { const a = edge[e], b = edge[e + 1], c = N + e, d = N + e + 1; I[t++] = a; I[t++] = b; I[t++] = c; I[t++] = c; I[t++] = b; I[t++] = d; }
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.BufferAttribute(P, 3)); g.setAttribute('uv', new THREE.BufferAttribute(U, 2)); g.setAttribute('normal', new THREE.BufferAttribute(Nn, 3));
     g.setIndex(new THREE.BufferAttribute(I.subarray(0, t), 1)); g.computeBoundingSphere(); g.computeBoundingBox();
-    const tex = new THREE.Texture(img); tex.flipY = true; tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 8; tex.needsUpdate = true;
+    let tex; if (pt) tex = pt.tex; else { tex = new THREE.Texture(img); tex.flipY = true; tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 8; tex.needsUpdate = true; }
+    tex.onUpdate = () => { const im = tex.image; if (im && im.getContext) im.width = im.height = 1; else if (im && im.data) im.data = null; }; // once on the GPU, drop the CPU copy (memory)
     const mesh = new THREE.Mesh(g, makeMat(tex)); mesh.visible = false;  mesh.matrixAutoUpdate = false; group.add(mesh); return mesh;
   };
 
+  const kill = m => { m.visible = false; group.remove(m); m.geometry.dispose(); m.material.map.dispose(); m.material.dispose(); };
   const load = (key, pre = false) => {
     if (cache.has(key)) return; cache.set(key, { state: 'queued', used: frame, pre }); queue.push(key);
   };
   const pump = () => {
     const pri = k => { const c = cache.get(k); return (c && c.pre ? 100 : 0) + +k.split('/')[0]; }; queue.sort((a, b) => pri(a) - pri(b)); // what the view needs first, coarse to fine; look-ahead tiles after
     while (inflight < MAXQ && queue.length) {
-      const key = queue.shift(), c = cache.get(key); if (!c || frame - c.used > 30) { cache.delete(key); continue; }
-      c.state = 'loading'; inflight++;
+      const key = queue.shift(), c = cache.get(key); if (!c || frame - c.used > 30) { if (c && c.mesh) { c.re = false; continue; } cache.delete(key); continue; }
+      const re = !!c.mesh; c.re = false; if (re && c.gen === gen) continue; if (!re) c.state = 'loading'; inflight++;
       const [z, x, y] = key.split('/').map(Number);
       pair(key)
-        .then(([hIm, img]) => { const cc = cache.get(key); if (!cc) return; cc.mesh = build(z, x, y, hIm, img); cc.state = 'ready'; fresh++; })
-        .catch(() => { const cc = cache.get(key); if (cc) cc.state = 'failed'; })
+        .then(async ([hIm, img]) => { const g0 = gen, pt = paint ? await paint(key, z, x, y, hIm, img) : null; const cc = cache.get(key); if (!cc) { if (pt) pt.tex.dispose(); return; }
+          const m = build(z, x, y, hIm, img, pt); fresh++;
+          if (cc.mesh) { if (g0 < cc.gen || (cc.next && cc.next.gen > g0)) kill(m); else { if (cc.next) kill(cc.next.mesh); cc.next = { mesh: m, gen: g0 }; } } // repainted: held until every tile on screen has its new picture, then all switch together
+          else { cc.mesh = m; cc.gen = g0; cc.state = 'ready'; } })
+        .catch(() => { const cc = cache.get(key); if (cc) cc.state = cc.mesh ? 'ready' : 'failed'; })
         .finally(() => { inflight--; });
     }
   };
@@ -104,20 +118,21 @@ export async function setupTiles({ THREE, model, camera, renderer, maskT, shadeT
     if (!frustum.intersectsBox(bb)) return true;
     const c = cache.get(key); if (c) { c.used = frame; c.pre = false; }
     const ready = c && c.state === 'ready';
+    if (ready && c.gen !== gen && !c.re && !(c.next && c.next.gen === gen)) { c.re = true; c.state = 'ready'; queue.push(key); }
     if (!c) load(key);
     const d = Math.max(bb.distanceToPoint(camera.position), 1);
     const k = renderer.domElement.clientHeight * PR / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2)); // screen's own pixels, not the (adaptive) drawing size
-    const refine = z < LMAX && S / d * k > 256 * SHARP;
+    const kids = z < LMAX ? [[2 * x, 2 * y], [2 * x + 1, 2 * y], [2 * x, 2 * y + 1], [2 * x + 1, 2 * y + 1]].filter(([a, b]) => has(`${z + 1}/${a}/${b}`)) : [];
+    const refine = kids.length > 0 && S / d * k > 256 * SHARP; // no finer tiles here (or not allowed): this tile is drawn
     if (refine) {
-      const kids = [[2 * x, 2 * y], [2 * x + 1, 2 * y], [2 * x, 2 * y + 1], [2 * x + 1, 2 * y + 1]].filter(([a, b]) => has(`${z + 1}/${a}/${b}`));
       let all = true;
       for (const [a, b] of kids) { const kk = `${z + 1}/${a}/${b}`, cc = cache.get(kk); if (!cc) load(kk); else { cc.used = frame; cc.pre = false; } if (!cc || cc.state !== 'ready') { if (!cc || cc.state !== 'failed') all = false; } }
       if (all || !ready) { let ok = true; for (const [a, b] of kids) ok = visit(z + 1, a, b, draw) && ok; if (all) return ok; }
     }
     // look ahead: load the next finer level once a tile is within 2x of needing it, so zooming in finds it ready
-    if (!refine && z < LMAX && S / d * k > 128 * SHARP) for (const [a, b] of [[2 * x, 2 * y], [2 * x + 1, 2 * y], [2 * x, 2 * y + 1], [2 * x + 1, 2 * y + 1]]) {
+    if (!refine && kids.length && S / d * k > 128 * SHARP) for (const [a, b] of [[2 * x, 2 * y], [2 * x + 1, 2 * y], [2 * x, 2 * y + 1], [2 * x + 1, 2 * y + 1]]) {
       const kk = `${z + 1}/${a}/${b}`; if (!has(kk)) continue; const cc = cache.get(kk); if (cc) cc.used = frame; else load(kk, true); }
-    if (ready) { draw.push(c.mesh); return true; }
+    if (ready) { draw.push(c.mesh); drawE.push(c); return true; }
     return false;
   };
 
@@ -125,14 +140,22 @@ export async function setupTiles({ THREE, model, camera, renderer, maskT, shadeT
   const update = () => { fresh = 0;
     if (!active) return false; frame++;
     pm.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse); frustum.setFromProjectionMatrix(pm);
-    const draw = [], ok = visit(0, 0, 0, draw);
+    let draw = [], ok; drawE = []; ok = visit(0, 0, 0, draw);
+    if (gen && !drawE.some(c => c.gen !== gen && !(c.next && c.next.gen === gen))) { let sw = false; stale = 0;
+      for (const c of cache.values()) if (c.next && c.next.gen === gen) { kill(c.mesh); c.mesh = c.next.mesh; c.gen = gen; c.next = null; sw = true; }
+      if (sw) { draw = drawE.map(c => c.mesh); fresh++; } }
+    else if (stale && performance.now() - stale > 200) { let sw = false; // still changing (dial being dragged): each tile shows its newest picture as soon as it has one
+      for (const c of drawE) if (c.next && c.next.gen > c.gen) { kill(c.mesh); c.mesh = c.next.mesh; c.gen = c.next.gen; c.next = null; sw = true; }
+      if (sw) { draw = drawE.map(c => c.mesh); fresh++; } }
     for (const m of shown) m.visible = false; for (const m of draw) m.visible = true; shown = draw;
     pump();
     if (cache.size > KEEP) for (const [key, c] of cache) if (frame - c.used > 120 && c.state !== 'loading') {
-      if (c.mesh) { group.remove(c.mesh); c.mesh.geometry.dispose(); c.mesh.material.map.dispose(); c.mesh.material.dispose(); }
+      if (c.mesh) kill(c.mesh); if (c.next) kill(c.next.mesh);
       cache.delete(key); if (cache.size < KEEP * 0.78) break;
     }
     return draw.length > 0;
   };
-  return { label: man.imagery, texel: S0 / 2 ** LMAX / (man.px || 256), busy: () => active && (inflight > 0 || queue.length > 0 || fresh > 0), setActive: v => { active = v; group.visible = v; if (!v) for (const m of shown) m.visible = false; }, update };
+  // the coarse levels (whole county) decoded up front, so the first frame already has the ground
+  const warm = () => man.atlas ? Promise.all([0, 1, 2, 3].filter(z => z <= LMAX).map(z => atlas('t_' + z))) : Promise.resolve();
+  return { refresh: () => { gen++; if (!stale) stale = performance.now(); }, drop: () => { for (const c of cache.values()) { if (c.mesh) kill(c.mesh); if (c.next) kill(c.next.mesh); } cache.clear(); queue.length = 0; }, warm, group, label: man.imagery, texel: S0 / 2 ** LMAX / (man.px || 256), busy: () => active && (inflight > 0 || queue.length > 0 || fresh > 0), setActive: v => { active = v; group.visible = v; if (!v) for (const m of shown) m.visible = false; }, update };
 }

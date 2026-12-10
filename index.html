@@ -2,7 +2,8 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#101418">
 <title>Contra Costa cutout</title>
 <link rel="modulepreload" href="coin/coin.js?v=9">
 <style>
@@ -11,7 +12,9 @@
    PICTURE: the block itself, nothing else
    COLOUR and TYPE: deep slate studio ground, no type
    LAYOUT: full-bleed canvas */
-html,body{margin:0;height:100%;overflow:hidden;background:radial-gradient(ellipse at 50% 35%,#3a4550 0%,#1b2127 60%,#101418 100%)}
+html{background:#101418}
+html,body{margin:0;height:100%;height:100dvh;overflow:hidden}
+body{background:radial-gradient(ellipse at 50% 35%,#3a4550 0%,#1b2127 60%,#101418 100%)}
 canvas{display:block;width:100%;height:100%;touch-action:none}
 #load{position:fixed;inset:0;z-index:2147483000;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2vmin;pointer-events:none}
 #loadbg{position:fixed;inset:0;background:radial-gradient(ellipse at 50% 35%,#3a4550 0%,#1b2127 60%,#101418 100%)}
@@ -20,29 +23,18 @@ canvas{display:block;width:100%;height:100%;touch-action:none}
 #coinbox>#coin{position:fixed;inset:0;width:100vw;height:100vh;opacity:0;transition:opacity .35s}#coinbox>#coin.on{opacity:1}
 #loadbarcv{position:relative;z-index:1;width:min(44vmin,340px);height:4px;display:block}
 #loadtrack{display:none;width:min(44vmin,340px);height:4px;background:#ffffff2e;border-radius:2px;overflow:hidden}#loadtrack.on{display:block}
-#pick{position:fixed;left:16px;bottom:16px;font:13px/1.3 system-ui,-apple-system,sans-serif;color:#e8edf1}
-#btn,#nb{font:inherit;color:inherit;background:#0e1317cc;border:1px solid #ffffff2e;border-radius:8px;padding:10px 14px;min-height:40px;cursor:pointer;backdrop-filter:blur(6px)}
-#btn:focus-visible,#nb:focus-visible,#list li:focus-visible{outline:2px solid #9cc3e0;outline-offset:2px}
-#btn.busy,#nb.busy{opacity:.6}
-#list{position:absolute;left:0;bottom:48px;margin:0;padding:6px;list-style:none;background:#0e1317ee;border:1px solid #ffffff2e;border-radius:8px;max-height:70vh;overflow:auto;white-space:nowrap}
-#list li{padding:9px 12px;border-radius:5px;cursor:pointer}
-#list li:hover{background:#ffffff1a}#list li[aria-selected=true]{background:#ffffff2e}
-#attr{position:fixed;right:10px;bottom:8px;font:11px/1.3 system-ui,-apple-system,sans-serif;color:#e8edf1cc;max-width:60vw;text-align:right;pointer-events:none}
 /* the map's buttons and panels stay hidden until the camera has flown through the coin, then fade in */
 body.intro>*:not(#load):not(#map){opacity:0!important;pointer-events:none!important}body.uiin>*:not(#load):not(#map){transition:opacity .7s}
 #load i{display:block;height:100%;width:0;background:#cfd8df;transition:width .2s}
 </style>
 </head>
 <body class="intro">
-<div id="attr" hidden></div>
 <div id="load"><div id="loadbg"></div><div id="coinbox"><canvas id="coin" aria-hidden="true"></canvas></div><canvas id="loadbarcv" aria-hidden="true"></canvas><div id="loadtrack"><i id="loadbar"></i></div></div>
 <script type="module" src="coin/coin.js?v=9"></script>
-<div id="pick"><button id="btn" type="button" aria-haspopup="listbox" aria-expanded="false"></button> <button id="nb" type="button" aria-pressed="false" hidden></button><ul id="list" role="listbox" hidden></ul></div>
 <script type="module">
 import * as THREE from './three.module.js';
 import { OrbitControls } from './OrbitControls.js';
 import { setupTiles } from './tiles.js';
-const lod = () => import('./lod.js'); // 3D Tiles / Google mesh code, only fetched when a site has t3d/ or Google is picked
 {
 // detail follows the view on every device: a light overview surface (60 m mesh, 4096 px pictures) is always there,
 // and zoom tiles (tiles.js) add sharper ground and pictures only where the camera is close enough for a screen to show them
@@ -56,17 +48,17 @@ const bitmap = async u => { const b = await (await fetch(u)).blob(); const im = 
 const pixels = im => { const c = document.createElement('canvas'); c.width = im.width; c.height = im.height; const x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(im, 0, 0); return x.getImageData(0, 0, im.width, im.height).data; };
 const tex = (im, srgb) => { const t = new THREE.Texture(im); t.flipY = true; if (srgb) t.colorSpace = THREE.SRGBColorSpace; t.needsUpdate = true; return t; };
 
-const IMG = [
-  ['l1972', 'Landsat 1 · Oct 1972'], ['l1986', 'Landsat 5 · May 1986'], ['l1993', 'Landsat 5 · Jun 1993'],
-  ['l2000', 'Landsat 7 · Apr 2000'], ['l2010', 'Landsat 5 · Apr 2010'], ['l2015', 'Landsat 8 · Aug 2015'],
-  ['s2017', 'Sentinel-2 · Sep 2017'], ['wc2021', 'Sentinel-2 · 2021'], ['s2025spring', 'Sentinel-2 · Mar 2025'],
-  ['s2025summer', 'Sentinel-2 · Aug 2025']];
-let cur = 9, nb = false; const NB = new Set(['s2017', 's2025spring', 's2025summer']);
-const file = (i, b) => IMG[i][0] === 'zoom' ? P + 'img_naip.jpg' : IMG[i][0] === 'seasons' ? P + 'img_m01.jpg' : P + 'img_' + IMG[i][0] + (b && NB.has(IMG[i][0]) ? '_nb' : '') + '.jpg';
 // first load only what the model needs plus a small photo; the full photo, shading and relief pictures follow once it shows (lateLoad)
-const [meta, hIm, cIm, satIm0, maskIm0, wallIm0, stratBuf, lut, sIm, wIm0, wcIm] = await Promise.all([
-  fetch(P + 'meta.json').then(r => r.json()).then(j => { tick(); return j; }),
-  bitmap(P + 'height.png'), bitmap(P + 'cells.png'), bitmap(P + 'img_naip_s.jpg').catch(() => bitmap(file(cur, false))), bitmap(PHONE ? P + 'mask.png' : 'mask.png').catch(() => bitmap(P + 'mask.png')), bitmap('zone.png'), bitmap('strat.png'), fetch('lut.json').then(r => r.json()), bitmap(P + 'surface.png'), bitmap(PHONE ? P + 'water.png' : 'water.png').catch(() => bitmap(P + 'water.png')), bitmap(P + 'wcells.png')]);
+// the top surface is the tile pyramid (tiles.js): only its whole-county levels load before the first frame, sharper
+// tiles stream in by view and zoom and are freed when out of view. Mac copy: its own 0.6 m tiles/ set; online: tpk_naip/
+const LOCAL = /^(localhost|127\.|\[::1\])/.test(location.hostname);
+const manTry = b => fetch(b + 'manifest.json').then(r => r.ok ? r.json() : null).catch(() => null);
+const aerBase = LOCAL ? manTry('tiles/').then(m => m ? 'tiles/' : 'tpk_naip/') : Promise.resolve('tpk_naip/');
+const aerMan = aerBase.then(b => manTry(b));
+const warmIms = []; aerMan.then(m => aerBase.then(b => { if (m && m.atlas) for (let z = 0; z <= Math.min(3, m.levels); z++) for (const k of ['h_', 'p_']) { const im = new Image(); im.src = b + k + 't_' + z + '.webp'; warmIms.push(im); } })); // start the whole-county tile pictures downloading alongside the model files
+const [meta, ringz, maskIm0, wallIm0, stratBuf, lut, sIm, wIm0, wcIm] = await Promise.all([
+  fetch(P + 'meta.json').then(r => r.json()).then(j => { tick(); return j; }), fetch(P + 'ringz.json').then(r => r.json()).then(j => { tick(); return j; }),
+  bitmap(PHONE ? P + 'mask.png' : 'mask.png').catch(() => bitmap(P + 'mask.png')), bitmap('zone.png'), bitmap('strat.png'), fetch('lut.json').then(r => r.json()), bitmap(P + 's120.png'), bitmap(PHONE ? P + 'water.png' : 'water.png').catch(() => bitmap(P + 'water.png')), bitmap(P + 'wc120.png')]);
 // Fit pictures to what the device's WebGL can hold: never over its largest texture side, and on phones 4096 for the
 // county pictures and 2048 for the relief and shade pictures (iOS Safari drops the GL context when memory runs out).
 const MAXT = (() => { try { const g = document.createElement('canvas').getContext('webgl2'); const v = g.getParameter(g.MAX_TEXTURE_SIZE); const l = g.getExtension('WEBGL_lose_context'); if (l) l.loseContext(); return v || 4096; } catch (e) { return 4096; } })();
@@ -76,32 +68,23 @@ const shrink = async (im, w, h, smooth = true) => { w = Math.min(w, im.width); h
 const PIC = Math.min(MAXT, PHONE ? 2048 : 8192), MASK = Math.min(MAXT, PHONE ? 4096 : 16384);
 const fitPic = im => shrink(im, PIC, Math.round(im.height * Math.min(1, PIC / im.width)));
 const fitMask = im => shrink(im, MASK, Math.round(im.height * Math.min(1, MASK / im.width)));
-const [satIm, maskIm, wIm, wallIm] = await Promise.all([fitMask(satIm0), fitMask(maskIm0), fitMask(wIm0), shrink(wallIm0, MAXT, wallIm0.height, false)]);
+const [maskIm, wIm, wallIm] = await Promise.all([fitMask(maskIm0), fitMask(wIm0), shrink(wallIm0, MAXT, wallIm0.height, false)]);
 // flipY on ImageBitmap is ignored by WebGL, so build flipped bitmaps for textures
 const flip = async im => createImageBitmap(im, { imageOrientation: 'flipY', colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
-// while the loading coin turns, also fetch what used to come after the model showed: the full photo, terrain shading and
-// relief pictures, and the data behind the News, History and Calendar tabs (kept in the browser cache for when they are opened)
-const WARM = ['news.json', 'categories.json', 'region_tin.json', 'bridge3d.json', 'calendar.json', 'aer.json', 'news.js', 'calendar.js', 'hist_ground.js', 'hist_pack.js',
-  // History: pre-colonial ground, shading and the 1900 map at the device's size, and every decade's aerial photo mosaic
-  PHONE ? 'hist_ground.webp' : 'hist_ground_10m.webp', PHONE ? 'hist_shade.jpg' : 'hist_shade_10m.jpg', 'hist_dz.png', 'hist_types.webp', 'hist_detail.png',
-  PHONE ? 'map1900.png' : 'map1900_10m.png', 'era_tiles.jpg', ...['1930s', '1940s', '1960s', '1970s', '1980s', '1990s', '2000s_c', '2010s_c'].map(d => `aer_${d}.webp`),
-  // the photo map's coarse levels (the whole county at four resolutions) and the zoom sets' indexes
-  'tpk_naip/manifest.json', ...[0, 1, 2, 3].flatMap(i => [`tpk_naip/p_t_${i}.webp`, `tpk_naip/h_t_${i}.webp`]), 'tpk/manifest.json', 'tpk/p_top.json'];
-total = 13 + WARM.length; // (49 is the usual count, set before the list is known so the bar starts at the right pace)
-const LATE = Promise.all([bitmap(P + 'shade.jpg').then(fitPic).then(flip), bitmap(P + 'detail.jpg').then(fitPic).then(flip), bitmap(P + 'img_naip.jpg').then(fitMask).then(flip)].map(q => q.catch(() => null)));
+// while the loading coin turns, also fetch what the tabs need into the browser cache: the News, History and Calendar data and
+// code, the History catalog and its whole-county tiles, and the photo map's coarse levels
+const WARM = ['news.json', 'categories.json', 'region_tin.json', 'bridge3d.json', 'bridges3d.json', 'calendar.json', 'news.js', 'calendar.js', 'bounds.js', 'hist_ground.js', 'hist/catalog.json', 'hist/p_top.json'];
+total = 9 + WARM.length; // the model's own files (9) and these
 // only into the browser's cache, four at a time: each file is read and let go, nothing is decoded or kept in memory
 const warm = (async () => { const q = WARM.slice(); await Promise.all([0, 1, 2, 3].map(async () => { while (q.length) { const u = q.shift();
   try { const r = await fetch(u, { priority: 'low' }); await r.arrayBuffer(); } catch (e) { } tick(); } })); })();
-const [satF, maskF, wallF] = await Promise.all([flip(satIm), flip(maskIm), flip(wallIm)]);
+const [maskF, wallF] = await Promise.all([flip(maskIm), flip(wallIm)]);
 
 const { cols, rows, grid: G, zmax, zmin } = meta;
 const W = meta.x1 - meta.x0, H = meta.y1 - meta.y0, cx = W / 2, cy = H / 2;
-const hp = pixels(hIm), cp = pixels(cIm);
-const hgt = new Float32Array(cols * rows);
-for (let i = 0; i < cols * rows; i++) hgt[i] = (hp[i * 4] * 256 + hp[i * 4 + 1]) / 50 - 60;
 
 // grid mesh over the cells a mask keeps, with only the vertices those cells use (keeps memory down at 20 m)
-const gridMesh = (A, cpx) => {
+const gridMesh = (A, cpx, cols, rows, G) => {
   const vid = new Int32Array(cols * rows).fill(-1); let nv = 0, nc = 0;
   for (let r = 0; r < rows - 1; r++) for (let c = 0; c < cols - 1; c++) if (cpx[(r * (cols - 1) + c) * 4]) {
     nc++; for (const k of [r * cols + c, r * cols + c + 1, (r + 1) * cols + c, (r + 1) * cols + c + 1]) if (vid[k] < 0) vid[k] = nv++; }
@@ -116,23 +99,16 @@ const gridMesh = (A, cpx) => {
   g.setAttribute('position', new THREE.BufferAttribute(P, 3)); g.setAttribute('uv', new THREE.BufferAttribute(U, 2));
   g.setIndex(new THREE.BufferAttribute(I, 1)); g.computeVertexNormals(); return g;
 };
-const topG = gridMesh(hgt, cp);
-let satT = tex(satF, true); satT.flipY = false; satT.anisotropy = 8;
 const maskT = tex(maskF, false); maskT.flipY = false;
-// relief normals and shading start neutral (1 px) and are swapped in by lateLoad
 const px1 = rgb => { const c = document.createElement('canvas'); c.width = c.height = 1; const x = c.getContext('2d'); x.fillStyle = rgb; x.fillRect(0, 0, 1, 1); return c; };
-const detT = tex(px1('rgb(128,128,255)'), false); detT.flipY = false; detT.anisotropy = 8;
-const topM = new THREE.MeshStandardMaterial({ map: satT, normalMap: detT, alphaMap: maskT, alphaTest: 0.5, roughness: 1, metalness: 0, side: THREE.DoubleSide });
-// terrain shading baked from the 10 m DEM at 1:1 (cast shadows from the page's sun, less sky in valleys), multiplied into the photo
+// terrain shading baked from the 10 m DEM at 1:1 (cast shadows from the page's sun, less sky in valleys), multiplied into picker pictures; neutral until lateLoad
 const shadeT = tex(px1('rgb(182,182,182)'), false); shadeT.flipY = false;
-// map2/uMix cross-fade to the next picture (Seasons 2025)
+// tile shader hook for a picture laid over the tiles in county uv (unused: the page shows only the NAIP tiles)
 const map2U = { value: null }, mixU = { value: 0 };
-topM.onBeforeCompile = sh => { sh.uniforms.shadeT = { value: shadeT }; sh.uniforms.map2 = map2U; sh.uniforms.uMix = mixU;
-  sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform sampler2D shadeT, map2; uniform float uMix;')
-    .replace('#include <map_fragment>', '#include <map_fragment>\nif (uMix > 0.0) diffuseColor.rgb = mix(diffuseColor.rgb, texture2D(map2, vMapUv).rgb, uMix);\ndiffuseColor.rgb *= texture2D(shadeT, vMapUv).r * 1.4;'); };
+const pic = { tex: { value: null }, use: { value: 0 }, tex2: map2U, mix: mixU };
 
 // height on the mesh's own triangles (so the wall meets the surface exactly)
-const hAtA = (A, e, n) => {
+const hAtA = (A, e, n, cols, rows, G) => {
   const c = e / G, r = (H - n) / G;
   const c0 = Math.min(cols - 2, Math.max(0, Math.floor(c))), r0 = Math.min(rows - 2, Math.max(0, Math.floor(r)));
   const u = c - c0, v = r - r0, a = r0 * cols + c0;
@@ -140,14 +116,13 @@ const hAtA = (A, e, n) => {
   return u + v <= 1 ? ha + (hb - ha) * u + (hc - ha) * v : hd + (hc - hd) * (1 - u) + (hb - hd) * (1 - v);
 };
 
-const hAt = (e, n) => hAtA(hgt, e, n);
 // side walls along the county line
 const ring = meta.ring, n = ring.length, R = wallIm.height;
 const gt = new Float32Array((n + 1) * 2), wp = new Float32Array((n + 1) * 2 * 3), wu = new Float32Array((n + 1) * 2 * 2), ws = new Float32Array((n + 1) * 2), wi = [];
 let sd = 0;
 const vOf = z => 1 - (((zmax - z) / (zmax - zmin)) * (R - 1) + 0.5) / R;
 for (let k = 0; k <= n; k++) {
-  const [e, nn] = ring[k % n], h = hAt(e, nn), x = e - cx, z = (H - nn) - cy, u = (k + 0.5) / n;
+  const [e, nn] = ring[k % n], h = ringz.h[k % n], x = e - cx, z = (H - nn) - cy, u = (k + 0.5) / n;
   if (k > 0) { const [pe, pn] = ring[k - 1]; sd += Math.hypot(e - pe, nn - pn); }
   wp.set([x, h, z, x, zmin, z], k * 6); gt.set([h, h], k * 2); wu.set([u, vOf(h), u, vOf(zmin)], k * 4); ws.set([sd, sd], k * 2);
   if (k < n) { const a = k * 2; wi.push(a, a + 1, a + 2, a + 2, a + 1, a + 3); }
@@ -356,23 +331,24 @@ renderer.domElement.id = 'map'; document.body.appendChild(renderer.domElement);
 if (!renderer.extensions.has('OES_texture_float_linear')) { stratT.magFilter = stratT.minFilter = THREE.NearestFilter; stratT.needsUpdate = true; }
 const scene = new THREE.Scene();
 const model = new THREE.Group();
-const topMesh = new THREE.Mesh(topG, topM); topMesh.renderOrder = 1; // after the zoom tiles, so the depth test skips it where they cover it
-model.add(topMesh, new THREE.Mesh(wallG, wallM), new THREE.Mesh(baseG, baseM));
+const topMesh = { visible: true }; // the top surface is the tile set (tiles.js)
+model.add(new THREE.Mesh(wallG, wallM), new THREE.Mesh(baseG, baseM));
 // water: 3DEP water surface over the NOAA CUDEM bay floor, see-through
-const sp2 = pixels(sIm), wcp = pixels(wcIm), surf = new Float32Array(cols * rows);
-for (let i = 0; i < cols * rows; i++) surf[i] = (sp2[i * 4] * 256 + sp2[i * 4 + 1]) / 50 - 60;
-const watG = gridMesh(surf, wcp);
+// water top on a 120 m grid (lite/s120.png, wc120.png: cells with any water)
+const SC = sIm.width, SRw = sIm.height, sp2 = pixels(sIm), wcp = pixels(wcIm), surf = new Float32Array(SC * SRw);
+for (let i = 0; i < SC * SRw; i++) surf[i] = (sp2[i * 4] * 256 + sp2[i * 4 + 1]) / 50 - 60;
+const watG = gridMesh(surf, wcp, SC, SRw, 120);
 const wMaskT = tex(await flip(wIm), false); wMaskT.flipY = false;
 const watM = new THREE.MeshStandardMaterial({ color: 0x3a7f9c, roughness: 0.15, metalness: 0, transparent: true, opacity: 0.32, alphaMap: wMaskT, depthWrite: false, side: THREE.DoubleSide });
 const watMesh = new THREE.Mesh(watG, watM); watMesh.renderOrder = 2;
 // water on the side walls, from the floor up to the surface
-const sAt = (e, nn) => hAtA(surf, e, nn), fw = [], fi = [];
+const fw = [], fi = [];
 for (let k = 0; k <= n; k++) {
-  const [e, nn] = ring[k % n], hs = sAt(e, nn), hf = hAt(e, nn), x = e - cx, z = (H - nn) - cy;
+  const hs = ringz.s[k % n], hf = ringz.h[k % n], [e, nn] = ring[k % n], x = e - cx, z = (H - nn) - cy;
   fw.push(x, Math.max(hs, hf), z, x, hf, z);
-  if (k < n) { const [e2, n2] = ring[(k + 1) % n]; if (hs - hf > 0.3 && sAt(e2, n2) - hAt(e2, n2) > 0.3) { const a = k * 2; fi.push(a, a + 1, a + 2, a + 2, a + 1, a + 3); } }
+  if (k < n) { const k2 = (k + 1) % n; if (hs - hf > 0.3 && ringz.s[k2] - ringz.h[k2] > 0.3) { const a = k * 2; fi.push(a, a + 1, a + 2, a + 2, a + 1, a + 3); } }
 }
-{ const bay = new Float32Array((n + 1) * 2); for (let k = 0; k <= n; k++) { const [e, nn] = ring[k % n]; bay[k * 2] = bay[k * 2 + 1] = sAt(e, nn) - hAt(e, nn) > 0.3 ? 1 : 0; }
+{ const bay = new Float32Array((n + 1) * 2); for (let k = 0; k <= n; k++) bay[k * 2] = bay[k * 2 + 1] = ringz.s[k % n] - ringz.h[k % n] > 0.3 ? 1 : 0;
   wallG.setAttribute('bay', new THREE.BufferAttribute(bay, 1)); }
 const wwG = new THREE.BufferGeometry(); wwG.setAttribute('position', new THREE.Float32BufferAttribute(fw, 3)); wwG.setIndex(fi); wwG.computeVertexNormals();
 const wwMesh = new THREE.Mesh(wwG, new THREE.MeshStandardMaterial({ color: 0x3a7f9c, roughness: 0.15, metalness: 0, transparent: true, opacity: 0.32, depthWrite: false, side: THREE.DoubleSide }));
@@ -411,95 +387,43 @@ controls.update();
 
 const size = () => { const w = innerWidth, h = innerHeight; renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix(); };
 addEventListener('resize', size); size();
-window.cc = { camera, controls, renderer, THREE, scene, model }; // used by the flyover renderer and the news timeline (news.js) // used only by the offline flyover renderer
-// zoom sets: sharper ground and pictures that load only where the camera is close; a set is opened the first time its picture is picked
-const ZS = { s2025summer: ['tpk/'], s2025spring: ['tpk_s2025spring/'] }; // no zoom set for the buildings-removed pictures (artifact size); those stay at the county picture
-const zsets = new Map();
-const zoomSet = base => { if (!zsets.has(base)) zsets.set(base, setupTiles({ THREE, model, camera, renderer, maskT, shadeT, meta, cx, cy, base, lite: PHONE })); return zsets.get(base); };
+window.cc = { camera, controls, renderer, THREE, scene, model, pic }; // used by the flyover renderer, the news timeline (news.js) and History (hist_ground.js)
+// the aerial tile set is the top surface: its whole-county levels decode before the first frame, then the tiles that view
+// needs (a few seconds at most); sharper tiles keep streaming in by view and zoom afterwards
+// zoom = the tile set drawn as the top surface: the picker's (zBase) unless another tab overrides it (History, zOver)
+let zoom = null, zBase = null, zOver = null, zKick = false;
+const applyZ = z => { if (zoom && zoom !== z) { zoom.setActive(false); if (PHONE && zoom.drop) zoom.drop(); } zoom = z || null; if (zoom) zoom.setActive(true); zKick = true; }; // phones free the hidden set's tiles
+const setZoom = z => { zBase = z || null; applyZ(zOver || zBase); };
+const aerB = await aerBase;
+const aerial = await aerBase.then(b => setupTiles({ THREE, model, camera, renderer, maskT, shadeT, meta, cx, cy, base: b, manP: aerMan, pic, lite: PHONE })).catch(() => null);
+if (aerial) { await aerial.warm().catch(() => null); setZoom(aerial); camera.updateMatrixWorld(); const t0 = performance.now();
+  while (performance.now() - t0 < 3000) { aerial.update(); if (!aerial.busy()) break; await new Promise(r => setTimeout(r, 40)); } }
+Object.assign(window.cc, { topSet: { base: aerB }, override: z => { zOver = z || null; applyZ(zOver || zBase); },
+  makeTiles: o => setupTiles({ THREE, model, camera, renderer, maskT, shadeT, meta, cx, cy, lite: PHONE, ...o }) });
 // draw the model right away; the full loop below takes over once the zoom photo sets are set up
 // while the loading screen covers it, the county draws only once a second, so it does not take the graphics chip from the coin
 let covered = !!document.getElementById('load'), lastCov = 0;
-camera.near = 100; camera.updateProjectionMatrix(); renderer.setAnimationLoop(t => { if (covered && t - lastCov < 1000) return; lastCov = t; controls.update(); renderer.render(scene, camera); });
-// the sharpest set, aerial photos: standard 3D Tiles on a website, loose tiles on the Mac, packs in the claude.ai viewer
-const aerial = await fetch('t3d/tileset.json', { method: 'HEAD' }).then(r => r.ok ? lod().then(m => m.setup3DTiles({ url: 't3d/tileset.json', model, camera, renderer, maskT, shadeT, meta, cx, cy })) : null).catch(() => null)
-  || await setupTiles({ THREE, model, camera, renderer, maskT, shadeT, meta, cx, cy, lite: PHONE })
-  || await setupTiles({ THREE, model, camera, renderer, maskT, shadeT, meta, cx, cy, base: 'tpk_naip/', lite: PHONE });
-if (aerial) IMG.push(['zoom', /NAIP/.test(aerial.label) ? 'NAIP · ' + ((aerial.label.match(/\d{4}/) || [''])[0]) : aerial.label]);
-// Seasons 2025: one cloud-free Sentinel-2 scene per month over the county (none in Nov or Dec 2025, so those are left out), shown in turn
-const SEAS = [['m01', 'Jan 23'], ['m02', 'Feb 22'], ['s2025spring', 'Mar 24'], ['m04', 'Apr 8'], ['m05', 'May 8'], ['m06', 'Jun 17'], ['m07', 'Jul 7'], ['m08', 'Aug 18'], ['m09', 'Sep 15'], ['m10', 'Oct 20']];
-IMG.push(['seasons', 'Seasons 2025']);
-let zoom = null;
-const setZoom = z => { if (zoom && zoom !== z) zoom.setActive(false); zoom = z || null; if (zoom) zoom.setActive(true); };
-const zoomFor = async (i, b) => IMG[i][0] === 'zoom' ? aerial : ZS[IMG[i][0]] && ZS[IMG[i][0]][b ? 1 : 0] ? await zoomSet(ZS[IMG[i][0]][b ? 1 : 0]) : null;
-const ONLINE_OK = !/claude/.test(location.hostname); // the claude.ai viewer blocks other hosts, so Google's mesh only works on your own site or this Mac copy
-// Google 3D (setupGoogle in lod.js) stays in the code but is out of the picture list: it needs a paid API key
-// Google's photorealistic 3D mesh: needs the viewer's own Map Tiles API key, kept only in this browser
-let google = null; const attr = document.getElementById('attr');
-const gKey = () => { let k = Q.get('gkey') || localStorage.getItem('cc-gkey'); if (!k) { k = (prompt('Google Maps API key (Map Tiles API)') || '').trim(); if (k) localStorage.setItem('cc-gkey', k); } return k; };
-const setGoogle = v => { if (google) google.setActive(v); attr.hidden = !v; if (v) { topMesh.visible = false; setZoom(null); } else topMesh.visible = true; };
-const btn = document.getElementById('btn'), list = document.getElementById('list');
-const nbBtn = document.getElementById('nb');
-const label = () => { btn.textContent = IMG[cur][1] + (IMG[cur][0] === 'seasons' && seas ? ' · ' + SEAS[seas.k][1] : '') + ' ▾'; nbBtn.hidden = !NB.has(IMG[cur][0]); nbBtn.textContent = nb ? 'Buildings removed' : 'Buildings shown'; nbBtn.setAttribute('aria-pressed', String(nb)); };
-list.innerHTML = IMG.map((m, i) => `<li role="option" tabindex="0" data-i="${i}">${m[1]}</li>`).join('');
-const mark = () => list.querySelectorAll('li').forEach(li => li.setAttribute('aria-selected', String(+li.dataset.i === cur)));
-const open = v => { list.hidden = !v; btn.setAttribute('aria-expanded', String(v)); };
-btn.addEventListener('click', () => open(list.hidden));
-let want = cur;
-// season cycle: holds only the shown and the next month on the GPU (phone memory); 2.5 s per month, 0.8 s cross-fade
-let seas = null;
-const loadPic = async u => { const b = await (await fetch(u)).blob();
-  const im = await createImageBitmap(await fitMask(await createImageBitmap(b, { colorSpaceConversion: 'none', premultiplyAlpha: 'none' })), { imageOrientation: 'flipY', colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
-  const t = new THREE.Texture(im); t.flipY = false; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; t.needsUpdate = true; return t; };
-const stopSeasons = () => { if (!seas) return; seas.on = false; if (seas.next) seas.next.dispose(); seas = null; map2U.value = null; mixU.value = 0; };
-const startSeasons = () => { stopSeasons(); const S = seas = { on: true, k: 0, next: null };
-  (async () => { while (S.on) {
-    const k2 = (S.k + 1) % SEAS.length, t0 = performance.now();
-    try { S.next = await loadPic(P + 'img_' + SEAS[k2][0] + '.jpg'); } catch (e) { await new Promise(r => setTimeout(r, 2000)); continue; }
-    if (!S.on) { S.next.dispose(); return; }
-    await new Promise(r => setTimeout(r, Math.max(0, 2500 - (performance.now() - t0))));
-    if (!S.on) return; map2U.value = S.next;
-    const f0 = performance.now(); await new Promise(r => { const step = () => { if (!S.on) return r(); mixU.value = Math.min(1, (performance.now() - f0) / 800); dirty = Math.max(dirty, 2); if (mixU.value < 1) requestAnimationFrame(step); else r(); }; step(); });
-    if (!S.on) return; const old = satT; satT = S.next; topM.map = satT; S.next = null; mixU.value = 0; map2U.value = null; old.dispose(); S.k = k2; label(); } })(); };
-let baseFile = P + 'img_naip.jpg';  // the NAIP base picture loads first, so the page opens on the aerial photo
-let wantNb = nb;
-const choose = async (i, b2 = nb) => {
-  open(false); if (i === cur && b2 === nb) return; want = i; wantNb = b2; btn.classList.add('busy'); nbBtn.classList.add('busy'); btn.textContent = IMG[i][1] + ' …';
-  if (IMG[i][0] === 'google') { const k = gKey(); if (!k) { btn.classList.remove('busy'); nbBtn.classList.remove('busy'); label(); return; }
-    if (!google) google = (await lod()).setupGoogle({ model, camera, renderer, maskT, meta, cx, cy, key: k, onAttrib: a => { attr.textContent = ['Google', ...a.map(x => x.value)].filter((x, j, all) => x && all.indexOf(x) === j).join(' · '); } });
-    setGoogle(true); cur = i; nb = b2; btn.classList.remove('busy'); nbBtn.classList.remove('busy'); label(); mark(); return; }
-  setGoogle(false); stopSeasons();
-  if (IMG[i][0] === 'zoom' && baseFile === file(i, b2)) { setZoom(aerial); cur = i; nb = b2; btn.classList.remove('busy'); nbBtn.classList.remove('busy'); label(); mark(); return; }
-  try {
-    const b = await (await fetch(file(i, b2))).blob();
-    const im = await createImageBitmap(await fitMask(await createImageBitmap(b, { colorSpaceConversion: 'none', premultiplyAlpha: 'none' })), { imageOrientation: 'flipY', colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
-    if (want !== i || wantNb !== b2) return;
-    const t = new THREE.Texture(im); t.flipY = false; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; t.needsUpdate = true;
-    const old = satT; satT = t; topM.map = t; topM.needsUpdate = true; old.dispose(); baseFile = file(i, b2); cur = i; nb = b2; setZoom(await zoomFor(i, b2)); topMesh.visible = true; if (IMG[i][0] === 'seasons') startSeasons();
-  } catch (e) { }
-  btn.classList.remove('busy'); nbBtn.classList.remove('busy'); label(); mark();
-};
-nbBtn.addEventListener('click', () => choose(cur, !nb));
-list.addEventListener('click', e => { const li = e.target.closest('li'); if (li) choose(+li.dataset.i); });
-list.addEventListener('keydown', e => { const li = e.target.closest('li'); if (li && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); choose(+li.dataset.i); } if (e.key === 'Escape') { open(false); btn.focus(); } });
-addEventListener('pointerdown', e => { if (!e.target.closest('#pick')) open(false); });
-label(); mark();
-if (aerial) choose(IMG.findIndex(m => m[0] === 'zoom')); else setZoom(await zoomFor(cur, nb));
+camera.near = 100; camera.updateProjectionMatrix(); renderer.setAnimationLoop(t => { if (covered && t - lastCov < 1000) return; lastCov = t; controls.update(); if (zoom) zoom.update(); renderer.render(scene, camera); });
+// the News, History and Calendar tabs come right after the first frame, before the zoom photo sets are set up
+requestAnimationFrame(() => setTimeout(() => import('./news.js').then(() => import('./calendar.js')).catch(e => console.error(e)), 50));
 // after the model shows: the news and calendar tabs, then the full photo, terrain shading and relief pictures
 const swapIm = (t, im) => { t.dispose(); t.image = im; t.needsUpdate = true; dirty = Math.max(dirty, 3); };
 const lateLoad = async () => {
-  await import('./news.js').then(() => import('./calendar.js')).catch(e => console.error(e));
-  const preview = satT;
-  const [sh, det, sat] = await LATE;
-  if (sh) swapIm(shadeT, sh); if (det) swapIm(detT, det);
-  if (sat && topM.map === preview) { const t = new THREE.Texture(sat); t.flipY = false; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; t.needsUpdate = true; satT = t; topM.map = t; preview.dispose(); dirty = Math.max(dirty, 3); }
+  await new Promise(r => requestAnimationFrame(() => setTimeout(r, 50)));
+  const sh = await bitmap(P + 'shade' + (PHONE ? '_2k' : '') + '.jpg').then(fitPic).then(flip).catch(() => null);
+  if (sh) swapIm(shadeT, sh);
+  loadFloor();
 };
-// in zoom mode the 20 m surface sits 15 m lower under the tiles, so any crack between tiles shows ground instead of the background
 // keep the camera above the ground: highest surface (land or water top) within 30 m of the camera, plus a few metres
+// (lite/g120.png: the higher of ground and water top, the highest of each 2x2 block of 60 m cells; -60 outside the county)
+let gF = null;
+const loadFloor = () => bitmap(P + 'g120.png').then(im => { const p = pixels(im), A = new Float32Array(im.width * im.height);
+  for (let i = 0; i < A.length; i++) A[i] = (p[i * 4] * 256 + p[i * 4 + 1]) / 50 - 60; gF = { A, w: im.width, h: im.height }; }).catch(() => null);
 const ground = (x, z) => {
-  const c = (x + cx) / G, r = (z + cy) / G;
-  if (c < 0 || r < 0 || c >= cols - 1 || r >= rows - 1 || !cp[((r | 0) * (cols - 1) + (c | 0)) * 4]) return null;
-  let g = -1e9; for (const [dx, dz] of [[0, 0], [30, 0], [-30, 0], [0, 30], [0, -30]]) { const e = x + dx + cx, nn = H - (z + dz + cy); g = Math.max(g, hAtA(hgt, e, nn), hAtA(surf, e, nn)); }
-  return g;
+  if (!gF) return null; const { A, w, h } = gF, c = (x + cx) / 120, r = (z + cy) / 120;
+  if (c < 0 || r < 0 || c >= w - 1 || r >= h - 1) return null;
+  const a = (r | 0) * w + (c | 0), g = Math.max(A[a], A[a + 1], A[a + w], A[a + w + 1]);
+  return g <= -59.9 ? null : g;
 };
 // near and far planes follow the camera (instead of a logarithmic depth buffer, which makes the GPU shade every hidden
 // layer): near is a quarter of the distance to the nearest ground or block face, far reaches the block's far corner
@@ -514,25 +438,26 @@ const fitDepth = () => {
   const near = Math.min(Math.max(d * 0.25, 0.5), 20000); far = far * 1.05 + 100;
   if (Math.abs(near / camera.near - 1) > 0.1 || Math.abs(far / camera.far - 1) > 0.1) { camera.near = near; camera.far = far; camera.updateProjectionMatrix(); }
 };
-// closest view, set by the sharpest photo level
-const closest = () => { const tx = zoom && zoom.texel ? zoom.texel : aerial && aerial.texel ? aerial.texel : W / 4096; return Math.max(12, tx * renderer.domElement.clientHeight / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2)) / 4); }; // sharpest photo pixel may fill about 4 screen points; History and pictures without their own zoom set use the aerial set's limit
+// closest view, from the sharpest photo level (Kevin 2026-12-09: allow zooming well past it)
+const closest = () => { const tx = Math.min(zoom && zoom.texel || 1e9, aerial && aerial.texel || 1e9, W / 4096); return Math.max(12, tx * renderer.domElement.clientHeight / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2)) / 16); }; // overzoom: one photo pixel may cover ~16 screen points; History uses the NAIP limit too
 const keepAbove = () => { const p = camera.position, g = ground(p.x, p.z), cl = closest(); controls.minDistance = cl; if (g !== null && p.y < g + cl && p.y > g - 10500) p.y = g + cl;
   // close in, the point the camera turns around and zooms toward sits on the ground, not inside the block under it
   const t = controls.target; if (p.distanceTo(t) < 3000) { const tg = ground(t.x, t.z); if (tg !== null && t.y < tg - 1) t.y = tg; } };
 // draw only when something changed: the camera moved, tiles are loading or arrived, or the viewer touched the page;
 // otherwise a frame every half second. While moving, the drawing resolution follows the frame time (down to 1 pixel per
 // screen point when frames take over 25 ms, back up to the screen's own when under 14 ms).
-const PRMAX = Math.min(devicePixelRatio, 3), PRMIN = PHONE ? Math.min(PRMAX, 2) : 1; let pr = PRMAX, dirty = 30, lastDraw = 0, lastT = 0, acc = 0, cnt = 0;
+const PRMAX = Math.min(devicePixelRatio, 3), PRMIN = PHONE ? Math.min(PRMAX, 1.5) : 1, PRMOVE = PHONE ? Math.min(PRMAX, 1.5) : PRMAX; let lastIn = 0; let pr = PRMAX, dirty = 30, lastDraw = 0, lastT = 0, acc = 0, cnt = 0;
 const lastCam = new THREE.Matrix4();
-for (const ev of ['pointerdown', 'pointermove', 'wheel', 'keydown', 'click', 'resize', 'touchmove']) addEventListener(ev, () => { dirty = Math.max(dirty, 60); }, { passive: true });
+for (const ev of ['pointerdown', 'pointermove', 'wheel', 'keydown', 'click', 'resize', 'touchmove']) addEventListener(ev, () => { dirty = Math.max(dirty, 60); lastIn = performance.now(); if (pr > PRMOVE) { pr = PRMOVE; renderer.setPixelRatio(pr); size(); } }, { passive: true });
 renderer.setAnimationLoop(t => { if (covered && t - lastDraw < 1000) { lastT = 0; return; } controls.update(); keepAbove();
   camera.updateMatrixWorld(); if (!lastCam.equals(camera.matrixWorld)) { lastCam.copy(camera.matrixWorld); dirty = Math.max(dirty, 30); }
-  const zb = zoom && zoom.busy && zoom.busy();
+  const zb = zoom && zoom.busy && zoom.busy(); if (zKick) { zKick = false; dirty = Math.max(dirty, 3); }
+  if (PHONE && pr < PRMAX && t - lastIn > 400) { pr = PRMAX; renderer.setPixelRatio(pr); size(); dirty = Math.max(dirty, 2); }
   if (!(dirty > 0 || zb || t - lastDraw > 500)) { lastT = 0; return; }
   if (dirty > 0) dirty--;
   if (lastT) { acc += t - lastT; if (++cnt === 20) { const ms = acc / cnt; acc = cnt = 0;
     const np = ms > 25 ? Math.max(PRMIN, pr - 0.25) : ms < 14 ? Math.min(PRMAX, pr + 0.25) : pr; if (np !== pr) { pr = np; renderer.setPixelRatio(pr); size(); } } }
-  lastT = t; lastDraw = t; fitDepth(); if (google && IMG[cur][0] === 'google') google.update(controls.target); const z = !!(zoom && zoom.update()); topMesh.position.y = z ? -15 : 0; renderer.render(scene, camera); });
+  lastT = t; lastDraw = t; fitDepth(); if (zoom) zoom.update(); renderer.render(scene, camera); });
 // the loading screen stays until the full pictures and the tabs' data are in and the coin has made one full turn
 // (if the coin's own files never arrived, it does not hold the page up). Then the coin's landscape fades, the camera flies
 // through the coin into the county, and the county turns slowly until the visitor touches it.

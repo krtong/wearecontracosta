@@ -165,3 +165,4 @@ const tab = { id: 'calendar', label: 'Calendar',
   leave() { active = false; cv.style.display = 'none'; card.classList.remove('show'); slotEl = null; anim = null; } };
 if (window.ccTabs) window.ccTabs.add(tab); else addEventListener('cctabs-ready', () => window.ccTabs.add(tab), { once: true });
 addEventListener('resize', () => { drawTrack(); lastKey = ''; });
+import('./bounds.js');

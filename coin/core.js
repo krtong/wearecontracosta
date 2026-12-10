@@ -176,7 +176,7 @@ const drawBar = now => { if (!BAR || barOff) return;   // once faded out after l
   BAR.globalAlpha = barA; BAR.fillStyle = 'rgba(255,255,255,.13)'; BAR.beginPath(); BAR.roundRect(0, 0, w, h, h / 2); BAR.fill();
   BAR.fillStyle = '#cfd8df'; BAR.beginPath(); BAR.roundRect(0, 0, Math.max(h, w * barP / 100), h, h / 2); BAR.fill(); };
 renderer.setAnimationLoop(() => {
-  const now = performance.now(), dt = Math.min(.1, (now - last) / 1000); last = now;
+  const now = performance.now(), dt = Math.min(.25, (now - last) / 1000); last = now;   // keeps its true pace even when the busy page makes frames late
   if (fly && fly.wait) { th += speed(th) * dt * Math.PI / 180;   // keep the natural spin until a face (either: both are the same) turns to the viewer
     if (th >= fly.face) { th = fly.face; fly.wait = false; fly.t0 = now; E.emit('flystart'); } }
   else if (fly) { const k = Math.min(1, (now - fly.t0) / fly.ms);

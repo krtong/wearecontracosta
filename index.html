@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Contra Costa cutout</title>
-<link rel="modulepreload" href="coin/coin.js?v=6">
+<link rel="modulepreload" href="coin/coin.js?v=7">
 <style>
 /* VOICE: quiet museum diorama
    IDEA: a cut block of the county on a plinth of air
@@ -18,7 +18,7 @@ canvas{display:block;width:100%;height:100%;touch-action:none}
 #coinbox{position:relative;width:min(74vmin,860px);aspect-ratio:1}
 #coinbox>*{position:absolute;inset:0;width:100%;height:100%}
 #coinbox>#coin{position:fixed;inset:0;width:100vw;height:100vh;opacity:0;transition:opacity .35s}#coinbox>#coin.on{opacity:1}
-#loadtrack{width:160px;height:3px;background:#ffffff22;border-radius:2px;overflow:hidden}
+#loadtrack{width:160px;height:3px;background:#ffffff22;border-radius:2px;overflow:hidden;opacity:0;transition:opacity .8s}#loadtrack.on{opacity:1}
 #pick{position:fixed;left:16px;bottom:16px;font:13px/1.3 system-ui,-apple-system,sans-serif;color:#e8edf1}
 #btn,#nb{font:inherit;color:inherit;background:#0e1317cc;border:1px solid #ffffff2e;border-radius:8px;padding:10px 14px;min-height:40px;cursor:pointer;backdrop-filter:blur(6px)}
 #btn:focus-visible,#nb:focus-visible,#list li:focus-visible{outline:2px solid #9cc3e0;outline-offset:2px}
@@ -35,7 +35,7 @@ body.intro>*:not(#load):not(#map){opacity:0!important;pointer-events:none!import
 <body class="intro">
 <div id="attr" hidden></div>
 <div id="load"><div id="loadbg"></div><div id="coinbox"><canvas id="coin" aria-hidden="true"></canvas></div><div id="loadtrack"><i id="loadbar"></i></div></div>
-<script type="module" src="coin/coin.js?v=6"></script>
+<script type="module" src="coin/coin.js?v=7"></script>
 <div id="pick"><button id="btn" type="button" aria-haspopup="listbox" aria-expanded="false"></button> <button id="nb" type="button" aria-pressed="false" hidden></button><ul id="list" role="listbox" hidden></ul></div>
 <script type="module">
 import * as THREE from './three.module.js';
@@ -50,7 +50,7 @@ const P = 'lite/';
 // phones and tablets (touch screen, small side under 900 px): much less memory, or iOS Safari kills the page
 const PHONE = matchMedia('(pointer: coarse)').matches && Math.min(screen.width, screen.height) < 900;
 const bar = document.getElementById('loadbar');
-let done = 0, total = 10; const tick = () => { done++; bar.style.width = Math.min(100, done / total * 100) + '%'; };
+let done = 0, total = 49, shown = 0; const tick = () => { done++; shown = Math.max(shown, Math.min(100, done / total * 100)); bar.style.width = shown + '%'; }; // never moves backward
 const bitmap = async u => { const b = await (await fetch(u)).blob(); const im = await createImageBitmap(b, { colorSpaceConversion: 'none', premultiplyAlpha: 'none' }); tick(); return im; };
 const pixels = im => { const c = document.createElement('canvas'); c.width = im.width; c.height = im.height; const x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(im, 0, 0); return x.getImageData(0, 0, im.width, im.height).data; };
 const tex = (im, srgb) => { const t = new THREE.Texture(im); t.flipY = true; if (srgb) t.colorSpace = THREE.SRGBColorSpace; t.needsUpdate = true; return t; };
@@ -86,7 +86,7 @@ const WARM = ['news.json', 'categories.json', 'region_tin.json', 'bridge3d.json'
   PHONE ? 'map1900.png' : 'map1900_10m.png', 'era_tiles.jpg', ...['1930s', '1940s', '1960s', '1970s', '1980s', '1990s', '2000s_c', '2010s_c'].map(d => `aer_${d}.webp`),
   // the photo map's coarse levels (the whole county at four resolutions) and the zoom sets' indexes
   'tpk_naip/manifest.json', ...[0, 1, 2, 3].flatMap(i => [`tpk_naip/p_t_${i}.webp`, `tpk_naip/h_t_${i}.webp`]), 'tpk/manifest.json', 'tpk/p_top.json'];
-total += 3 + WARM.length;
+total = 13 + WARM.length; // (49 is the usual count, set before the list is known so the bar starts at the right pace)
 const LATE = Promise.all([bitmap(P + 'shade.jpg').then(fitPic).then(flip), bitmap(P + 'detail.jpg').then(fitPic).then(flip), bitmap(P + 'img_naip.jpg').then(fitMask).then(flip)].map(q => q.catch(() => null)));
 // only into the browser's cache, four at a time: each file is read and let go, nothing is decoded or kept in memory
 const warm = (async () => { const q = WARM.slice(); await Promise.all([0, 1, 2, 3].map(async () => { while (q.length) { const u = q.shift();
@@ -536,11 +536,16 @@ renderer.setAnimationLoop(t => { if (covered && t - lastDraw < 1000) { lastT = 0
 // the loading screen stays until the full pictures and the tabs' data are in and the coin has made one full turn
 // (if the coin's own files never arrived, it does not hold the page up). Then the coin's landscape fades, the camera flies
 // through the coin into the county, and the county turns slowly until the visitor touches it.
+// the bar appears with the coin (or after 2 s if the coin has not come), and fades out once loading is complete;
+// the coin keeps turning at its own pace until a face comes round for the hand-off
+const barTimer = setTimeout(() => document.getElementById('loadtrack').classList.add('on'), 2000);
 await Promise.all([lateLoad(), warm]);
+// on a slow device the coin may still be starting: give it a few seconds, so the loading screen always ends with the coin
+await Promise.race([new Promise(r => { const f = () => window.coinReady ? r() : setTimeout(f, 100); f(); }), new Promise(r => setTimeout(r, 8000))]);
+document.getElementById('loadbar').style.width = '100%'; await new Promise(r => setTimeout(r, 600)); clearTimeout(barTimer); document.getElementById('loadtrack').classList.remove('on');
 if (window.coinReady) await Promise.race([window.coinTurned, new Promise(r => setTimeout(r, 30000))]);
 { const L = document.getElementById('load'), MS = 5200, end = camera.position.clone(), dir = end.clone().sub(controls.target), dEnd = dir.length(); dir.normalize();
   const sm = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); }, bg = document.getElementById('loadbg');
-  document.getElementById('loadtrack').style.opacity = 0;
   const fly = window.coinReady && window.coinFly ? window.coinFly(MS) : null;
   if (fly && fly.start && fly.done) {
     // the county must never look bigger than the coin's opening: its whole extent (bounding sphere) is kept inside the opening's

@@ -9,7 +9,7 @@ if (cv) {
   const box = () => { const r = document.getElementById('coinbox')?.getBoundingClientRect(); return r ? { width: r.width, top: r.top, height: r.height } : null; };
   const geo = () => [cv.clientWidth || innerWidth, cv.clientHeight || innerHeight, box()];
   let turned, flown, started, flyMs = 2400; window.coinTurned = new Promise(r => { turned = r; });
-  const on = t => { if (t === 'ready') { cv.classList.add('on'); window.coinReady = true; }
+  const on = t => { if (t === 'ready') { cv.classList.add('on'); document.getElementById('loadtrack')?.classList.add('on'); window.coinReady = true; }
     else if (t === 'turned') turned(); else if (t === 'flown') flown && flown();
     else if (t === 'flystart') { fade(flyMs); started && started(); } else if (t && t.open) window.coinOpen = t.open; };
   // the canvas fades out at the end of the fly-through (done here: a worker cannot touch the page)

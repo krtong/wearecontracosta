@@ -13,7 +13,7 @@
 <meta property="og:url" content="https://wearecontracosta.com/"><meta property="og:image" content="https://wearecontracosta.com/og.jpg">
 <meta property="og:image:width" content="1200"><meta property="og:image:height" content="630"><meta name="twitter:card" content="summary_large_image">
 <script type="application/ld+json">{"@context":"https://schema.org","@type":"WebSite","name":"We Are Contra Costa","url":"https://wearecontracosta.com/","description":"Contra Costa County, California history, culture and news on a 3D map.","about":{"@type":"AdministrativeArea","name":"Contra Costa County, California","containedInPlace":{"@type":"State","name":"California"}},"hasPart":[{"@type":"CollectionPage","name":"Contra Costa County history","url":"https://wearecontracosta.com/history/"},{"@type":"CollectionPage","name":"Contra Costa culture and heritage","url":"https://wearecontracosta.com/culture/"},{"@type":"CollectionPage","name":"Contra Costa County news","url":"https://wearecontracosta.com/news/"}]}</script>
-<link rel="modulepreload" href="coin/coin.js?v=11">
+<link rel="modulepreload" href="coin/coin.js?v=12">
 <style>
 /* VOICE: quiet museum diorama
    IDEA: a cut block of the county on a plinth of air
@@ -40,7 +40,7 @@ body.intro>*:not(#load):not(#map){opacity:0!important;pointer-events:none!import
 <body class="intro">
 <nav id="sitenav"><h1>We Are Contra Costa: history, culture and news of Contra Costa County on a 3D map</h1><a href="/history/">Contra Costa history</a><a href="/culture/">Culture and heritage</a><a href="/news/">Contra Costa news</a></nav>
 <div id="load"><div id="loadbg"></div><div id="coinbox"><canvas id="coin" aria-hidden="true"></canvas></div><canvas id="loadbarcv" aria-hidden="true"></canvas><div id="loadtrack"><i id="loadbar"></i></div></div>
-<script type="module" src="coin/coin.js?v=11"></script>
+<script type="module" src="coin/coin.js?v=12"></script>
 <script type="module">
 import * as THREE from './three.module.js';
 import { OrbitControls } from './OrbitControls.js';
@@ -482,7 +482,9 @@ renderer.setAnimationLoop(t => { if (covered && t - lastDraw < 2500) { lastT = 0
 const barTimer = setTimeout(() => { if (!window.coinReady) document.getElementById('loadtrack').classList.add('on'); }, 2000);
 // the hand-off waits only for what the map itself needs; the tabs' data (above all History's 9.6 MB top layer) gets at most
 // 2 s more and then keeps downloading in the background, so a slow phone connection never keeps the coin turning (Kevin 2026-12-10)
-await lateLoad(); mapGo(); await Promise.race([warm, new Promise(r => setTimeout(r, 2000))]);
+// every wait here has a time limit, so the map always arrives even if a download or the coin stalls (a reload once hung for minutes)
+const cap = (p, ms) => Promise.race([p, new Promise(r => setTimeout(r, ms))]);
+await cap(lateLoad(), 15000); mapGo(); await Promise.race([warm, new Promise(r => setTimeout(r, 2000))]);
 // on a slow device the coin may still be starting: give it a few seconds, so the loading screen always ends with the coin
 await Promise.race([new Promise(r => { const f = () => window.coinReady ? r() : setTimeout(f, 100); f(); }), new Promise(r => setTimeout(r, 8000))]);
 clearTimeout(barTimer); document.getElementById('loadbar').style.width = '100%'; window.coinBar && window.coinBar(100, true);
@@ -509,13 +511,19 @@ setTimeout(() => { const c = document.getElementById('loadbarcv'); if (c) c.styl
       const d = dFill * Math.pow(1 + q ** 4, .25), off = camera.position.clone().sub(controls.target).normalize();
       camera.position.copy(controls.target).addScaledVector(off, d); dirty = Math.max(dirty, 2); };
     place(); dirty = Math.max(dirty, 2); lastDraw = -1e9;   // one draw at the new view now, so it is ready behind the coin
-    await fly.start;   // the coin keeps its own pace until a face turns to the viewer
+    // the coin keeps its own pace until a face turns to the viewer (at most about 11 s); if it has not got there in 16 s it has
+    // stalled, and the loading screen simply fades out instead
+    if (!(await cap(fly.start.then(() => true), 16000))) { covered = false; dirty = 60; L.style.transition = 'opacity .6s'; L.style.opacity = 0; await new Promise(r => setTimeout(r, 650)); }
+    else {
     covered = false;   // only now is the county drawn every frame (until then it stays hidden under the coin, sharing its GPU)
     controls.autoRotate = true; controls.autoRotateSpeed = .45;
     let landed = false; fly.done.then(() => { landed = true; });
     const t0 = performance.now(); await new Promise(res => { const step = () => { const k = Math.min(1, (performance.now() - t0) / MS);
       if (landed) window.coinOpen = Infinity;
-      place(); bg.style.opacity = 1 - sm(.08, .55, k); if (k < 1 || !landed) requestAnimationFrame(step); else res(); }; step(); });
+      // the page keeps its own clock: it finishes when the fly-through's time is up, even if the coin's 'flown' never comes
+      // (before, a missing 'flown' left the empty loading layer over the map, so it looked frozen and took no clicks)
+      place(); bg.style.opacity = 1 - sm(.08, .55, k); if (k < 1 || (!landed && performance.now() - t0 < MS + 600)) requestAnimationFrame(step); else res(); }; step(); });
+    window.coinOpen = Infinity; }
   } else { covered = false; dirty = 60; L.style.transition = 'opacity .6s'; L.style.opacity = 0; await new Promise(r => setTimeout(r, 650)); }
   L.remove(); window.coinStop && window.coinStop();
   document.body.classList.replace('intro', 'uiin'); setTimeout(() => document.body.classList.remove('uiin'), 800);

@@ -52,7 +52,11 @@ const geom = (pos, uv, idx) => { const g = new THREE.BufferGeometry(); g.setAttr
   g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(uv), 2)); g.setIndex(idx); g.computeVertexNormals(); return g; };
 // the gold ring with its raised lettering: polar grid from the opening to the edge
 // the gold ring: smooth, with a rounded lip at the opening and at the edge (no picture on it, so it stays clean)
-const prof = q => { const b = (c, w, h) => { const t = (q - c) / w; return Math.abs(t) < 1 ? h * Math.sqrt(1 - t * t) : 0; }; return b(.785, .019, AR) + b(.979, .021, AR * 1.25); };
+// the outer lip does not drop back to the field at the edge (that left a dark groove that read as a second coin behind):
+// it rolls over gently into the reeded edge
+const LIPE = Math.sqrt(.4); // the outer lip's height at the very edge, as a share of its peak
+const prof = q => { const b = (c, w, h) => { const t = (q - c) / w; return Math.abs(t) < 1 ? h * Math.sqrt(1 - t * t) : 0; };
+  const t = (q - .979) / .021; return b(.785, .019, AR) + (t < 0 ? b(.979, .021, AR * 1.25) : AR * 1.25 * Math.sqrt(Math.max(0, 1 - .6 * t * t))); };
 const ring = s => { const RN = 110, pos = [], uv = [], idx = [];
   for (let r = 0; r <= RN; r++) for (let k = 0; k < SEG; k++) { const a = k / SEG * Math.PI * 2, q = QI + (1 - QI) * r / RN, x = q * Math.cos(a), y = q * Math.sin(a);
     pos.push(x * R, y * R, s * (T / 2 + prof(q))); uv.push(.5 + .5 * x * s, .5 + .5 * y); }
@@ -103,7 +107,7 @@ for (const s of [1, -1]) {
 // reeded edge: a band joining the front and back outlines, with ridges cut across it
 const ep = new Float32Array(SEG * 2 * 3);
 for (let k = 0; k < SEG; k++) { const a = k / SEG * Math.PI * 2, rr = R * (1 - 0.006 * (0.5 - 0.5 * Math.cos(a * REEDS)));
-  for (const row of [0, 1]) { const s = row ? -1 : 1, i = (row * SEG + k) * 3; ep[i] = rr * Math.cos(a); ep[i + 1] = rr * Math.sin(a); ep[i + 2] = s * T / 2; } }
+  for (const row of [0, 1]) { const s = row ? -1 : 1, i = (row * SEG + k) * 3; ep[i] = rr * Math.cos(a); ep[i + 1] = rr * Math.sin(a); ep[i + 2] = s * (T / 2 + AR * 1.25 * LIPE); } }
 const ei = []; for (let k = 0; k < SEG; k++) { const a = k, b = (k + 1) % SEG, c = SEG + k, d = SEG + b; ei.push(a, c, b, b, c, d); }
 const eg = new THREE.BufferGeometry(); eg.setAttribute('position', new THREE.BufferAttribute(ep, 3)); eg.setIndex(ei); eg.computeVertexNormals();
 { const ec = new Float32Array(SEG * 2 * 3); for (let k = 0; k < SEG; k++) { const a = k / SEG * Math.PI * 2, g = .72 + .28 * (0.5 + 0.5 * Math.cos(a * REEDS)); for (const row of [0, 1]) ec.set([g, g, g], (row * SEG + k) * 3); }
@@ -161,17 +165,21 @@ const sm = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
 let first = true, done = false, isTurned = false;
 renderer.setAnimationLoop(() => {
   const now = performance.now(), dt = Math.min(.1, (now - last) / 1000); last = now;
-  if (fly) { const k = Math.min(1, (now - fly.t0) / fly.ms);
-    th = fly.th0 + (fly.th1 - fly.th0) * sm(0, .4, k); FADE.value = 1 - sm(.25, .6, k);
-    const e = sm(.35, 1, k); camera.position.z = fly.z0 + (.25 - fly.z0) * e * e;
+  if (fly && fly.wait) { th += speed(th) * dt * Math.PI / 180;   // keep the natural spin until a face (either: both are the same) turns to the viewer
+    if (th >= fly.face) { th = fly.face; fly.wait = false; fly.t0 = now; E.emit('flystart'); } }
+  else if (fly) { const k = Math.min(1, (now - fly.t0) / fly.ms);
+    FADE.value = 1 - sm(.05, .4, k);
+    const e = sm(.1, 1, k); camera.position.z = fly.z0 + (.25 - fly.z0) * e * e;
     if (k >= 1) { fly = null; FADE.value = 0; E.emit('flown'); } }
   else if (fixed === fixed) th = fixed * Math.PI / 180; else th += speed(th) * dt * Math.PI / 180;
-  coin.rotation.y = th; renderer.render(scene, camera); if (th >= Math.PI * 2 && !isTurned) { isTurned = true; E.emit('turned'); }
+  coin.rotation.y = th; renderer.render(scene, camera);
+  // during the hand-off, tell the page how big the opening is on screen (radius in CSS pixels), so the county never outgrows it
+  if (fly) E.emit({ open: r0 / (camera.position.z - T / 2) * (E.h / 2) / Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) }); if (th >= Math.PI * 2 && !isTurned) { isTurned = true; E.emit('turned'); }
   if (first) { first = false; E.emit('ready'); } });
 return {
   resize(w, h, box) { Object.assign(E, { w, h, box }); size(); },
   // hand-off to the site: the coin turns to face the viewer, its landscape fades to clear glass (the county shows through),
   // then the camera flies through the opening
-  fly(ms = 2400) { fly = { t0: performance.now(), ms, th0: th, th1: Math.ceil(th / Math.PI + .02) * Math.PI, z0: camera.position.z }; },
+  fly(ms = 2400) { fly = { wait: true, face: Math.ceil(th / Math.PI + 1e-4) * Math.PI, ms, z0: camera.position.z }; },
   stop() { if (done) return; done = true; renderer.setAnimationLoop(null); renderer.dispose(); renderer.forceContextLoss(); } }; // the site is ready: free the GPU
 }

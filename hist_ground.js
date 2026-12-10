@@ -40,9 +40,14 @@ async function build() {
   const eT = new THREE.Texture(eIm); eT.flipY = false; eT.magFilter = eT.minFilter = THREE.NearestFilter; eT.generateMipmaps = false; eT.premultiplyAlpha = false; eT.needsUpdate = true; // map1900: land state codes
   const lT = new THREE.Texture(tlIm); lT.flipY = false; lT.colorSpace = THREE.SRGBColorSpace; lT.anisotropy = 8; lT.needsUpdate = true;
   // aerial photo mosaics: grey decades packed one per channel into two RGBA textures (0 = no photo); colour NAIP decades as their own textures
-  const aw = 4096, ah = 2202, PA = new Uint8Array(aw * ah * 4), PB = new Uint8Array(aw * ah * 4), aerY = { value: Array(8).fill(9999) };
-  for (const d of aer.filter(d => d.kind === 'grey')) { const im = await bmp(`aer_${d.d}.webp`); const p = px(im); const P = d.ch < 4 ? PA : PB, o = d.ch % 4;   // one at a time (memory)
-    for (let i = 0, n = aw * ah; i < n; i++) P[i * 4 + o] = p[i * 4]; aerY.value[d.ch] = d.y; im.close && im.close(); }
+  const aw = 4096, ah = 2202, aerY = { value: Array(8).fill(9999) }, grey = aer.filter(d => d.kind === 'grey');
+  for (const d of grey) aerY.value[d.ch] = d.y;
+  // packed in a worker (hist_pack.js) where the browser can; on the page otherwise
+  let { PA, PB } = await new Promise(res => { try { const w = new Worker('hist_pack.js'); w.onmessage = e => { w.terminate(); res(e.data.fail ? {} : e.data); }; w.onerror = () => { w.terminate(); res({}); };
+    w.postMessage({ list: grey.map(d => ({ d: d.d, ch: d.ch })), aw, ah }); } catch (e) { res({}); } });
+  if (!PA) { PA = new Uint8Array(aw * ah * 4); PB = new Uint8Array(aw * ah * 4);
+    for (const d of grey) { const im = await bmp(`aer_${d.d}.webp`); const p = px(im); const P = d.ch < 4 ? PA : PB, o = d.ch % 4;   // one at a time (memory)
+      for (let i = 0, n = aw * ah; i < n; i++) P[i * 4 + o] = p[i * 4]; im.close && im.close(); } }
   const dTex = P => { const t = new THREE.DataTexture(P, aw, ah, THREE.RGBAFormat); t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearMipmapLinearFilter; t.generateMipmaps = true; t.anisotropy = 8; t.needsUpdate = true; return t; };
   const nT = dTex(PA), bT = dTex(PB);
   const col = aer.filter(d => d.kind === 'colour').slice(0, 3), colY = { value: [9999, 9999, 9999] }, colT = [];
@@ -79,10 +84,14 @@ async function build() {
         '  diffuseColor.rgb = c * mix(shN, 1.0, abs(st - 4.0) < 0.5 ? 0.7 : 0.0); bay = abs(st - 4.0) < 0.5 ? 1.0 : 0.0; river = 0.0; }')
       .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\nfloat fres = 0.12 + 0.88 * pow(1.0 - abs(dot(normalize(vViewPosition), normal)), 4.0);\ntotalEmissiveRadiance += bay * fres * vec3(0.30, 0.42, 0.55); // sky reflected on water, stronger at low angles')
       .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(mix(roughnessFactor, 0.08, bay), 0.4, river);'); };
+  for (const t of [gT, sT, dT, tT, eT, lT, nT, bT, nsT, ...colT.map(u => u.value)]) t.onUpdate = () => { const im = t.image; if (im && im.close) im.close(); else if (im && im.data) im.data = null; t.onUpdate = null; };
   const h = new THREE.Mesh(geo, m); h.renderOrder = 1; h.visible = false; h.frustumCulled = false;
   const setYear = y => { yearU.value = (y === null || y === undefined) ? -1e5 : +y; };
   setYear(window.ccHistYear); addEventListener('histyear', e => setYear(e.detail));
   model.add(h);
+  // compile its shader and upload its pictures now (hidden), so the first History frame does not wait for them
+  if (cc.renderer.compileAsync && cc.camera) { h.visible = true; const p = cc.renderer.compileAsync(h, cc.camera, scene); h.visible = false; await p.catch(() => { }); }
+  for (const t of [gT, sT, dT, tT, eT, lT, nT, bT, nsT, ...colT.map(u => u.value)]) cc.renderer.initTexture(t);
   // hide today's ground, its zoom tiles and today's bay water for each History frame, put them back after
   const today = o => o !== h && (o === top || o.isGroup || (o.isMesh && o.material && o.material.alphaMap && o.material.transparent && o.material.opacity < 0.5)); // ground, zoom tiles, today's bay water (this mesh tints its own water the same)
   let hidden = [];
@@ -94,6 +103,8 @@ async function build() {
 }
 async function set(on) { want = on; if (on && !mesh) { loading = loading || build(); mesh = await loading; } if (mesh) mesh.visible = want; }
 window.ccHistGround = set;
+// built in the background once the site has loaded (the loading screen calls this), so History opens at once
+window.ccHistPrepare = () => { if (!loading) loading = build().then(m => (mesh = m, m && (m.visible = want), m)); return loading; };
 const sync = () => setTimeout(() => set(!!(window.ccTabs && window.ccTabs.active === 'history')), 0);
 document.addEventListener('click', e => { if (e.target.closest && e.target.closest('#mode button')) sync(); }, true);
 sync();

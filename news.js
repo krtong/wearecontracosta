@@ -542,7 +542,7 @@ function drawRegions(cam, v, w, h) {
         for (const q of p.p3) { const pts = []; for (const [x, y, z] of q) { v.set(x, y, z).project(cam); if (v.z > 1 || v.z < -1) continue; pts.push([(v.x + 1) / 2 * w, (1 - v.y) / 2 * h]); } if (pts.length > 2) dimHits.push({ pts, d: p }); } }
       g2.globalAlpha = 1; continue; }
     const fa = sn || former ? .55 : Y < r.patented + 1 ? 1 : 0; if (fa <= 0) continue; /* ends at its patent year, no fade */ r.al = fa; g2.globalAlpha = fa; r.p3 = r.p3 || lines3(r.rings); strokeParts(r.p3, cam, v, w, h); const on = sel === r;
-    if (Y < 1894 || on) { if (former || sn) g2.setLineDash([LW * 6, LW * 5]); // from 1894 the period map on the ground prints the rancho lines itself (History map thread, Kevin 2026-12-10): only the names stay, and a tapped rancho's outline
+    if (Y < 1894 || !window.ccHistEras || on) { if (former || sn) g2.setLineDash([LW * 6, LW * 5]); // from 1894 the period map on the ground prints the rancho lines itself (History map thread, Kevin 2026-12-10): only the names stay, and a tapped rancho's outline
     g2.strokeStyle = 'rgba(0,0,0,.35)'; g2.lineWidth = LW * 3.5; g2.stroke(); g2.strokeStyle = on ? 'rgba(255,214,150,1)' : 'rgba(232,188,120,.8)'; g2.lineWidth = LW * (on ? 2.4 : 1.3); g2.stroke(); g2.setLineDash([]); }
     for (const p of r.p3) { const pts = []; for (const [x, y, z] of p) { v.set(x, y, z).project(cam); if (v.z > 1 || v.z < -1) continue; pts.push([(v.x + 1) / 2 * w, (1 - v.y) / 2 * h]); } if (pts.length > 2) dimHits.push({ pts, d: r }); }
     g2.globalAlpha = 1; v.set(r.xz[0], ground(r.xz[0], r.xz[1]) + 20, r.xz[1]).project(cam); if (v.z > 1 || v.z < -1) continue; labs.push([r, (v.x + 1) / 2 * w, (1 - v.y) / 2 * h]); }
@@ -718,3 +718,9 @@ function redrape() {
     if (!hit || !hit.sh.desc) { if (tip._zone) { tip.style.display = 'none'; tip.style.whiteSpace = ''; tip._zone = 0; } return; }
     tip._zone = 1; tip.style.whiteSpace = 'normal'; tip.textContent = hit.sh.label + ': ' + hit.sh.desc; tip.style.left = Math.min(innerWidth - 160, Math.max(160, e.clientX)) + 'px'; tip.style.top = (e.clientY - 44) + 'px'; tip.style.display = 'block'; });
 })();
+// shared links and the plain index pages (history.html, culture.html, news.html) open a story with /#s=<id> (Kevin 2026-12-10: SEO)
+(() => { const open = () => { const m = /^#s=(.+)$/.exec(location.hash); if (!m) return; const id = decodeURIComponent(m[1]);
+    const d = data.items.find(x => x.id === id) || LMS.find(x => x.id === id); if (!d) return; const want = d.kind === 'issue' ? 'now' : 'hist';
+    const go = () => { if (mode !== want) { const b = document.querySelector('#mode button[data-m=' + want + ']'); if (b) b.click(); } select(d); fly(d); };
+    const wait = () => (cc && !document.body.classList.contains('intro')) ? setTimeout(go, 400) : setTimeout(wait, 250); wait(); };
+  open(); addEventListener('hashchange', open); })();

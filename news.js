@@ -127,8 +127,8 @@ function catVis() { catSel.style.display = (mode === 'hist' || CATS) && !extTab 
   const shut = () => { catSel.classList.remove('open'); kb.setAttribute('aria-expanded', 'false'); };
   kb.onclick = e => { e.stopPropagation(); paint(); const o = catSel.classList.toggle('open'); kb.setAttribute('aria-expanded', o); };
   km.onclick = e => { const b = e.target.closest('button'); if (!b) return; e.stopPropagation(); const c = b.dataset.c;
-    if (mode === 'hist') { hcat = c; HISTF = c ? HIST.filter(d => hgOf(d) === c) : HIST; list = HISTF; }
-    else { cat = c; NOW = c ? NOWALL.filter(d => catsOf(d).includes(c)) : NOWALL; list = NOW; }
+    if (mode === 'hist') { hcat = c; HISTF = HIST.filter(d => (!c || hgOf(d) === c) && inCity(d)); list = HISTF; }
+    else { cat = c; NOW = NOWALL.filter(d => (!c || catsOf(d).includes(c)) && inCity(d)); list = NOW; }
     clearSel(); drawTrack(); lastKey = ''; updatePins(true); paint(); shut(); };
   addEventListener('pointerdown', e => { if (!e.target.closest('#cat')) shut(); }, true); addEventListener('keydown', e => { if (e.key === 'Escape') shut(); });
   window.ccKeyPaint = paint; paint(); }

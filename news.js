@@ -738,7 +738,7 @@ function redrape() {
   // even-odd point in polygon over all of a place's rings (holes and separate pieces)
   const inside = (P, x, z) => { let c = false; for (const f of P.r) for (let i = 0, j = f.length - 2; i < f.length; j = i, i += 2) { const xi = f[i], zi = f[i + 1], xj = f[j], zj = f[j + 1]; if ((zi > z) !== (zj > z) && x < (xj - xi) * (z - zi) / (zj - zi) + xi) c = !c; } return c; };
   const PRIM = ['site', 'fire', 'road', 'area', 'venue', 'water'];
-  const touches = (P, d) => { if (!d.xz) return true; if (inside(P, d.xz[0], d.xz[1])) return true; // countywide stories stay in every town
+  const touches = (P, d) => { if (!d.xz || d.where === 'county' || (d.shapes || []).some(s => s.kind === 'county')) return true; if (inside(P, d.xz[0], d.xz[1])) return true; // countywide stories stay in every town
     for (const s of d.shapes || []) if (PRIM.includes(s.kind)) for (const ring of s.rings || []) for (let i = 0; i < ring.length; i += Math.max(1, Math.floor(ring.length / 40))) if (inside(P, ring[i][0], ring[i][1])) return true;
     return false; };
   const label = () => { srb.innerHTML = ICON + (city ? '<span>' + esc(city.n) + '</span><b role="button" aria-label="Show the whole county" title="Whole county">×</b>' : ''); srb.classList.toggle('on', !!city); srb.title = city ? 'Search' : 'Find a town or story'; requestAnimationFrame(() => place()); };

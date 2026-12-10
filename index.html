@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Contra Costa cutout</title>
-<link rel="modulepreload" href="coin/coin.js?v=7">
+<link rel="modulepreload" href="coin/coin.js?v=8">
 <style>
 /* VOICE: quiet museum diorama
    IDEA: a cut block of the county on a plinth of air
@@ -35,7 +35,7 @@ body.intro>*:not(#load):not(#map){opacity:0!important;pointer-events:none!import
 <body class="intro">
 <div id="attr" hidden></div>
 <div id="load"><div id="loadbg"></div><div id="coinbox"><canvas id="coin" aria-hidden="true"></canvas></div><div id="loadtrack"><i id="loadbar"></i></div></div>
-<script type="module" src="coin/coin.js?v=7"></script>
+<script type="module" src="coin/coin.js?v=8"></script>
 <div id="pick"><button id="btn" type="button" aria-haspopup="listbox" aria-expanded="false"></button> <button id="nb" type="button" aria-pressed="false" hidden></button><ul id="list" role="listbox" hidden></ul></div>
 <script type="module">
 import * as THREE from './three.module.js';
@@ -403,10 +403,9 @@ camera.position.set(10900, 25300, 92500);
 const controls = new OrbitControls(camera, renderer.domElement);
 controls.target.set(3000, -2500, 2000); controls.enableDamping = true; controls.dampingFactor = 0.08;
 controls.minDistance = 20; controls.maxDistance = 400000; controls.zoomToCursor = true;
-let saved = null; try { saved = JSON.parse(localStorage.getItem('cc-cutout-view') || 'null'); } catch (e) { }
-if (saved) { camera.position.fromArray(saved.p); controls.target.fromArray(saved.t); }
-else { const asp = innerWidth / innerHeight; if (asp < 1.6) camera.position.sub(controls.target).multiplyScalar(Math.min(3, 1.6 / asp)).add(controls.target); } // narrow screens: step back so the whole county fits across
-controls.addEventListener('end', () => { try { localStorage.setItem('cc-cutout-view', JSON.stringify({ p: camera.position.toArray(), t: controls.target.toArray() })); } catch (e) { } });
+// the site always opens on the centred county (Kevin 2026-12-10); the view is no longer remembered between visits
+try { localStorage.removeItem('cc-cutout-view'); } catch (e) { }
+{ const asp = innerWidth / innerHeight; if (asp < 1.6) camera.position.sub(controls.target).multiplyScalar(Math.min(3, 1.6 / asp)).add(controls.target); } // narrow screens: step back so the whole county fits across
 controls.update();
 
 const size = () => { const w = innerWidth, h = innerHeight; renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix(); };
@@ -548,26 +547,33 @@ if (window.coinReady) await Promise.race([window.coinTurned, new Promise(r => se
   const sm = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); }, bg = document.getElementById('loadbg');
   const fly = window.coinReady && window.coinFly ? window.coinFly(MS) : null;
   if (fly && fly.start && fly.done) {
-    // the county must never look bigger than the coin's opening: its whole extent (bounding sphere) is kept inside the opening's
-    // radius on screen, which grows as the camera flies through the coin; once the opening is wider, it settles at its usual view
-    // its size on screen at the usual view: the farthest point of the model from the screen centre, in CSS pixels
-    camera.updateMatrixWorld(); model.updateMatrixWorld(true); let Pend = 0; const v = new THREE.Vector3();
+    // centre the county: aim at the middle of the whole block (keeping the viewing angle), so it sits balanced in the page
+    { const bb = new THREE.Box3(); model.updateMatrixWorld(true); model.traverseVisible(o => { if (o.isMesh && o.geometry) { o.geometry.computeBoundingBox && !o.geometry.boundingBox && o.geometry.computeBoundingBox(); bb.union(o.geometry.boundingBox.clone().applyMatrix4(o.matrixWorld)); } }); const c = bb.getCenter(new THREE.Vector3()), off = camera.position.clone().sub(controls.target); controls.target.copy(c); camera.position.copy(c).add(off); }
+    // the county's size on screen at the usual view: its farthest points from the screen centre, across and up/down (CSS px)
+    camera.updateMatrixWorld(); model.updateMatrixWorld(true); let X = 0, Y = 0; const v = new THREE.Vector3();
     model.traverse(o => { if (!o.isMesh || !o.visible || !o.geometry.attributes.position) return; const p = o.geometry.attributes.position, st = Math.max(1, Math.floor(p.count / 4000));
-      for (let i = 0; i < p.count; i += st) { v.fromBufferAttribute(p, i).applyMatrix4(o.matrixWorld).project(camera); if (v.z < 1) Pend = Math.max(Pend, Math.hypot(v.x * innerWidth / 2, v.y * innerHeight / 2)); } });
-    // the coin reports its outer edge on screen: the county fills the seal but never reaches past it (the gold ring hides what lies behind it)
-    const place = () => { const ro = window.coinOpen || Math.min(innerWidth, innerHeight) * .3;
-      camera.position.copy(controls.target).addScaledVector(dir, dEnd * Math.max(1, Pend / (.97 * ro))); dirty = Math.max(dirty, 2); };
+      for (let i = 0; i < p.count; i += st) { v.fromBufferAttribute(p, i).applyMatrix4(o.matrixWorld).project(camera); if (v.z < 1) { X = Math.max(X, Math.abs(v.x) * innerWidth / 2); Y = Math.max(Y, Math.abs(v.y) * innerHeight / 2); } } });
+    // where the fly-through ends: the county filling the screen (about 92% of its width, 80% of its height, clear of the bars)
+    const dFill = Math.max(controls.minDistance, dEnd * Math.max(X / (.46 * innerWidth), Y / (.40 * innerHeight)));
+    const Pf = Math.hypot(X, Y) * dEnd / dFill;   // its farthest point from the centre once there
+    // the county grows with the ring as the camera flies through it: kept inside the coin's outer edge on screen (the gold ring hides
+    // what lies behind it) and easing smoothly into the full-screen view; it turns from the moment it shows, so there is no pause
+    const place = () => { const ro = window.coinOpen || Math.min(innerWidth, innerHeight) * .3, q = Pf / (.97 * ro);
+      const d = dFill * Math.pow(1 + q ** 4, .25), off = camera.position.clone().sub(controls.target).normalize();
+      camera.position.copy(controls.target).addScaledVector(off, d); dirty = Math.max(dirty, 2); };
     place(); covered = false;
     await fly.start;   // the coin keeps its own pace until a face turns to the viewer
+    controls.autoRotate = true; controls.autoRotateSpeed = .45;
     let landed = false; fly.done.then(() => { landed = true; });
     const t0 = performance.now(); await new Promise(res => { const step = () => { const k = Math.min(1, (performance.now() - t0) / MS);
-      if (landed) window.coinOpen = Infinity;   // through the coin: the county settles at its usual view
+      if (landed) window.coinOpen = Infinity;
       place(); bg.style.opacity = 1 - sm(.08, .55, k); if (k < 1 || !landed) requestAnimationFrame(step); else res(); }; step(); });
   } else { covered = false; dirty = 60; L.style.transition = 'opacity .6s'; L.style.opacity = 0; await new Promise(r => setTimeout(r, 650)); }
   L.remove(); window.coinStop && window.coinStop();
   document.body.classList.replace('intro', 'uiin'); setTimeout(() => document.body.classList.remove('uiin'), 800);
   // History is built in the background on computers, so the tab opens at once; phones build it only when History is opened (memory)
-  if (!PHONE) setTimeout(() => window.ccHistPrepare && window.ccHistPrepare(), 1200);
+  // (started once the page has been quiet for a while, and spread over frames, so the turning county never stalls)
+  if (!PHONE) setTimeout(() => (window.requestIdleCallback || setTimeout)(() => window.ccHistPrepare && window.ccHistPrepare(), { timeout: 4000 }), 8000);
   controls.autoRotate = true; controls.autoRotateSpeed = .45;
   const stop = () => { controls.autoRotate = false; renderer.domElement.removeEventListener('pointerdown', stop); }; renderer.domElement.addEventListener('pointerdown', stop); }
 }

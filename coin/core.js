@@ -72,9 +72,9 @@ const lettering = () => { const pos = [], idx = [];
     for (let i = 0; i < g.p.length; i += 3) { const lx = (g.p[i] - g.cx) * cap, ly = g.p[i + 1] * cap;
       pos.push(rb * Math.cos(a) + lx * c - ly * sn, rb * Math.sin(a) + lx * sn + ly * c, T / 2 + g.p[i + 2] * cap); }
     for (const k of g.i) idx.push(o + k); };
-  for (const [ch, d] of TOP) put(ch, d, .852, .092, false);
-  for (const [ch, d] of BOT) put(ch, d, .952, .091, true);
-  for (const d of STARS) put('*', d, .875, .066, false);
+  for (const [ch, d] of TOP) put(ch, d, .848, .086, false); // centred between the bead ring and the outer rope
+  for (const [ch, d] of BOT) put(ch, d, .934, .086, true);
+  for (const d of STARS) put('*', d, .855, .066, false);
   const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(pos), 3)); g.setIndex(idx); return g; };
 const CAMD = camera.position.z - T / 2;
 const coin = new THREE.Group(); scene.add(coin);

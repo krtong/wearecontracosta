@@ -163,6 +163,17 @@ let th = 0, last = performance.now();
 // then the camera flies through the opening and the coin is gone
 const sm = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 let first = true, done = false, isTurned = false;
+// the loading bar under the coin, drawn here too (its own small canvas), so it fades in with the coin and moves smoothly even
+// while the page is busy building the county; the page only reports progress (0-100) and when loading is complete
+const BAR = E.bar ? E.bar.getContext('2d') : null; let barP = 0, barTo = 0, barDone = 0, barA = 0, barT0 = 0, lastBar = 0;
+const drawBar = now => { if (!BAR) return; if (!barT0) barT0 = now; const dt = Math.min(.1, (now - (lastBar || now)) / 1000); lastBar = now;
+  barP += (barTo - barP) * Math.min(1, dt * 6);                                   // glide toward the reported progress
+  const want = barDone && now - barDone > 1400 ? 0 : 1;                           // full bar shows a moment, then fades
+  barA += Math.sign(want - barA) * Math.min(Math.abs(want - barA), dt / .8);
+  const c = E.bar, w = c.width, h = c.height; BAR.clearRect(0, 0, w, h); if (barA <= 0) return;
+  if (!BAR.roundRect) BAR.roundRect = function (x, y, rw, rh) { this.rect(x, y, rw, rh); };
+  BAR.globalAlpha = barA; BAR.fillStyle = 'rgba(255,255,255,.18)'; BAR.beginPath(); BAR.roundRect(0, 0, w, h, h / 2); BAR.fill();
+  BAR.fillStyle = '#e9d9a6'; BAR.beginPath(); BAR.roundRect(0, 0, Math.max(h, w * barP / 100), h, h / 2); BAR.fill(); };
 renderer.setAnimationLoop(() => {
   const now = performance.now(), dt = Math.min(.1, (now - last) / 1000); last = now;
   if (fly && fly.wait) { th += speed(th) * dt * Math.PI / 180;   // keep the natural spin until a face (either: both are the same) turns to the viewer
@@ -175,10 +186,13 @@ renderer.setAnimationLoop(() => {
   else if (fixed === fixed) th = fixed * Math.PI / 180; else th += speed(th) * dt * Math.PI / 180;
   coin.rotation.y = th; renderer.render(scene, camera);
   // during the hand-off, tell the page how big the opening is on screen (radius in CSS pixels), so the county never outgrows it
-  if (fly) E.emit({ open: R / (camera.position.z - T / 2) * (E.h / 2) / Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) }); // the coin's outer edge if (th >= Math.PI * 2 && !isTurned) { isTurned = true; E.emit('turned'); }
+  if (fly) E.emit({ open: R / (camera.position.z - T / 2) * (E.h / 2) / Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) }); // the coin's outer edge
+  if (th >= Math.PI * 2 && !isTurned) { isTurned = true; E.emit('turned'); }
+  drawBar(now);
   if (first) { first = false; E.emit('ready'); } });
 return {
   resize(w, h, box) { Object.assign(E, { w, h, box }); size(); },
+  bar(p, fin) { barTo = Math.max(barTo, p); if (fin && !barDone) { barTo = 100; barDone = performance.now(); } },
   // hand-off to the site: the coin turns to face the viewer, its landscape fades to clear glass (the county shows through),
   // then the camera flies through the opening
   fly(ms = 2400) { fly = { wait: true, face: Math.ceil(th / Math.PI + 1e-4) * Math.PI, ms, z0: camera.position.z }; },

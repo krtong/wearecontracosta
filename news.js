@@ -91,7 +91,7 @@ let dragging = false;
 let picked = null; // scrubbing only selects a story when the pointer is on or next to its dot (an empty stretch of the track selects nothing)
 const pick = e => { const r = track.getBoundingClientRect(), fx = (e.clientX - r.left) / r.width;
   if (mode === 'now') { const { k } = SC.now; setNow(k[0] + (k[1] - k[0]) * Math.max(0, Math.min(1, fx))); return; } // News: dragging the track moves the "|"
-  setNow(yAt(Math.max(0, Math.min(1, fx)))); }; // History: the "|" moves freely; tap a dot or pin to open an event
+  if (sel) clearSel(); setNow(yAt(Math.max(0, Math.min(1, fx)))); }; // moving the dial closes the open event, so the card, the white marker and the map never show different years (Kevin 2026-12-10); History: the "|" moves freely; tap a dot or pin to open an event
 track.addEventListener('pointerdown', e => { const dot = e.target.closest('.dot'); if (dot) { e.stopPropagation(); select(dot._d); fly(dot._d); return; } dragging = true; track.classList.add('scrub'); track.setPointerCapture(e.pointerId); pick(e); });
 track.addEventListener('pointermove', e => dragging && pick(e));
 track.addEventListener('pointerup', () => { dragging = false; track.classList.remove('scrub'); if (picked) fly(picked); picked = null; });
@@ -541,7 +541,12 @@ function drawRegions(cam, v, w, h) {
     for (const p of r.p3) { const pts = []; for (const [x, y, z] of p) { v.set(x, y, z).project(cam); if (v.z > 1 || v.z < -1) continue; pts.push([(v.x + 1) / 2 * w, (1 - v.y) / 2 * h]); } if (pts.length > 2) dimHits.push({ pts, d: r }); }
     g2.globalAlpha = 1; v.set(r.xz[0], ground(r.xz[0], r.xz[1]) + 20, r.xz[1]).project(cam); if (v.z > 1 || v.z < -1) continue; labs.push([r, (v.x + 1) / 2 * w, (1 - v.y) / 2 * h]); }
   g2.font = '500 ' + (PHONE ? 9 : 11.5) + 'px ' + F; g2.textAlign = 'center'; g2.lineWidth = LW * 3; g2.strokeStyle = 'rgba(0,0,0,.7)'; g2.fillStyle = '#ecc98f';
-  for (const [r, x, y] of labs) { if (x < 0 || x > w || y < 0 || y > h) continue; const t = r.name.replace(/^Rancho /, ''); g2.globalAlpha = r.al; g2.strokeText(t, x, y); g2.fillText(t, x, y); } g2.globalAlpha = 1;
+  // no two names on top of each other, and none under a pin or a town name (Kevin 2026-12-10: Las Juntas sat on El Hambre y las Bolsas):
+  // each name tries its spot, then just above, then just below; if all are taken it is left out at this view
+  const fs = PHONE ? 9 : 11.5, pins = window.ccPinBoxes || [], taken = [...(window.ccTownBoxes || [])], ov = (L, b) => L.some(o => b[0] < o[2] && b[2] > o[0] && b[1] < o[3] && b[3] > o[1]), hit = b => ov(pins, b) || ov(taken, b);
+  for (const [r, x, y] of labs) { if (x < 0 || x > w || y < 0 || y > h) continue; const t = r.name.replace(/^Rancho /, ''), tw = g2.measureText(t).width / 2 + 3;
+    if (ov(taken, [x - tw, y - fs, x + tw, y + 3])) continue; const dy = [0, -(fs + 9), fs + 9].find(o => !hit([x - tw, y + o - fs, x + tw, y + o + 3])); if (dy === undefined) continue; // another name here: this one is left out; a pin here: it moves aside taken.push([x - tw, y + dy - fs, x + tw, y + dy + 3]);
+    g2.globalAlpha = r.al; g2.strokeText(t, x, y + dy); g2.fillText(t, x, y + dy); } g2.globalAlpha = 1;
 }
 // Native local tribes and language areas at the time of Spanish entry (Kevin 2026-12-07), shown on the History map from 5000 BCE to 1811
 let tribe3 = null; window.ccTribeLines = LAY.tribes ? LAY.tribes.lines : null; dispatchEvent(new Event("cclayers"));
@@ -631,10 +636,12 @@ function updatePins(rebuild) {
       if (colOf(d)) e.style.background = colOf(d); e.title = d.title; e.onclick = () => { select(d); fly(d); }; pinsEl.append(e); pinEls.set(d, e); } }
   const { camera, THREE } = cc, v = new THREE.Vector3(), w = innerWidth, h = innerHeight;
   const hide = below(camera);
+  const pb = [];
   for (const [d, e] of pinEls) { v.set(d.xz[0], ground(d.xz[0], d.xz[1]) + 30, d.xz[1]).project(camera);
     const own = d === sel && $('#card').classList.contains('show') && (d.shapes || []).some(s => s.kind === 'site' || s.kind === 'venue'); // the outline marks it
     const lf = d === sel ? 1 : life(d), on = !hide && !own && lf > .02 && v.z < 1 && v.z > -1 && Math.abs(v.x) < 1.05 && Math.abs(v.y) < 1.05; e.style.display = on ? '' : 'none'; e.style.opacity = lf;
-    if (on) { e.style.left = (v.x + 1) / 2 * w + 'px'; e.style.top = (1 - v.y) / 2 * h + 'px'; } }
+    if (on) { const px = (v.x + 1) / 2 * w, py = (1 - v.y) / 2 * h; e.style.left = px + 'px'; e.style.top = py + 'px'; if (lf > .3) pb.push([px - 8, py - 8, px + 8, py + 8]); } }
+  window.ccPinBoxes = pb; const sig = pb.map(b => b[0] | 0).join(); if (sig !== window.ccPinSig) { window.ccPinSig = sig; lastKey = ''; } // map names keep clear of the pins (bounds.js, drawRegions)
 }
 (function loop() { requestAnimationFrame(loop);
   if (!cc) { try { cc = window.cc || null; if (cc) { updatePins(true); setTimeout(() => { if (sel && $('#card').classList.contains('show')) { fly(sel); regionTerrain((sel.shapes || []).some(s => s.kind === 'region')); } }, 1500); } } catch (e) { } return; }

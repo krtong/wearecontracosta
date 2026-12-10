@@ -47,6 +47,8 @@ function draw() {
   const trace = (arr, path, close) => { let pen = false, cut = false; for (let i = 0; i < arr.length; i += 3) { if (!proj(arr[i], arr[i + 1], arr[i + 2])) { pen = false; cut = true; continue; }
     pen ? path.lineTo(q[0], q[1]) : path.moveTo(q[0], q[1]); pen = true; } if (close && !cut) path.closePath(); };
   g2.lineJoin = g2.lineCap = 'round';
+  // town lines by camera tilt (Kevin 2026-12-10): full straight down, fading out by 30 degrees from vertical; names stay
+  const e = camera.matrixWorld.elements, tilt = Math.acos(Math.min(1, Math.max(-1, e[9] / Math.hypot(e[8], e[9], e[10])))) * 180 / Math.PI, la = Math.max(0, 1 - tilt / 30);
   { // lines switch at once when the dial reaches the next dated version (no animation)
     if (pr && pr.l) { pr.p3 = pr.p3 || pr.l.map(drape); const path = new Path2D(); for (const l of pr.p3) trace(l, path, false);
       g2.strokeStyle = 'rgba(255,255,255,.2)'; g2.lineWidth = LW * .7; g2.stroke(path); }
@@ -55,9 +57,9 @@ function draw() {
       if (!v) { if (p.inc && dy(p.inc) <= Y && p.p && proj(p.p[0], ground(p.p[0], p.p[1]) + 6, p.p[1])) labels.push([q[0], q[1], p, true]); continue; } // incorporated, limits not yet mapped: name only
       const path = new Path2D(); if (v.l) { v.p3 = v.p3 || v.l.map(drape); for (const l of v.p3) trace(l, path, false); } else { v.p3 = v.p3 || v.r.map(poly => poly.map(drape)); for (const poly of v.p3) for (const r of poly) trace(r, path, true); } // v.l = open lines as printed on a dated map
       const city = p.k === 'city';
-      if (!window.ccLayers || window.ccLayers.towns !== false) { // town boundaries on/off (Layers menu in news.js)
-      g2.setLineDash(city ? [] : [4, 4]); g2.strokeStyle = 'rgba(0,0,0,.4)'; g2.lineWidth = LW * (city ? 3.2 : 2.2); g2.stroke(path);
-      g2.strokeStyle = city ? 'rgba(255,236,190,.9)' : 'rgba(255,255,255,.55)'; g2.lineWidth = LW * (city ? 1.4 : .9); g2.stroke(path); g2.setLineDash([]); }
+      if ((!window.ccLayers || window.ccLayers.towns !== false) && la > 0) { // town boundaries on/off (Layers menu in news.js)
+      g2.globalAlpha = la; g2.setLineDash(city ? [] : [4, 4]); g2.strokeStyle = 'rgba(0,0,0,.4)'; g2.lineWidth = LW * (city ? 3.2 : 2.2); g2.stroke(path);
+      g2.strokeStyle = city ? 'rgba(255,236,190,.9)' : 'rgba(255,255,255,.55)'; g2.lineWidth = LW * (city ? 1.4 : .9); g2.stroke(path); g2.setLineDash([]); g2.globalAlpha = 1; }
       if (proj(p.c[0], ground(p.c[0], p.c[1]) + 6, p.c[1])) labels.push([q[0], q[1], p, false]);
     }
     // names: cities first, skip any that would overlap one already placed

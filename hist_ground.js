@@ -91,7 +91,7 @@ async function build() {
   model.add(h);
   // compile its shader and upload its pictures now (hidden), so the first History frame does not wait for them
   if (cc.renderer.compileAsync && cc.camera) { h.visible = true; const p = cc.renderer.compileAsync(h, cc.camera, scene); h.visible = false; await p.catch(() => { }); }
-  for (const t of [gT, sT, dT, tT, eT, lT, nT, bT, nsT, ...colT.map(u => u.value)]) cc.renderer.initTexture(t);
+  for (const t of [gT, sT, dT, tT, eT, lT, nT, bT, nsT, ...colT.map(u => u.value)]) { cc.renderer.initTexture(t); await new Promise(r => requestAnimationFrame(() => setTimeout(r, 0))); } // one picture per frame
   // hide today's ground, its zoom tiles and today's bay water for each History frame, put them back after
   const today = o => o !== h && (o === top || o.isGroup || (o.isMesh && o.material && o.material.alphaMap && o.material.transparent && o.material.opacity < 0.5)); // ground, zoom tiles, today's bay water (this mesh tints its own water the same)
   let hidden = [];

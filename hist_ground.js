@@ -42,6 +42,16 @@ async function build() {
   const decode = async (b64, sub = null) => { const im = await bitmap(b64); g2.clearRect(0, 0, 256, 256);
     if (sub) { g2.imageSmoothingEnabled = true; g2.drawImage(im, sub[0], sub[1], sub[2], sub[2], 0, 0, 256, 256); } else g2.drawImage(im, 0, 0);
     im.close(); return g2.getImageData(0, 0, 256, 256).data; };
+  // tribe borders (Milliken et al. 2009, from news.js) painted into the ground picture itself, so they lie on the terrain
+  // like a line drawn on the map (Kevin 2026-12-10: no glow, no dashes, not floating); on with the Towns layer switch
+  const mc = document.createElement('canvas'); mc.width = mc.height = 256; const mg = mc.getContext('2d', { willReadFrequently: true });
+  const tribeMask = (z, x, y, y0) => { const T = window.ccTribeLines; if (!T || !(y0 >= -5000 && y0 <= 1811) || (window.ccLayers && window.ccLayers.towns === false)) return null;
+    const S = S0 / 2 ** z, e0 = X0 + x * S - meta.x0 - W / 2, n0 = meta.y1 - (Y1 - y * S) - H / 2, k = 256 / S, pad = 4 / k; // tile corner in scene x/z
+    mg.setTransform(1, 0, 0, 1, 0, 0); mg.clearRect(0, 0, 256, 256); mg.beginPath(); let any = false;
+    for (const ln of T) { let mnx = 1e9, mxx = -1e9, mnz = 1e9, mxz = -1e9; for (const [a, b] of ln) { if (a < mnx) mnx = a; if (a > mxx) mxx = a; if (b < mnz) mnz = b; if (b > mxz) mxz = b; }
+      if (mxx < e0 - pad || mnx > e0 + S + pad || mxz < n0 - pad || mnz > n0 + S + pad) continue; any = true;
+      ln.forEach(([a, b], i) => { const px = (a - e0) * k, py = (b - n0) * k; i ? mg.lineTo(px, py) : mg.moveTo(px, py); }); }
+    if (!any) return null; mg.lineJoin = mg.lineCap = 'round'; mg.lineWidth = 1.5; mg.strokeStyle = '#fff'; mg.stroke(); return mg.getImageData(0, 0, 256, 256).data; };
   const paint = async (key, z, x, y) => {
     const y0 = Y; if (y0 >= 2024) return null; // NAIP 2024: today's tile as it is
     const ent = (await pack(pid(z, x, y)))[key] || [], by = new Map(ent.map(([i, b]) => [i, b]));
@@ -62,10 +72,10 @@ async function build() {
         acc[q] += d[q] * f; acc[q + 1] += d[q + 1] * f; acc[q + 2] += d[q + 2] * f; acc[q + 3] += (base ? a : 255) * f;
         w[k] = wk - f; if (w[k] <= 0.002) { w[k] = 0; left--; } }
       if (!left) break; }
-    const out = new Uint8Array(256 * 256 * 4);
+    const out = new Uint8Array(256 * 256 * 4), lm = tribeMask(z, x, y, y0);
     for (let r = 0; r < 256; r++) { const o = (255 - r) * 256; // rows bottom-up (texture flipY off)
-      for (let c = 0; c < 256; c++) { const k = (r * 256 + c) * 4, q = (o + c) * 4, n = 1 - w[r * 256 + c] || 1;
-        out[q] = acc[k] / n; out[q + 1] = acc[k + 1] / n; out[q + 2] = acc[k + 2] / n; out[q + 3] = acc[k + 3] / n; } }
+      for (let c = 0; c < 256; c++) { const k = (r * 256 + c) * 4, q = (o + c) * 4, n = 1 - w[r * 256 + c] || 1, m = lm ? lm[k + 3] / 255 * .9 : 0;
+        out[q] = acc[k] / n * (1 - m) + 245 * m; out[q + 1] = acc[k + 1] / n * (1 - m) + 236 * m; out[q + 2] = acc[k + 2] / n * (1 - m) + 214 * m; out[q + 3] = acc[k + 3] / n; } }
     const tex = new THREE.DataTexture(out, 256, 256, THREE.RGBAFormat); tex.colorSpace = THREE.SRGBColorSpace; tex.magFilter = THREE.LinearFilter;
     tex.minFilter = THREE.LinearMipmapLinearFilter; tex.generateMipmaps = true; tex.anisotropy = 8; tex.needsUpdate = true;
     // pre-colonial heights where the ground is pre-colonial at this year
@@ -80,6 +90,7 @@ async function build() {
   if (!set) return null;
   let rt = 0, rq = false; const kick = () => { rt = performance.now(); rq = false; set.refresh(); }; // at most one repaint round per 120 ms while the dial is dragged, and always one for where it stops
   const setYear = y => { const v = (y === null || y === undefined) ? -1e5 : +y; if (v === Y) return; Y = v; const w = 120 - (performance.now() - rt); if (w <= 0) kick(); else if (!rq) { rq = true; setTimeout(kick, w); } };
+  addEventListener('cclayers', () => kick()); // the Towns switch turns the painted tribe borders on and off
   setYear(window.ccHistYear); addEventListener('histyear', e => setYear(e.detail));
   // today's bay water hidden for each History frame (the History pictures carry their own water), put back after
   const today = o => o.isMesh && o.material && o.material.transparent && o.material.opacity < 0.5;

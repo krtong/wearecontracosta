@@ -76,7 +76,8 @@ const flip = async im => createImageBitmap(im, { imageOrientation: 'flipY', colo
 const WARM = ['news.json', 'categories.json', 'region_tin.json', 'bridge3d.json', 'bridges3d.json', 'calendar.json', 'news.js', 'calendar.js', 'bounds.js', 'hist_ground.js', 'hist/catalog.json', 'hist/p_top.json'];
 total = 9 + WARM.length; // the model's own files (9) and these
 // only into the browser's cache, four at a time: each file is read and let go, nothing is decoded or kept in memory
-const warm = (async () => { const q = WARM.slice(); await Promise.all([0, 1, 2, 3].map(async () => { while (q.length) { const u = q.shift();
+let mapGo; const mapIn = new Promise(r => { mapGo = r; });   // the map's own pictures go first; this waits for them
+const warm = (async () => { await mapIn; const q = WARM.slice(); await Promise.all([0, 1, 2, 3].map(async () => { while (q.length) { const u = q.shift();
   try { const r = await fetch(u, { priority: 'low' }); await r.arrayBuffer(); } catch (e) { } tick(); } })); })();
 const [maskF, wallF] = await Promise.all([flip(maskIm), flip(wallIm)]);
 
@@ -458,13 +459,15 @@ renderer.setAnimationLoop(t => { if (covered && t - lastDraw < 1000) { lastT = 0
   if (lastT) { acc += t - lastT; if (++cnt === 20) { const ms = acc / cnt; acc = cnt = 0;
     const np = ms > 25 ? Math.max(PRMIN, pr - 0.25) : ms < 14 ? Math.min(PRMAX, pr + 0.25) : pr; if (np !== pr) { pr = np; renderer.setPixelRatio(pr); size(); } } }
   lastT = t; lastDraw = t; fitDepth(); if (zoom) zoom.update(); renderer.render(scene, camera); });
-// the loading screen stays until the full pictures and the tabs' data are in and the coin has started
+// the loading screen stays until the map's own pictures are in and the coin has started
 // (if the coin's own files never arrived, it does not hold the page up). Then the coin's landscape fades, the camera flies
 // through the coin into the county, and the county turns slowly until the visitor touches it.
 // the bar appears with the coin (or after 2 s if the coin has not come), and fades out once loading is complete;
 // the coin keeps turning at its own pace only until the next face comes round, then hands off
 const barTimer = setTimeout(() => { if (!window.coinReady) document.getElementById('loadtrack').classList.add('on'); }, 2000);
-await Promise.all([lateLoad(), warm]);
+// the hand-off waits only for what the map itself needs; the tabs' data (above all History's 9.6 MB top layer) gets at most
+// 2 s more and then keeps downloading in the background, so a slow phone connection never keeps the coin turning (Kevin 2026-12-10)
+await lateLoad(); mapGo(); await Promise.race([warm, new Promise(r => setTimeout(r, 2000))]);
 // on a slow device the coin may still be starting: give it a few seconds, so the loading screen always ends with the coin
 await Promise.race([new Promise(r => { const f = () => window.coinReady ? r() : setTimeout(f, 100); f(); }), new Promise(r => setTimeout(r, 8000))]);
 clearTimeout(barTimer); document.getElementById('loadbar').style.width = '100%'; window.coinBar && window.coinBar(100, true);

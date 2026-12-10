@@ -1,4 +1,5 @@
-// Calendar tab (Kevin 2026-12-06): dated events on the 3D model. First events: election days with polling places and precinct lines.
+// Calendar tab (Kevin 2026-12-06): dated events on the 3D model: election days with polling places and precinct lines, and (2026-12-10)
+// city/town council and Board of Supervisors meetings, one event per date, pinned at each body's hall, each linked to its own agenda.
 // Data: calendar.json, built by cutout/vote/build_calendar.py from Contra Costa County Elections data. Registers with news.js's tab API (window.ccTabs).
 // Needs window.cc = {camera, controls, THREE, scene} from index.html. Scene: x = UTM10 E - 589000, z = 4196500 - N, metres at 1:1.
 const css = document.createElement('style'); css.textContent = `
@@ -16,13 +17,16 @@ const css = document.createElement('style'); css.textContent = `
 #caltrack .rail { position: absolute; left: 0; right: 0; top: 30px; height: 2px; background: rgba(255,255,255,.14); }
 #caltrack .t { position: absolute; top: 40px; transform: translateX(-50%); white-space: nowrap; }
 #caltrack .ev { position: absolute; top: 31px; width: 10px; height: 10px; margin: -5px 0 0 -5px; border-radius: 50%; background: #7fc8ff; border: 2px solid #0b0d10; box-shadow: 0 0 0 1px rgba(255,255,255,.55); }
-#caltrack .ev.on { transform: scale(1.4); box-shadow: 0 0 0 2px #fff; }
+#caltrack .ev.on { transform: scale(1.4); box-shadow: 0 0 0 2px #fff; z-index: 2; }
+#caltrack .ev.mt { width: 7px; height: 7px; margin: -3.5px 0 0 -3.5px; border-width: 1.5px; background: #f2a93b; }
+#calcard .mt { margin: 7px 0 0; padding-top: 6px; border-top: 1px solid rgba(255,255,255,.1); } #calcard .mt b { font-weight: 600; } #calcard .mt b.pl { cursor: pointer; }
+#calcard .mt div { color: #c3c9cf; font-size: 12px; margin: 1px 0 0; } #calcard .nav { display: flex; justify-content: space-between; margin-top: 9px; } #calcard .nav button { margin: 0; }
 #caltrack .hd { position: absolute; top: 12px; width: 2px; height: 38px; margin-left: -1px; background: #fff; pointer-events: none; }
 #caltrack .lb { position: absolute; top: -2px; transform: translateX(-50%); font-weight: 600; color: #eef0f2; white-space: nowrap; }
 @media (max-width: 700px) {
   #calcard { left: 6px; right: 6px; width: auto; top: auto; bottom: calc(52px + env(safe-area-inset-bottom)); max-height: 30%; padding: 7px 10px 6px; border-radius: 11px; font-size: 11px; line-height: 1.38; }
   #calcard .k { font-size: 8.5px; } #calcard h2 { font-size: 12px; margin: 1px 22px 1px 0; } #calcard .m { font-size: 10px; margin-bottom: 3px; }
-  #calcard a, #calcard button { font-size: 9.5px; } #calcard #cx { font-size: 16px; right: 3px; top: 2px; }
+  #calcard a, #calcard button { font-size: 9.5px; } #calcard .mt div { font-size: 10px; } #calcard .mt { margin-top: 4px; padding-top: 4px; } #calcard #cx { font-size: 16px; right: 3px; top: 2px; }
   #caltrack { font-size: 8.5px; } #caltrack .rail { top: 18px; } #caltrack .t { top: 25px; }
   #caltrack .ev { top: 19px; width: 8px; height: 8px; margin: -4px 0 0 -4px; border-width: 1.5px; } #caltrack .hd { top: 6px; height: 26px; } #caltrack .lb { top: -4px; }
 }`; document.head.append(css);
@@ -55,8 +59,19 @@ const cv = document.createElement('canvas'); Object.assign(cv.style, { position:
 document.body.append(cv); const g2 = cv.getContext('2d');
 let active = false, ev = null, place = null, lastKey = '', cc = null, pc = null, paths = [], dots = [], anim = null;
 
+const E = s => String(s).replace(/[&<>"]/g, c => '&#' + c.charCodeAt(0) + ';');
+const navH = () => `<div class="nav"><button id="cp" aria-label="Previous date">‹ Prev</button><button id="cn" aria-label="Next date">Next ›</button></div>`;
+const meetH = p => `<div class="mt"><b class="pl" data-n="${E(p.n)}">${E(p.n)}</b>` + p.m.map(m => `<div>${E(m.o)}${m.t ? ' · ' + m.t : ''} <a href="${E(m.u)}" target="_blank" rel="noopener">${m.l}</a></div>`).join('') + '</div>';
+function wire() { const c = $('#cp'), n = $('#cn'); if (c) c.onclick = () => step(-1); if (n) n.onclick = () => step(1);
+  for (const b of card.querySelectorAll('b.pl')) b.onclick = () => { place = ev.places.find(p => p.n === b.dataset.n); show(); lastKey = ''; flyPlace(place); }; }
 function show() {
   if (!ev) return; const d = ev; card.classList.add('show');
+  if (d.kind === 'meetings') {
+    if (place) { card.innerHTML = `<button id="cx" aria-label="Close">×</button><div class="k">Public meeting · ${fmtD(d.date)}</div><h2>${E(place.n)}</h2><div class="m">${E(place.h)} · ${E(place.a)}</div>` + meetH(place).replace(/<b[^>]*>.*?<\/b>/, '') + `<button id="cb">‹ All meetings ${fmtS(d.date)}</button>` + navH();
+      $('#cb').onclick = () => { place = null; show(); lastKey = ''; flyHome(); }; }
+    else card.innerHTML = `<button id="cx" aria-label="Close">×</button><div class="k">Public meetings</div><h2>${fmtD(d.date)}</h2>` + d.places.map(meetH).join('') + navH();
+    wire(); $('#cx').onclick = () => { card.classList.remove('show'); place = null; lastKey = ''; }; return;
+  }
   if (place) { const p = place;
     card.innerHTML = `<button id="cx" aria-label="Close">×</button><div class="k">Polling place · ${fmtS(d.date)}</div><h2>${p.n}</h2><div class="m">${p.a}</div>` +
       (p.pc ? `<div class="m">${p.pc} precinct${p.pc > 1 ? 's' : ''} · ${p.reg.toLocaleString()} active registered voters</div>` : '') +
@@ -64,11 +79,17 @@ function show() {
     $('#cb').onclick = () => { place = null; show(); lastKey = ''; flyHome(); };
   } else {
     card.innerHTML = `<button id="cx" aria-label="Close">×</button><div class="k">Election day</div><h2>${d.title}</h2><div class="m">${fmtD(d.date)} · polls ${d.hours}</div>` +
-      `<div class="m">${d.places.length} polling places · ${d.np} precincts</div><a href="${d.src}" target="_blank" rel="noopener">Contra Costa County Elections</a><a href="${d.src2}" target="_blank" rel="noopener">Precinct map</a>`;
+      `<div class="m">${d.places.length} polling places · ${d.np} precincts</div><a href="${d.src}" target="_blank" rel="noopener">Contra Costa County Elections</a><a href="${d.src2}" target="_blank" rel="noopener">Precinct map</a>` + navH();
   }
+  wire();
   $('#cx').onclick = () => { card.classList.remove('show'); place = null; lastKey = ''; };
 }
 function selectEvent(d) { ev = d; place = null; prep(d); show(); lastKey = ''; drawTrack(); }
+// previous/next date: card buttons and the arrow keys (crosses into the next or previous year)
+function step(k) { const i = EV.indexOf(ev), d = EV[i + k]; if (!d) return; selectEvent(d); flyHome(); }
+addEventListener('keydown', e => { if (!active || (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') || /INPUT|TEXTAREA|SELECT/.test(e.target.tagName)) return; e.preventDefault(); step(e.key === 'ArrowLeft' ? -1 : 1); });
+const today = () => { const t = new Date(); return t.getFullYear() + '-' + String(t.getMonth() + 1).padStart(2, '0') + '-' + String(t.getDate()).padStart(2, '0'); };
+const upcoming = () => EV.find(d => d.date >= today()) || EV[EV.length - 1];
 
 // ---- the bar: one year of months with the events on it
 let slotEl = null; const year = () => +(ev || EV[EV.length - 1] || { date: String(new Date().getFullYear()) }).date.slice(0, 4);
@@ -77,7 +98,7 @@ function drawTrack() {
   if (!slotEl) return; const y = year(), narrow = slotEl.clientWidth < 330;
   let h = '<div class="rail"></div>';
   for (let m = 0; m < 12; m++) if (!narrow || m % 2 === 0) h += `<div class="t" style="left:${(new Date(y, m, 16) - new Date(y, 0, 1)) / (new Date(y + 1, 0, 1) - new Date(y, 0, 1)) * 100}%">${m === 0 ? MON[m] + ' ’' + String(y).slice(2) : MON[m]}</div>`;
-  for (const d of EV.filter(d => +d.date.slice(0, 4) === y)) h += `<div class="ev${d === ev ? ' on' : ''}" style="left:${fx(d.date) * 100}%"></div>`;
+  for (const d of EV.filter(d => +d.date.slice(0, 4) === y)) h += `<div class="ev${d.kind === 'meetings' ? ' mt' : ''}${d === ev ? ' on' : ''}" style="left:${fx(d.date) * 100}%"></div>`;
   if (ev) h += `<div class="hd" style="left:${fx(ev.date) * 100}%"><div class="lb">${fmtS(ev.date)}</div></div>`;
   slotEl.innerHTML = h;
 }
@@ -104,7 +125,7 @@ function frame(x, z, R) {
 }
 // whole set of polling places: fit their box; on a portrait phone look from the west so the long east-west county runs up the screen
 function flyHome() { if (!cc || !ev) return; const { THREE, camera } = cc, xs = ev.places.map(p => p.xz[0]), zs = ev.places.map(p => p.xz[1]);
-  const x = (Math.min(...xs) + Math.max(...xs)) / 2, z = (Math.min(...zs) + Math.max(...zs)) / 2, ew = Math.max(...xs) - Math.min(...xs), ns = Math.max(...zs) - Math.min(...zs);
+  const x = (Math.min(...xs) + Math.max(...xs)) / 2, z = (Math.min(...zs) + Math.max(...zs)) / 2, ew = Math.max(9000, Math.max(...xs) - Math.min(...xs)), ns = Math.max(6000, Math.max(...zs) - Math.min(...zs));
   const tall = camera.aspect < .8, t = (tall ? 50 : 40) * Math.PI / 180, vf = FOVr(), hf = Math.atan(Math.tan(vf) * camera.aspect), phone = innerWidth < 700;
   const across = tall ? ns : ew, deep = tall ? ew : ns, freeW = phone ? 1 : 1 - (card.offsetWidth + 24) / innerWidth, freeH = phone ? 1 - (card.offsetHeight + 60) / innerHeight : 1 - 100 / innerHeight;
   const L = Math.max(across / 2 / Math.tan(hf) / freeW, deep / 2 * Math.sin(t) / Math.tan(vf) / freeH) * 1.08 + deep / 2 * Math.cos(t);
@@ -141,10 +162,11 @@ function draw() {
   for (const [path, p] of paths) { if (p === place) continue; g2.strokeStyle = 'rgba(0,0,0,.35)'; g2.lineWidth = LW * 3; g2.stroke(path); g2.strokeStyle = PAL[p.c % PAL.length] + 'e0'; g2.lineWidth = LW * 1.5; g2.stroke(path); }
   const sp = paths.find(x => x[1] === place); if (sp) { g2.strokeStyle = 'rgba(0,0,0,.5)'; g2.lineWidth = LW * 5; g2.stroke(sp[0]); g2.strokeStyle = '#fff'; g2.lineWidth = LW * 2.6; g2.stroke(sp[0]); }
   // polling places
-  const r0 = PHONE ? 2 : 3.6;
+  const r0 = ev.kind === 'meetings' ? (PHONE ? 3.5 : 5) : PHONE ? 2 : 3.6;
   for (const p of ev.places) { if (!proj(p.xz[0], p.y, p.xz[1], q) || q[0] < -20 || q[0] > w + 20 || q[1] < -20 || q[1] > h + 20) continue; dots.push([q[0], q[1], p]);
     const r = p === place ? r0 * 1.8 : r0; g2.beginPath(); g2.arc(q[0], q[1], r + (PHONE ? 1 : 1.4), 0, 7); g2.fillStyle = 'rgba(8,10,14,.85)'; g2.fill();
-    g2.beginPath(); g2.arc(q[0], q[1], r, 0, 7); g2.fillStyle = p.area ? PAL[p.c % PAL.length] : '#fff'; g2.fill(); if (p.area) { g2.lineWidth = 1; g2.strokeStyle = '#fff'; g2.stroke(); } }
+    g2.beginPath(); g2.arc(q[0], q[1], r, 0, 7); g2.fillStyle = p.area ? PAL[p.c % PAL.length] : p.m ? '#f2a93b' : '#fff'; g2.fill(); if (p.area || p.m) { g2.lineWidth = 1; g2.strokeStyle = '#fff'; g2.stroke(); }
+    if (p.m && p !== place && p.n === 'Board of Supervisors') { /* cities already carry their name from bounds.js */ g2.font = (PHONE ? '600 9px' : '600 11px') + ' system-ui, -apple-system, Segoe UI, sans-serif'; g2.textAlign = 'center'; g2.lineWidth = 3; g2.strokeStyle = 'rgba(0,0,0,.7)'; g2.strokeText(p.n, q[0], q[1] - r - 6); g2.fillStyle = '#fff'; g2.fillText(p.n, q[0], q[1] - r - 6); } }
   if (place) { const d = dots.find(x => x[2] === place); if (d) { g2.font = (PHONE ? '600 10px' : '600 12px') + ' system-ui, -apple-system, Segoe UI, sans-serif'; g2.textAlign = 'center';
     g2.lineWidth = 3; g2.strokeStyle = 'rgba(0,0,0,.7)'; g2.strokeText(place.n, d[0], d[1] - r0 * 2 - 6); g2.fillStyle = '#fff'; g2.fillText(place.n, d[0], d[1] - r0 * 2 - 6); } }
 }
@@ -161,7 +183,7 @@ addEventListener('pointerup', e => { if (!down || !active || !ev) return; const 
   if (anim) anim(); cc.camera.updateMatrixWorld(); draw(); })();
 
 const tab = { id: 'calendar', label: 'Calendar',
-  async enter(slot) { active = true; cv.style.display = ''; lastKey = ''; await load(); if (!active) return; mountTrack(slot); selectEvent(ev || EV[0]); flyHome(); },
+  async enter(slot) { active = true; cv.style.display = ''; lastKey = ''; await load(); if (!active) return; mountTrack(slot); selectEvent(ev || upcoming()); flyHome(); },
   leave() { active = false; cv.style.display = 'none'; card.classList.remove('show'); slotEl = null; anim = null; } };
 if (window.ccTabs) window.ccTabs.add(tab); else addEventListener('cctabs-ready', () => window.ccTabs.add(tab), { once: true });
 addEventListener('resize', () => { drawTrack(); lastKey = ''; });

@@ -185,7 +185,8 @@ renderer.setAnimationLoop(() => {
     const e = sm(.2, 1, k); camera.position.z = fly.z0 * Math.pow(.25 / fly.z0, e);
     if (k >= 1) { fly = null; FADE.value = 0; E.emit('flown'); } }
   else if (fixed === fixed) th = fixed * Math.PI / 180; else th += speed(th) * dt * Math.PI / 180;
-  coin.rotation.y = th; renderer.render(scene, camera);
+  coin.rotation.y = th; for (const m of panes) m.visible = FADE.value > .003;   // a clear window costs nothing: skip its ray march
+  renderer.render(scene, camera);
   // during the hand-off, tell the page how big the opening is on screen (radius in CSS pixels), so the county never outgrows it
   if (fly) E.emit({ open: R / (camera.position.z - T / 2) * (E.h / 2) / Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) }); // the coin's outer edge
   if (th >= Math.PI * 2 && !isTurned) { isTurned = true; E.emit('turned'); }

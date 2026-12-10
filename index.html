@@ -83,7 +83,7 @@ const [maskIm, wIm, wallIm] = await Promise.all([fitMask(maskIm0), fitMask(wIm0)
 const flip = async im => createImageBitmap(im, { imageOrientation: 'flipY', colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
 // while the loading coin turns, also fetch what the tabs need into the browser cache: the News, History and Calendar data and
 // code, the History catalog and its whole-county tiles, and the photo map's coarse levels
-const WARM = ['news.json', 'categories.json', 'region_tin.json', 'bridge3d.json', 'bridges3d.json', 'calendar.json', 'news.js', 'calendar.js', 'bounds.js', 'hist_ground.js', 'hist/catalog.json', 'hist/p_top.json'];
+const WARM = ['news.json', 'categories.json', 'region_tin.json', 'bridge3d.json', 'bridges3d.json', 'calendar.json', 'culture.json', 'news.js', 'calendar.js', 'culture.js', 'bounds.js', 'hist_ground.js', 'hist/catalog.json', 'hist/p_top.json'];
 total = 9 + WARM.length; // the model's own files (9) and these
 // only into the browser's cache, four at a time: each file is read and let go, nothing is decoded or kept in memory
 let mapGo; const mapIn = new Promise(r => { mapGo = r; });   // the map's own pictures go first; this waits for them
@@ -416,7 +416,7 @@ Object.assign(window.cc, { topSet: { base: aerB }, override: z => { zOver = z ||
 let covered = !!document.getElementById('load'), lastCov = 0;
 camera.near = 100; camera.updateProjectionMatrix(); renderer.setAnimationLoop(t => { if (covered && t - lastCov < 1000) return; lastCov = t; controls.update(); if (zoom) zoom.update(); renderer.render(scene, camera); });
 // the News, History and Calendar tabs come right after the first frame, before the zoom photo sets are set up
-requestAnimationFrame(() => setTimeout(() => import('./news.js').then(() => import('./calendar.js')).catch(e => console.error(e)), 50));
+requestAnimationFrame(() => setTimeout(() => import('./news.js').then(() => import('./calendar.js')).then(() => import('./culture.js')).catch(e => console.error(e)), 50));
 // after the model shows: the news and calendar tabs, then the full photo, terrain shading and relief pictures
 const swapIm = (t, im) => { t.dispose(); t.image = im; t.needsUpdate = true; dirty = Math.max(dirty, 3); };
 const lateLoad = async () => {

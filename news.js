@@ -72,7 +72,7 @@ function drawTrack() {
     const e = document.createElement('div'); e.className = 'dot ' + (d.kind === 'issue' ? 'i' : 'h') + (d.who ? ' who' : '') + (d === sel ? ' on' : ''); e.style.left = x + 'px'; e.style.top = top0 - lane * step + 'px'; if (colOf(d)) e.style.background = colOf(d);
     e._d = d; dotsEl.append(e); dotEls.set(d, e); }
   if (mode === 'hist') for (const q of window.ccHistEras || []) { const e = document.createElement('div'); e.className = 'mapt'; e.style.left = pos(q.y) * 100 + '%'; e.title = q.label + ' (' + (q.y < 0 ? fmtY(q.y) : q.y) + ')'; dotsEl.append(e); } // base map changes (History map thread's eras)
-  setNow(mode === 'hist' ? window.ccHistYear ?? SC.hist.k[0] : TNOW);
+  setNow(mode === 'hist' ? window.ccHistYear ?? 1700 : TNOW); // History opens at 1700, before Spanish contact (Kevin's review: the deep-time start read as still loading)
 }
 addEventListener('histeras', () => drawTrack());
 // quiet era title top left in History (Kevin's brief 2026-12-10): the era of the latest event at or before the dial, from the events' own era names
@@ -100,7 +100,7 @@ track.addEventListener('pointerup', () => { if (dragging && mode === 'hist' && w
 for (const b of document.querySelectorAll('#mode button')) b.onclick = () => {
   if (extTab) leaveExt();
   mode = b.dataset.m; list = mode === 'now' ? NOW : HISTF; document.querySelectorAll('#mode button').forEach(x => x.classList.toggle('on', x === b));
-  clearSel(); drawTrack(); lastKey = ''; histPicture(mode === 'hist'); if (mode !== 'hist') histYear(null); updatePins(true); catVis(); }; // no story opens until its dot or pin is tapped (Kevin 2026-12-06)
+  clearSel(); drawTrack(); lastKey = ''; histPicture(mode === 'hist'); if (mode !== 'hist') histYear(null); updatePins(true); catVis(); const sl = document.getElementById('seal'); if (sl) sl.click(); }; // a new tab starts from the whole county, not where the last story left the camera (Kevin's review 2026-12-10) // no story opens until its dot or pin is tapped (Kevin 2026-12-06)
 // ---- tab API for other modules (e.g. calendar.js): window.ccTabs.add({ id, label, enter(slot), leave() })
 // A module tab gets the bar's middle area (slot) while active; News/History hide their pins, card, outlines and track.
 let extTab = null; const tabs = new Map(), slot = document.createElement('div'); slot.id = 'tabslot'; slot.style.cssText = 'flex:1;height:100%;position:relative;display:none'; $('#mode').parentNode.append(slot);
@@ -118,13 +118,13 @@ const catSel = $('#cat');
 function catVis() { catSel.style.display = (mode === 'hist' || CATS) && !extTab ? '' : 'none'; if (window.ccKeyPaint) window.ccKeyPaint(); }
 // colour key (Kevin 2026-12-09): a Key button opens the list of topic colours; pick one to show only that topic, or All
 { const kb = $('#keyb'), km = $('#keym'), esc2 = t => String(t).replace(/[&<>"]/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[m]);
-  const rowsNow = () => { const n = c => NOWALL.filter(d => catsOf(d).includes(c)).length; return [['', 'All topics', null, NOWALL.length]].concat((CATS ? CATS.categories : []).filter(([c]) => n(c)).map(([c, l, col]) => [c, l, col, n(c)])); };
+  const rowsNow = () => { const on = NOWALL.filter(d => life(d) > .02), n = c => on.filter(d => catsOf(d).includes(c)).length; return [['', 'All topics', null, on.length]].concat((CATS ? CATS.categories : []).filter(([c]) => n(c)).map(([c, l, col]) => [c, l, col, n(c)])); };
   const rowsHist = () => { const n = g => HIST.filter(d => hgOf(d) === g).length; return [['', 'All history', null, HIST.length]].concat(HGROUPS.filter(([g]) => n(g)).map(([g, l, col]) => [g, l, col, n(g)])); };
   const cur = () => mode === 'hist' ? hcat : cat;
   const paint = () => { const rows = mode === 'hist' ? rowsHist() : rowsNow(), c0 = cur(), r = rows.find(r => r[0] === c0) || rows[0]; kb.innerHTML = `<i class="sw${r[2] ? '' : ' all'}"${r[2] ? ` style="background:${r[2]}"` : ''}></i>${c0 ? esc2(r[1]) : 'Key'}`;
     km.innerHTML = rows.map(([c, l, col, k]) => `<button role="menuitemradio" aria-checked="${c === c0}" data-c="${c}" class="${c === c0 ? 'on' : ''}"><i class="sw${col ? '' : ' all'}"${col ? ` style="background:${col}"` : ''}></i>${esc2(l)}<em>${k}</em></button>`).join(''); };
   const shut = () => { catSel.classList.remove('open'); kb.setAttribute('aria-expanded', 'false'); };
-  kb.onclick = e => { e.stopPropagation(); const o = catSel.classList.toggle('open'); kb.setAttribute('aria-expanded', o); };
+  kb.onclick = e => { e.stopPropagation(); paint(); const o = catSel.classList.toggle('open'); kb.setAttribute('aria-expanded', o); };
   km.onclick = e => { const b = e.target.closest('button'); if (!b) return; e.stopPropagation(); const c = b.dataset.c;
     if (mode === 'hist') { hcat = c; HISTF = c ? HIST.filter(d => hgOf(d) === c) : HIST; list = HISTF; }
     else { cat = c; NOW = c ? NOWALL.filter(d => catsOf(d).includes(c)) : NOWALL; list = NOW; }
@@ -177,7 +177,7 @@ function placeOf(d) {
 const WHERE = { site: 'Location: the site', town: 'Location: town (approximate)', area: 'Location: general area', county: 'Countywide', venue: 'Location: where it was decided' };
 function select(d) { dispatchEvent(new Event('ccselect'));
   if (!d) return; sel = d; if (d.kind === 'landmark') { $('#head').style.display = 'none'; for (const e of dotEls.values()) e.classList.remove('on'); } else setHead(d); if (mode === 'hist' && d.kind === 'history') setNow(d.y);
-  const isI = d.kind === 'issue', S = d.src || {}, sents = ((d.text || '').match(/(?:[^.!?]|[.!?](?=[^\s.!?]))+(?:[.!?]+(?=\s|$)|$)/g) || []).reduce((o, t) => { if (o.length && /\b(Mt|Mr|Mrs|Ms|Lt|Sgt|Gov|Sen|Rep|Ft|Supv)\.$/.test(o[o.length - 1].trim())) o[o.length - 1] += t; else o.push(t); return o; }, []), lead = sents.slice(0, 2).join(' ').trim(), rest = sents.slice(2).join(' ').trim();
+  const isI = d.kind === 'issue', S = d.src || {}, sents = ((d.text || '').match(/(?:[^.!?]|[.!?](?=[^\s.!?]))+(?:[.!?]+(?=\s|$)|$)/g) || []).reduce((o, t) => { if (o.length && (/\b(Mt|Mr|Mrs|Ms|Lt|Sgt|Gov|Sen|Rep|Ft|Supv|Props?|No|Nos|St|Ave|Blvd|Rd|Dr|Inc|Co|Corp|Jr|Sr|U\.S|a\.m|p\.m)\.$/i.test(o[o.length - 1].trim()) || /^\s*[0-9a-z]/.test(t))) o[o.length - 1] += t; else o.push(t); return o; }, []), lead = sents.slice(0, 2).join(' ').trim(), rest = sents.slice(2).join(' ').trim();
   const q = !isI && d.quote ? `<blockquote>“${esc(d.quote)}”</blockquote>` : '', facts = (d.facts || []).length ? `<div class="facts">${d.facts.map(f => `<span>${esc(f)}</span>`).join('')}</div>` : '';
   const srcName = S.name === 'Wikipedia' ? 'Wikipedia' : S.name || 'source';
   // card layout (Kevin's brief 2026-12-10): eyebrow = topic · source, headline links to the article, date + a place chip that re-centres the map,
@@ -688,8 +688,8 @@ function redrape() {
   addEventListener('ccselect', moved);
   // world points of the county block (a few thousand per mesh), for fitting it to the screen
   const samples = THREE => { if (pts) return pts; pts = []; const m = window.cc.model; m.updateMatrixWorld(true);
-    m.traverse(o => { if (!o.isMesh || !o.visible || !o.geometry || !o.geometry.attributes.position) return; const p = o.geometry.attributes.position, st = Math.max(1, Math.floor(p.count / 3000));
-      for (let i = 0; i < p.count; i += st) pts.push(new THREE.Vector3().fromBufferAttribute(p, i).applyMatrix4(o.matrixWorld)); });
+    m.traverse(o => { if (!o.isMesh || !o.visible || !o.geometry || !o.geometry.attributes.position) return; const p = o.geometry.attributes.position, st = Math.max(1, Math.floor(p.count / 60)); // a few dozen points per mesh: the map is hundreds of tile meshes, and all their vertices crashed phones (Kevin 2026-12-10)
+      for (let i = 0; i < p.count && pts.length < 20000; i += st) pts.push(new THREE.Vector3().fromBufferAttribute(p, i).applyMatrix4(o.matrixWorld)); });
     return pts; };
   // centre on the whole block, then the distance at which it fills the page (about 92% of the width, 80% of the height, clear of the bars), like the opening view
   const fitView = (c, az) => { const THREE = c.THREE, P = samples(THREE), bb = new THREE.Box3().setFromPoints(P), t = bb.getCenter(new THREE.Vector3());

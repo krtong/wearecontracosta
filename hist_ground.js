@@ -65,10 +65,16 @@ async function build() {
     // 1911-1913 surveys), not pre-colonial ground; under every dated layer and over the 1900 land-use read-off
     const BF = y0 >= 1896 ? L.filter(l => l.id.startsWith('usgs_') && l.y > y0).sort((a, b) => a.y - b.y) : [];
     const ord = BF.length ? [...L.filter(l => l.rk < 2.5), ...BF, ...L.filter(l => l.rk >= 2.5)] : L;
+    // printed sheets (Coast Survey, USGS) show the bay as blank paper: where the pre-colonial ground is open bay, they give way
+    // to its water (Kevin 2026-12-10: a pale tan band where the bay should be along Pinole and San Pablo)
+    const PRE = L.find(l => l.id === 'pre'); let bayW = null;
+    if (PRE && by.has(PRE.i) && ord.some(l => l.kind === 'map' && l.id !== 'map1900' && by.has(l.i) && (l.y <= y0 || BF.includes(l)))) {
+      const d = await decode(by.get(PRE.i), up && up.get(PRE.i) === by.get(PRE.i) ? sub : null); bayW = new Float32Array(65536);
+      for (let k = 0; k < 65536; k++) bayW[k] = Math.min(1, Math.max(0, (d[k * 4 + 3] - 150) / 41)); }
     for (const l of ord) { if ((l.y > y0 && l.id !== 'pre' && !BF.includes(l)) || !by.has(l.i)) continue; // pre-colonial ground is the bottom at any year, Ice Age included
-      const d = await decode(by.get(l.i), up && up.get(l.i) === by.get(l.i) ? sub : null), base = l.id === 'pre' || l.id === 'map1900';
+      const d = await decode(by.get(l.i), up && up.get(l.i) === by.get(l.i) ? sub : null), base = l.id === 'pre' || l.id === 'map1900', sheet = bayW && l.kind === 'map' && !base;
       for (let k = 0; k < 65536; k++) { const wk = w[k]; if (wk <= 0) continue; const a = d[k * 4 + 3]; if (!a && l.id !== 'pre') continue;
-        const f = base ? wk : wk * a / 255, q = k * 4;
+        const f = base ? wk : wk * a / 255 * (sheet ? bayW[k] : 1), q = k * 4; if (f <= 0) continue;
         acc[q] += d[q] * f; acc[q + 1] += d[q + 1] * f; acc[q + 2] += d[q + 2] * f; acc[q + 3] += (base ? a : 255) * f;
         w[k] = wk - f; if (w[k] <= 0.002) { w[k] = 0; left--; } }
       if (!left) break; }

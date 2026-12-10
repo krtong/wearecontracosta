@@ -75,7 +75,7 @@ const TIER = (() => { const N = navigator, C = N.connection || {}, mem = N.devic
   let gpu = '', maxt = 16384; try { const g = document.createElement('canvas').getContext('webgl2') || document.createElement('canvas').getContext('webgl');
     if (!g) return 'light'; maxt = g.getParameter(g.MAX_TEXTURE_SIZE); const d = g.getExtension('WEBGL_debug_renderer_info'); gpu = String(g.getParameter(d ? d.UNMASKED_RENDERER_WEBGL : g.RENDERER) || '');
     const l = g.getExtension('WEBGL_lose_context'); if (l) l.loseContext(); } catch (e) { }
-  const soft = /swiftshader|llvmpipe|software|basic render/i.test(gpu), fms = +(localStorage.getItem('cc-fms') || 0), slowNet = C.saveData || /(^|-)2g|3g/.test(C.effectiveType || '');
+  const soft = /swiftshader|llvmpipe|software|basic render/i.test(gpu), fms = (() => { try { return +(localStorage.getItem('cc-fms') || 0); } catch (e) { return 0; } })(), slowNet = C.saveData || /(^|-)2g|3g/.test(C.effectiveType || '');
   const forced = new URLSearchParams(location.search).get('q'); if (/^(light|reduced|full)$/.test(forced || '')) return forced;
   if (soft || (mem && mem <= 2) || (cores && cores <= 2) || fms > 45) return 'light';
   if (small || (mem && mem <= 4) || maxt < 8192 || slowNet || fms > 28) return 'reduced';
@@ -504,7 +504,7 @@ renderer.setAnimationLoop(t => { if (covered && t - lastDraw < 2500) { lastT = 0
   if (pr > top || (PHONE && wasMoving && !moving && pr < PRMAX)) { pr = top; renderer.setPixelRatio(pr); size(); dirty = Math.max(dirty, 2); } wasMoving = moving;
   if (!(dirty > 0 || zb || t - lastDraw > 500)) { lastT = 0; return; }
   if (dirty > 0) dirty--;
-  if (lastT) { acc += t - lastT; if (++cnt === 20) { const ms = acc / cnt; if (!covered) try { localStorage.setItem('cc-fms', ms.toFixed(1)); } catch (e) { } // this device's frame time while moving, for the next visit's quality level acc = cnt = 0;
+  if (lastT) { acc += t - lastT; if (++cnt === 20) { const ms = acc / cnt; acc = cnt = 0; if (!covered) try { localStorage.setItem('cc-fms', ms.toFixed(1)); } catch (e) { } /* this device's frame time while moving, for the next visit's quality level */
     const np = ms > 25 ? Math.max(PRMIN, pr - 0.25) : ms < 14 ? Math.min(top, pr + 0.25) : pr; if (np !== pr) { pr = np; renderer.setPixelRatio(pr); size(); } } }
   lastT = t; lastDraw = t; fitDepth(); if (zoom) zoom.update(); renderer.render(scene, camera); });
 // the loading screen stays until the map's own pictures are in and the coin has started

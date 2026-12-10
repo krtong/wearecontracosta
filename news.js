@@ -499,8 +499,9 @@ const SHEETS = {}; for (const q of (RG.sheets || [])) { (SHEETS[q.grp] = SHEETS[
     text: 'The area drawn as built up (streets and buildings) on the ' + q.src.title + '.', src: q.src, more: [] })); }
 for (const k in SHEETS) SHEETS[k].sort((a, b) => a.year - b.year);
 function drawSheets(cam, v, w, h, Y) {
+  const gz = ground(cam.position.x, cam.position.z), near = cam.position.y - (gz === null ? 0 : gz) < 7000; // tract lines only when zoomed in (Kevin 2026-12-10)
   for (const k in SHEETS) { let s = null; for (const q of SHEETS[k]) if (Y >= q.year) s = q; if (!s) continue;
-    if (s.lines.length) { if (!s.lg) { s.lg = {}; s.lines.forEach((l, i) => { const u = (s.lu || [])[i] || 0; (s.lg[u] = s.lg[u] || []).push(l); }); }
+    if (near && s.lines.length) { if (!s.lg) { s.lg = {}; s.lines.forEach((l, i) => { const u = (s.lu || [])[i] || 0; (s.lg[u] = s.lg[u] || []).push(l); }); }
     for (const u in s.lg) { if (+u && Y >= +u) continue; /* a town map of this ground takes over */ s.lg[u].l3 = s.lg[u].l3 || lines3(s.lg[u]); strokeParts(s.lg[u].l3, cam, v, w, h); g2.setLineDash([LW * 4, LW * 3]); g2.strokeStyle = 'rgba(0,0,0,.3)'; g2.lineWidth = LW * 2.4; g2.stroke(); g2.strokeStyle = 'rgba(240,225,190,.75)'; g2.lineWidth = LW * .9; g2.stroke(); g2.setLineDash([]); } }
     for (const t of s.tw) { t.p3 = t.p3 || lines3(t.rings); strokeParts(t.p3, cam, v, w, h); const on = sel === t; g2.fillStyle = on ? 'rgba(255,236,200,.35)' : 'rgba(255,236,200,.18)'; g2.fill(); g2.strokeStyle = 'rgba(255,236,200,.85)'; g2.lineWidth = LW * (on ? 2 : 1.1); g2.stroke();
       for (const q of t.p3) { const pts = []; for (const [x, y, z] of q) { v.set(x, y, z).project(cam); if (v.z > 1 || v.z < -1) continue; pts.push([(v.x + 1) / 2 * w, (1 - v.y) / 2 * h]); } if (pts.length > 2) dimHits.push({ pts, d: t }); } } }
@@ -514,8 +515,10 @@ const TOWNS = {}; for (const q of (RG.towns || [])) { (TOWNS[q.grp] = TOWNS[q.gr
 for (const k in TOWNS) TOWNS[k].sort((a, b) => a.year - b.year);
 const TSTY = { limit: ['rgba(255,255,255,.95)', 1.6, [8, 3, 2, 3]], area: ['rgba(255,236,200,.8)', 1, null], block: ['rgba(240,225,190,.7)', .7, null], bldg: ['rgba(255,240,215,.8)', .5, null], tract: ['rgba(232,188,120,.9)', 1.3, null], own: ['rgba(232,188,120,.85)', 1.1, null] };
 function drawTowns(cam, v, w, h, Y) {
+  // street blocks, buildings and tract/owner lines only when zoomed in on a town (Kevin 2026-12-10: no masses of lines over the county view)
+  const gz = ground(cam.position.x, cam.position.z), near = cam.position.y - (gz === null ? 0 : gz) < 7000;
   for (const k in TOWNS) { let s = null; for (const q of TOWNS[k]) if (Y >= q.year) s = q; if (!s) continue;
-    for (const f of s.feats) { if ((f.c === 'limit' || f.c === 'area') && Y >= 1947 || f.u && Y >= f.u) continue; /* a newer map of this ground takes over */ const st = TSTY[f.c] || TSTY.block;
+    for (const f of s.feats) { if ((f.c === 'limit' || f.c === 'area') && Y >= 1947 || f.u && Y >= f.u) continue; /* a newer map of this ground takes over */ if (!near && f.c !== 'limit' && f.c !== 'area') continue; const st = TSTY[f.c] || TSTY.block;
       f.p3 = f.p3 || lines3([f.ring || f.line]); strokeParts(f.p3, cam, v, w, h); const on = sel === f;
       if (f.c === 'area') { g2.fillStyle = on ? 'rgba(255,236,200,.3)' : 'rgba(255,236,200,.14)'; g2.fill(); }
       if (f.c === 'bldg') { g2.fillStyle = 'rgba(255,240,215,.55)'; g2.fill(); continue; }
@@ -530,13 +533,13 @@ function drawRegions(cam, v, w, h) {
   if (Y >= 1868 && Y < 1947 && window.ccLayers.oldmaps) drawTowns(cam, v, w, h, Y); // Kevin 2026-12-10: old map lines stop when the aerial photos and dated city limits take over
   const labs = [];
   for (const r of RAN) { if (!window.ccLayers.ranchos || !(Y >= r.granted)) continue; const L = SNAPS[r.name] || [], sn = snapAt(r.name, Y), former = Y >= r.patented + 1 && L.length && Y < L[0].year;
-    if (sn) { r.al = sn.a; g2.globalAlpha = sn.a; // the rancho as divided on the dated map
+    if (sn && false) { r.al = sn.a; g2.globalAlpha = sn.a; // the rancho as divided on the dated map (off, Kevin 2026-12-10: the ~1,600 partition parcels were an unreadable tangle; a rancho-to-town design is being worked out)
       for (const p of sn.s.items) { if (p.until && Y >= p.until) continue; /* replaced by a later parcel map here */ p.p3 = p.p3 || lines3(p.rings); strokeParts(p.p3, cam, v, w, h); const on = sel === p;
         g2.strokeStyle = 'rgba(0,0,0,.3)'; g2.lineWidth = LW * 2.6; g2.stroke(); g2.strokeStyle = on ? 'rgba(255,214,150,1)' : 'rgba(232,188,120,.6)'; g2.lineWidth = LW * (on ? 2.2 : .9); g2.stroke();
         for (const q of p.p3) { const pts = []; for (const [x, y, z] of q) { v.set(x, y, z).project(cam); if (v.z > 1 || v.z < -1) continue; pts.push([(v.x + 1) / 2 * w, (1 - v.y) / 2 * h]); } if (pts.length > 2) dimHits.push({ pts, d: p }); } }
       g2.globalAlpha = 1; continue; }
-    const fa = former ? .55 : Y < r.patented + 1 ? 1 : 0; if (fa <= 0) continue; /* ends at its patent year, no fade */ r.al = fa; g2.globalAlpha = fa; r.p3 = r.p3 || lines3(r.rings); strokeParts(r.p3, cam, v, w, h); const on = sel === r;
-    if (former) g2.setLineDash([LW * 6, LW * 5]);
+    const fa = sn || former ? .55 : Y < r.patented + 1 ? 1 : 0; if (fa <= 0) continue; /* ends at its patent year, no fade */ r.al = fa; g2.globalAlpha = fa; r.p3 = r.p3 || lines3(r.rings); strokeParts(r.p3, cam, v, w, h); const on = sel === r;
+    if (former || sn) g2.setLineDash([LW * 6, LW * 5]);
     g2.strokeStyle = 'rgba(0,0,0,.35)'; g2.lineWidth = LW * 3.5; g2.stroke(); g2.strokeStyle = on ? 'rgba(255,214,150,1)' : 'rgba(232,188,120,.8)'; g2.lineWidth = LW * (on ? 2.4 : 1.3); g2.stroke(); g2.setLineDash([]);
     for (const p of r.p3) { const pts = []; for (const [x, y, z] of p) { v.set(x, y, z).project(cam); if (v.z > 1 || v.z < -1) continue; pts.push([(v.x + 1) / 2 * w, (1 - v.y) / 2 * h]); } if (pts.length > 2) dimHits.push({ pts, d: r }); }
     g2.globalAlpha = 1; v.set(r.xz[0], ground(r.xz[0], r.xz[1]) + 20, r.xz[1]).project(cam); if (v.z > 1 || v.z < -1) continue; labs.push([r, (v.x + 1) / 2 * w, (1 - v.y) / 2 * h]); }

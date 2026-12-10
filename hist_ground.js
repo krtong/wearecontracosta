@@ -1,110 +1,99 @@
-// History tab: the county before 1769 (pre-colonial ground picture, cutout/history_creeks/render2.py + compose.py) on a
-// pre-colonial version of the terrain (hist_terrain.py): landfill and levees back down to bay and marsh level, road cuts smoothed.
-// The History dial year (news.js 'histyear') switches whole snapshots, never blending toward today:
-//   before 1896 the pre-colonial ground; from 1896 the land use read off the 1896-1918 USGS sheets (map1900.png, cutout/history_era/snap);
-//   from each decade's first flight year its real aerial photo mosaic where that flight covers (aer_a/aer_b, aer.json; frames
-//   orthorectified on the Mac with the 3DEP DEM, cutout/history_era/aerial/). Cells a decade's flights miss keep the latest earlier photo.
-// hist_ground.webp alpha marks water (creeks, sloughs, bay), which is drawn glossy. While History is on, today's ground
-// and zoom tiles are hidden for each frame and restored after it.
-let mesh = null, loading = null, want = false;
+// History tab: the ground at the History dial year, drawn as tiles that load by view and zoom like today's photo (tiles.js),
+// so only the tiles on screen are held in memory. Each History layer is a tile pyramid (cutout/history_tiles/tile_layers.py,
+// hist/catalog.json + packs): the pre-colonial ground (cutout/history_creeks), the land use read off the 1896-1918 USGS sheets
+// (cutout/history_era/snap), and one layer per aerial flight year (cutout/history_era/aerial/), each with its coverage.
+// A tile shows, pixel by pixel, the newest layer dated at or before the dial year that covers it; snapshots switch whole, never
+// blending toward today. From 2024 it is the NAIP 2024 tile itself. Before 1896 (and until 1940 where the 1900 sheets show
+// nothing) the ground sits on the pre-colonial terrain (hist_dz.png: landfill and levees back down to bay and marsh level).
+// Today's bay water is hidden while History shows: the History pictures carry their own water (alpha = water code).
+let hs = null, loading = null, want = false;
 async function build() {
-  const cc = window.cc; if (!cc || !cc.model) return null;
+  const cc = window.cc; if (!cc || !cc.model || !cc.topSet) return null;
   const { THREE, model, scene } = cc;
-  const top = model.children.find(m => m.isMesh && m.material && m.material.alphaMap && m.material.map); if (!top) return null;
-  const bmp = async (u, f = true) => createImageBitmap(await (await fetch(u)).blob(), { imageOrientation: f ? 'flipY' : 'none', colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
-  // desktops get the full 10 m picture and shading; phones (coarse pointer, small screen) the 4096 ones, to stay within memory
   const phone = matchMedia('(pointer: coarse)').matches && Math.min(screen.width, screen.height) < 900;
-  const big = !phone && cc.renderer && cc.renderer.capabilities.maxTextureSize >= 8192;
-  const [g, sh, hIm, dIm, meta, detIm, typIm, eIm, tlIm, nIm, nsIm, bIm, aer] = await Promise.all([bmp(big ? 'hist_ground_10m.webp' : 'hist_ground.webp'), bmp(big ? 'hist_shade_10m.jpg' : 'hist_shade.jpg'), bmp('lite/height.png', false), bmp('hist_dz.png', false), fetch('lite/meta.json').then(r => r.json()), bmp('hist_detail.png', false), bmp('hist_types.webp'),
-    bmp(big ? 'map1900_10m.png' : 'map1900.png'), bmp('era_tiles.jpg'), null, bmp('lite/shade.jpg'), null, fetch('aer.json').then(r => r.json())]);
-  // heights: today's lite/height.png plus hist_dz.png (whole metres, offset 100), same 60 m grid
+  const bmp = async u => createImageBitmap(await (await fetch(u)).blob(), { colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
   const px = im => { const cv = document.createElement('canvas'); cv.width = im.width; cv.height = im.height;
     const x = cv.getContext('2d', { willReadFrequently: true }); x.drawImage(im, 0, 0); return x.getImageData(0, 0, cv.width, cv.height).data; };
-  const hp = px(hIm), dp = px(dIm);
-  const { cols, rows, grid: G } = meta, Wd = meta.x1 - meta.x0, Hd = meta.y1 - meta.y0;
-  const src = top.geometry, P0 = src.attributes.position.array, P = new Float32Array(P0.length), DZ = new Float32Array(P0.length / 3);
-  for (let i = 0; i < P0.length; i += 3) {
-    const c = Math.min(cols - 1, Math.max(0, Math.round((P0[i] + Wd / 2) / G))), r = Math.min(rows - 1, Math.max(0, Math.round((P0[i + 2] + Hd / 2) / G))), k = (r * cols + c) * 4;
-    DZ[i / 3] = dp[k] - 100; P[i] = P0[i]; P[i + 1] = (hp[k] * 256 + hp[k + 1]) / 50 - 60 + DZ[i / 3]; P[i + 2] = P0[i + 2]; }
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.BufferAttribute(P, 3)); geo.setAttribute('uv', src.attributes.uv); geo.setIndex(src.index); geo.computeVertexNormals();
-  // pre-colonial normals kept aside; the mesh itself carries today's heights and normals, the vertex shader lifts pre-change cells by dz
-  geo.setAttribute('normal0', geo.attributes.normal.clone());
-  for (let i = 0; i < P.length; i += 3) P[i + 1] -= DZ[i / 3];
-  geo.computeVertexNormals(); geo.setAttribute('dz', new THREE.BufferAttribute(DZ, 1));
-  const gT = new THREE.Texture(g); gT.flipY = false; gT.colorSpace = THREE.SRGBColorSpace; gT.anisotropy = 16; gT.premultiplyAlpha = false; gT.needsUpdate = true;
-  const sT = new THREE.Texture(sh); sT.flipY = false; sT.needsUpdate = true;
-  // close-range grain (real NAIP 2.5 m grain of natural grass, oak woodland and scrub, repeated) and where each applies
-  const dT = new THREE.Texture(detIm); dT.flipY = false; dT.wrapS = dT.wrapT = THREE.MirroredRepeatWrapping; dT.anisotropy = 8; dT.needsUpdate = true;
-  const tT = new THREE.Texture(typIm); tT.flipY = false; tT.needsUpdate = true;
-  const eT = new THREE.Texture(eIm); eT.flipY = false; eT.magFilter = eT.minFilter = THREE.NearestFilter; eT.generateMipmaps = false; eT.premultiplyAlpha = false; eT.needsUpdate = true; // map1900: land state codes
-  const lT = new THREE.Texture(tlIm); lT.flipY = false; lT.colorSpace = THREE.SRGBColorSpace; lT.anisotropy = 8; lT.needsUpdate = true;
-  // aerial photo mosaics: grey decades packed one per channel into two RGBA textures (0 = no photo); colour NAIP decades as their own textures
-  const aw = 4096, ah = 2202, aerY = { value: Array(8).fill(9999) }, grey = aer.filter(d => d.kind === 'grey');
-  for (const d of grey) aerY.value[d.ch] = d.y;
-  // packed in a worker (hist_pack.js) where the browser can; on the page otherwise
-  let { PA, PB } = await new Promise(res => { try { const w = new Worker('hist_pack.js'); w.onmessage = e => { w.terminate(); res(e.data.fail ? {} : e.data); }; w.onerror = () => { w.terminate(); res({}); };
-    w.postMessage({ list: grey.map(d => ({ d: d.d, ch: d.ch })), aw, ah }); } catch (e) { res({}); } });
-  if (!PA) { PA = new Uint8Array(aw * ah * 4); PB = new Uint8Array(aw * ah * 4);
-    for (const d of grey) { const im = await bmp(`aer_${d.d}.webp`); const p = px(im); const P = d.ch < 4 ? PA : PB, o = d.ch % 4;   // one at a time (memory)
-      for (let i = 0, n = aw * ah; i < n; i++) P[i * 4 + o] = p[i * 4]; im.close && im.close(); } }
-  const dTex = P => { const t = new THREE.DataTexture(P, aw, ah, THREE.RGBAFormat); t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearMipmapLinearFilter; t.generateMipmaps = true; t.anisotropy = 8; t.needsUpdate = true; return t; };
-  const nT = dTex(PA), bT = dTex(PB);
-  const col = aer.filter(d => d.kind === 'colour').slice(0, 3), colY = { value: [9999, 9999, 9999] }, colT = [];
-  for (let k = 0; k < 3; k++) { const d = col[k]; let t;
-    if (d) { t = new THREE.Texture(await bmp(d.file || `aer_${d.d}_c.webp`)); t.flipY = false; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; t.needsUpdate = true; colY.value[k] = d.y; }
-    else t = new THREE.DataTexture(new Uint8Array(4), 1, 1);
-    colT.push({ value: t }); }
-  const nsT = new THREE.Texture(nsIm); nsT.flipY = false; nsT.needsUpdate = true;
-  const yearU = { value: -1e5 };
-  const m = new THREE.MeshStandardMaterial({ map: gT, alphaMap: top.material.alphaMap, alphaTest: 0.5, roughness: 1, metalness: 0, side: THREE.DoubleSide });
-  m.onBeforeCompile = s => { s.uniforms.shadeT = { value: sT }; s.uniforms.detT = { value: dT }; s.uniforms.typT = { value: tT }; s.uniforms.waterTint = { value: new THREE.Color(0x3a7f9c) }; // same tint and opacity as the page's bay water
-    Object.assign(s.uniforms, { eraT: { value: eT }, tileT: { value: lT }, nowT: { value: nT }, aerB: { value: bT }, nowShT: { value: nsT }, uYear: yearU, uAerY: aerY, uColY: colY, col0: colT[0], col1: colT[1], col2: colT[2] });
-    s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nattribute vec3 normal0; attribute float dz; uniform sampler2D eraT; uniform float uYear; float preCol;')
-      .replace('#include <beginnormal_vertex>', 'float m19 = floor(texture2D(eraT, vMapUv).r * 255.0 + 0.5); preCol = (uYear < 1896.0 || ((m19 < 0.5 || m19 > 254.5) && uYear < 1940.0)) ? 1.0 : 0.0;\nvec3 objectNormal = normalize(mix(normal, normal0, preCol));\n#ifdef USE_TANGENT\nvec3 objectTangent = vec3(tangent.xyz);\n#endif')
-      .replace('#include <begin_vertex>', 'vec3 transformed = vec3(position); transformed.y += dz * preCol;');
-    s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nuniform sampler2D shadeT, detT, typT, eraT, tileT, nowT, aerB, nowShT, col0, col1, col2; uniform vec3 waterTint; uniform float uYear; uniform float uAerY[8]; uniform float uColY[3];')
-      .replace('#include <map_fragment>', '#include <map_fragment>\nfloat bay = clamp((0.75 - sampledDiffuseColor.a) * 4.0, 0.0, 1.0); float river = clamp(1.0 - abs(sampledDiffuseColor.a - 0.784) * 8.0, 0.0, 1.0) * (1.0 - bay); diffuseColor.a = opacity;\ndiffuseColor.rgb *= mix(texture2D(shadeT, vMapUv).r * 1.4, 1.0, bay * 0.7);\ndiffuseColor.rgb = mix(diffuseColor.rgb, waterTint, bay * 0.55) * (1.0 - 0.45 * river); // creeks: painted dark in the picture, darker still here\nvec2 wp = vMapUv * vec2(62.5, 33.59); vec4 g1 = texture2D(detT, wp), g2 = texture2D(detT, mat2(0.8, -0.6, 0.6, 0.8) * wp * 0.61 + vec2(0.37, 0.21));\nfloat grain = dot(texture2D(typT, vMapUv).rgb, (g1.rgb + g2.rgb) - 1.0);\ndiffuseColor.rgb *= 1.0 + grain * 0.6 * (1.0 - bay) * (1.0 - river);\n' +
-        // land use at the dial year: e = (first change year, uses, second change year, year today's use is reached), years as year-1769, 255 = never
-        'float st = 0.0; if (uYear >= 1896.0) { float m19 = floor(texture2D(eraT, vMapUv).r * 255.0 + 0.5); if (m19 < 254.5) st = m19; }\n' +
-        // latest decade photo at or before the dial year that covers this cell
-        'vec4 pa = texture2D(nowT, vMapUv), pb = texture2D(aerB, vMapUv); float ph = 0.0;\n' +
-        'if (uYear >= uAerY[0] && pa.r > 0.11) ph = pa.r; if (uYear >= uAerY[1] && pa.g > 0.11) ph = pa.g; if (uYear >= uAerY[2] && pa.b > 0.11) ph = pa.b; if (uYear >= uAerY[3] && pa.a > 0.11) ph = pa.a;\n' +
-        'if (uYear >= uAerY[4] && pb.r > 0.11) ph = pb.r; if (uYear >= uAerY[5] && pb.g > 0.11) ph = pb.g; if (uYear >= uAerY[6] && pb.b > 0.11) ph = pb.b; if (uYear >= uAerY[7] && pb.a > 0.11) ph = pb.a;\n' +
-        'vec3 pc = vec3(-1.0); if (uYear >= uColY[0]) pc = texture2D(col0, vMapUv).rgb; if (uYear >= uColY[1]) pc = texture2D(col1, vMapUv).rgb; if (uYear >= uColY[2]) pc = texture2D(col2, vMapUv).rgb;\n' +
-        'if (pc.r >= 0.0) { diffuseColor.rgb = pc * 1.15; bay = 0.0; river = 0.0; }\n' +
-        'else if (ph > 0.0) { diffuseColor.rgb = vec3(pow(ph, 2.2) * 1.1); bay = 0.0; river = 0.0; }\n' +
-        'else if (st > 0.5) { float shN = texture2D(nowShT, vMapUv).r * 1.4; vec3 c;\n' +
-        '  if (abs(st - 4.0) < 0.5) c = waterTint * 0.55;\n' +
-        '  else { float k = abs(st - 2.0) < 0.5 ? 1.0 : 0.0; vec2 q = abs(mod(vMapUv * vec2(62.5, 33.59), 2.0) - 1.0) * 0.98 + 0.01;\n' +
-        '    c = texture2D(tileT, vec2((k + q.x) / 3.0, q.y)).rgb;\n' +
-        '    if (abs(st - 6.0) < 0.5) c = mix(c, vec3(dot(c, vec3(0.33))), 0.6);\n' +
-        '    if (abs(st - 5.0) < 0.5) c = mix(c, vec3(0.62, 0.58, 0.52), 0.75);\n' +   // quarry / mine: bare rock and spoil
-        '    if (abs(st - 3.0) < 0.5) c = mix(c, vec3(0.60, 0.54, 0.43), 0.55); }\n' +   // town of ~1900: bare yards and lots on field ground
-        '  diffuseColor.rgb = c * mix(shN, 1.0, abs(st - 4.0) < 0.5 ? 0.7 : 0.0); bay = abs(st - 4.0) < 0.5 ? 1.0 : 0.0; river = 0.0; }')
-      .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\nfloat fres = 0.12 + 0.88 * pow(1.0 - abs(dot(normalize(vViewPosition), normal)), 4.0);\ntotalEmissiveRadiance += bay * fres * vec3(0.30, 0.42, 0.55); // sky reflected on water, stronger at low angles')
-      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(mix(roughnessFactor, 0.08, bay), 0.4, river);'); };
-  for (const t of [gT, sT, dT, tT, eT, lT, nT, bT, nsT, ...colT.map(u => u.value)]) t.onUpdate = () => { const im = t.image; if (im && im.close) im.close(); else if (im && im.data) im.data = null; t.onUpdate = null; };
-  const h = new THREE.Mesh(geo, m); h.renderOrder = 1; h.visible = false; h.frustumCulled = false;
-  const setYear = y => { yearU.value = (y === null || y === undefined) ? -1e5 : +y; };
+  const [cat, meta, dzIm, cdIm] = await Promise.all([fetch('hist/catalog.json', { cache: 'no-cache' }).then(r => r.json()), fetch('lite/meta.json').then(r => r.json()), bmp('hist_dz.png'), bmp('map1900_2k.png')]);
+  // height change to the pre-colonial ground (60 m cells, whole metres + 100) and where the 1900 sheets map anything (2048-wide codes)
+  const dzW = dzIm.width, dzH = dzIm.height, dzP = px(dzIm), DZ = new Int8Array(dzW * dzH); for (let i = 0; i < DZ.length; i++) DZ[i] = dzP[i * 4] - 100;
+  const cdW = cdIm.width, cdH = cdIm.height, cdP = px(cdIm), CD = new Uint8Array(cdW * cdH); for (let i = 0; i < CD.length; i++) { const v = cdP[i * 4]; CD[i] = v > 0 && v < 255 ? 1 : 0; }
+  const W = meta.x1 - meta.x0, H = meta.y1 - meta.y0;
+  const man = await (await fetch(cc.topSet.base + 'manifest.json')).json(), S0 = man.s0, X0 = man.x0, Y1 = man.y1, NV = man.nv;
+  // photos first (newest first), then the dated town footprints, then maps (Coast Survey sheets, the 1900 land use), then the
+  // pre-colonial ground: at a dial year any photo taken by then wins over a map
+  // A Sanborn sheet goes among the photos as if dated 10.5 years before its year: above photos more than 10 years older, below
+  // photos of its year or later (it still shows only from its own year)
+  const rank = l => l.kind === 'grey' || l.kind === 'colour' || l.kind === 'sanborn' ? 0 : l.kind === 'town' ? 1 : l.id === 'map1900' ? 2.5 : l.kind === 'map' ? 2 : 3; // the 1900 land-use read-off sits under the real sheets
+  const ey = l => l.kind === 'sanborn' ? l.y - 10.5 : l.y;
+  const L = cat.layers.map((m, i) => ({ ...m, i, rk: rank(m) })).sort((a, b) => a.rk - b.rk || ey(b) - ey(a));
+  // below level 5 only Sanborn sheets have their own tiles: other layers are read from their level-5 tile, cropped and enlarged
+  const L5 = cat.levels, DEEP = cat.deep || L5, D5 = new Set(cat.d5 || []), D6 = new Set(cat.d6 || []), PK = new Set(cat.packs || []);
+  const allow = k => { const [z, x, y] = k.split('/').map(Number); return z <= L5 || (z === 6 && D5.has(`5/${x >> 1}/${y >> 1}`)) || (z === 7 && D6.has(`6/${x >> 1}/${y >> 1}`)); };
+  let Y = -1e5;
+  // packs of layer tiles, a few kept (phones: 3)
+  const packs = new Map(), KEEPP = phone ? 3 : 12;
+  const pack = id => { let p = packs.get(id); if (p) packs.delete(id); else p = PK.size && !PK.has(id) ? Promise.resolve({}) : fetch('hist/p_' + id + '.json' + (cat.v ? '?v=' + cat.v : '')).then(r => r.ok ? r.json() : {}).catch(() => ({}));
+    packs.set(id, p); while (packs.size > KEEPP) packs.delete(packs.keys().next().value); return p; };
+  const pid = (z, x, y) => z <= 3 ? 'top' : z <= 5 ? `${z}_${x >> 2}_${y >> 2}` : `${z}_${x >> (z - 3)}_${y >> (z - 3)}`;
+  const cv = document.createElement('canvas'); cv.width = cv.height = 256; const g2 = cv.getContext('2d', { willReadFrequently: true });
+  const bitmap = b64 => { const bin = atob(b64), u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
+    return createImageBitmap(new Blob([u], { type: 'image/webp' }), { premultiplyAlpha: 'none', colorSpaceConversion: 'none' }); };
+  const decode = async (b64, sub = null) => { const im = await bitmap(b64); g2.clearRect(0, 0, 256, 256);
+    if (sub) { g2.imageSmoothingEnabled = true; g2.drawImage(im, sub[0], sub[1], sub[2], sub[2], 0, 0, 256, 256); } else g2.drawImage(im, 0, 0);
+    im.close(); return g2.getImageData(0, 0, 256, 256).data; };
+  const paint = async (key, z, x, y) => {
+    const y0 = Y; if (y0 >= 2024) return null; // NAIP 2024: today's tile as it is
+    const ent = (await pack(pid(z, x, y)))[key] || [], by = new Map(ent.map(([i, b]) => [i, b]));
+    let sub = null, up = null; // deeper than level 5: the other layers come from the level-5 tile above, cropped and enlarged
+    if (z > L5) { const s = z - L5, x5 = x >> s, y5 = y >> s, n = 256 >> s; sub = [(x - (x5 << s)) * n, (y - (y5 << s)) * n, n];
+      up = new Map(((await pack(pid(L5, x5, y5)))[`${L5}/${x5}/${y5}`] || []).map(([i, b]) => [i, b])); for (const [i, b] of up) if (!by.has(i)) by.set(i, b); }
+    // newest first; a flight's alpha is its weight (it fades over ~200 m inside its cover edge onto the older photo below);
+    // the 1900 map and the pre-colonial ground take what weight is left, their alpha being the water code
+    const acc = new Float32Array(256 * 256 * 4), w = new Float32Array(256 * 256).fill(1); let left = 256 * 256;
+    // from 1896, ground no sheet had surveyed by the dial year shows the earliest USGS sheet that covers it (east county: the
+    // 1911-1913 surveys), not pre-colonial ground; under every dated layer and over the 1900 land-use read-off
+    const BF = y0 >= 1896 ? L.filter(l => l.id.startsWith('usgs_') && l.y > y0).sort((a, b) => a.y - b.y) : [];
+    const ord = BF.length ? [...L.filter(l => l.rk < 2.5), ...BF, ...L.filter(l => l.rk >= 2.5)] : L;
+    for (const l of ord) { if ((l.y > y0 && l.id !== 'pre' && !BF.includes(l)) || !by.has(l.i)) continue; // pre-colonial ground is the bottom at any year, Ice Age included
+      const d = await decode(by.get(l.i), up && up.get(l.i) === by.get(l.i) ? sub : null), base = l.id === 'pre' || l.id === 'map1900';
+      for (let k = 0; k < 65536; k++) { const wk = w[k]; if (wk <= 0) continue; const a = d[k * 4 + 3]; if (!a && l.id !== 'pre') continue;
+        const f = base ? wk : wk * a / 255, q = k * 4;
+        acc[q] += d[q] * f; acc[q + 1] += d[q + 1] * f; acc[q + 2] += d[q + 2] * f; acc[q + 3] += (base ? a : 255) * f;
+        w[k] = wk - f; if (w[k] <= 0.002) { w[k] = 0; left--; } }
+      if (!left) break; }
+    const out = new Uint8Array(256 * 256 * 4);
+    for (let r = 0; r < 256; r++) { const o = (255 - r) * 256; // rows bottom-up (texture flipY off)
+      for (let c = 0; c < 256; c++) { const k = (r * 256 + c) * 4, q = (o + c) * 4, n = 1 - w[r * 256 + c] || 1;
+        out[q] = acc[k] / n; out[q + 1] = acc[k + 1] / n; out[q + 2] = acc[k + 2] / n; out[q + 3] = acc[k + 3] / n; } }
+    const tex = new THREE.DataTexture(out, 256, 256, THREE.RGBAFormat); tex.colorSpace = THREE.SRGBColorSpace; tex.magFilter = THREE.LinearFilter;
+    tex.minFilter = THREE.LinearMipmapLinearFilter; tex.generateMipmaps = true; tex.anisotropy = 8; tex.needsUpdate = true;
+    // pre-colonial heights where the ground is pre-colonial at this year
+    const S = S0 / 2 ** z, dz = new Float32Array(NV * NV);
+    if (y0 < 1940) for (let j = 0; j < NV; j++) for (let i = 0; i < NV; i++) {
+      const e = X0 + x * S + i * S / (NV - 1) - meta.x0, n = meta.y1 - (Y1 - y * S - j * S / (NV - 1));
+      if (y0 >= 1896) { const cc2 = Math.min(cdW - 1, Math.max(0, Math.floor(e / W * cdW))), rr = Math.min(cdH - 1, Math.max(0, Math.floor(n / H * cdH))); if (CD[rr * cdW + cc2]) continue; }
+      const c = Math.min(dzW - 1, Math.max(0, Math.round(e / meta.grid))), r = Math.min(dzH - 1, Math.max(0, Math.round(n / meta.grid))); dz[j * NV + i] = DZ[r * dzW + c]; }
+    return { tex, dz };
+  };
+  const set = await cc.makeTiles({ base: cc.topSet.base, maxLevel: DEEP, allow, paint, water: true, pic: null });
+  if (!set) return null;
+  let rt = 0, rq = false; const kick = () => { rt = performance.now(); rq = false; set.refresh(); }; // at most one repaint round per 120 ms while the dial is dragged, and always one for where it stops
+  const setYear = y => { const v = (y === null || y === undefined) ? -1e5 : +y; if (v === Y) return; Y = v; const w = 120 - (performance.now() - rt); if (w <= 0) kick(); else if (!rq) { rq = true; setTimeout(kick, w); } };
   setYear(window.ccHistYear); addEventListener('histyear', e => setYear(e.detail));
-  model.add(h);
-  // compile its shader and upload its pictures now (hidden), so the first History frame does not wait for them
-  if (cc.renderer.compileAsync && cc.camera) { h.visible = true; const p = cc.renderer.compileAsync(h, cc.camera, scene); h.visible = false; await p.catch(() => { }); }
-  for (const t of [gT, sT, dT, tT, eT, lT, nT, bT, nsT, ...colT.map(u => u.value)]) { cc.renderer.initTexture(t); await new Promise(r => requestAnimationFrame(() => setTimeout(r, 0))); } // one picture per frame
-  // hide today's ground, its zoom tiles and today's bay water for each History frame, put them back after
-  const today = o => o !== h && (o === top || o.isGroup || (o.isMesh && o.material && o.material.alphaMap && o.material.transparent && o.material.opacity < 0.5)); // ground, zoom tiles, today's bay water (this mesh tints its own water the same)
+  // today's bay water hidden for each History frame (the History pictures carry their own water), put back after
+  const today = o => o.isMesh && o.material && o.material.transparent && o.material.opacity < 0.5;
   let hidden = [];
   const b0 = scene.onBeforeRender, a0 = scene.onAfterRender;
   scene.onBeforeRender = function (...a) { if (b0) b0.apply(this, a);
-    if (h.visible) { hidden = model.children.filter(o => today(o) && o.visible); for (const o of hidden) o.visible = false; } };
+    if (want) { hidden = model.children.filter(o => today(o) && o.visible); for (const o of hidden) o.visible = false; } };
   scene.onAfterRender = function (...a) { for (const o of hidden) o.visible = true; hidden = []; if (a0) a0.apply(this, a); };
-  return h;
+  return set;
 }
-async function set(on) { want = on; if (on && !mesh) { loading = loading || build(); mesh = await loading; } if (mesh) mesh.visible = want; }
+async function set(on) { want = on; if (on && !hs) { loading = loading || build(); hs = await loading; } if (window.cc && window.cc.override) window.cc.override(want && hs ? hs : null); }
 window.ccHistGround = set;
-// built in the background once the site has loaded (the loading screen calls this), so History opens at once
-window.ccHistPrepare = () => { if (!loading) loading = build().then(m => (mesh = m, m && (m.visible = want), m)); return loading; };
+// index.html (main since PR 5) calls this on desktop after the loader: build the tile set early, so History opens ready
+window.ccHistPrepare = () => { if (!hs && !loading && window.cc && window.cc.topSet) loading = build().then(r => (hs = r)); return loading; };
 const sync = () => setTimeout(() => set(!!(window.ccTabs && window.ccTabs.active === 'history')), 0);
 document.addEventListener('click', e => { if (e.target.closest && e.target.closest('#mode button')) sync(); }, true);
 sync();

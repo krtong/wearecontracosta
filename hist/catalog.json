@@ -1,0 +1,978 @@
+{
+"v": 1796891577,
+"levels": 5,
+"deep": 7,
+"d5": [
+"5/1/7",
+"5/10/3",
+"5/10/4",
+"5/11/3",
+"5/11/4",
+"5/13/5",
+"5/14/5",
+"5/2/7",
+"5/3/7",
+"5/4/8",
+"5/5/4",
+"5/7/2"
+],
+"d6": [
+"6/10/8",
+"6/10/9",
+"6/14/4",
+"6/15/4",
+"6/20/7",
+"6/20/8",
+"6/21/7",
+"6/21/8",
+"6/22/7",
+"6/22/8",
+"6/27/10",
+"6/27/11",
+"6/28/11",
+"6/3/15",
+"6/4/15",
+"6/5/14",
+"6/6/14",
+"6/8/16",
+"6/9/16",
+"6/9/17"
+],
+"layers": [
+{
+"id": "pre",
+"kind": "ground",
+"y": -100000.0,
+"src": "pre-colonial"
+},
+{
+"id": "map1900",
+"kind": "map",
+"y": 1896,
+"src": "USGS topographic sheets 1896-1918"
+},
+{
+"id": "usgs_antioch_1907",
+"kind": "map",
+"y": 1907,
+"src": "USGS topographic sheet",
+"url": "https://prd-tnm.s3.amazonaws.com/StagedProducts/Maps/HistoricalTopo/GeoTIFF/CA/CA_Antioch_296723_1907_62500_geo.tif",
+"cover": 0.0739
+},
+{
+"id": "usgs_brentwood_1914",
+"kind": "map",
+"y": 1911,
+"src": "USGS topographic sheet",
+"url": "https://prd-tnm.s3.amazonaws.com/StagedProducts/Maps/HistoricalTopo/GeoTIFF/CA/CA_Brentwood_295948_1914_31680_geo.tif",
+"cover": 0.044
+},
+{
+"id": "usgs_byron_1916",
+"kind": "map",
+"y": 1911,
+"src": "USGS topographic sheet",
+"url": "https://prd-tnm.s3.amazonaws.com/StagedProducts/Maps/HistoricalTopo/GeoTIFF/CA/CA_Byron_296940_1916_62500_geo.tif",
+"cover": 0.1542
+},
+{
+"id": "usgs_byron_hot_springs_1911",
+"kind": "map",
+"y": 1911,
+"src": "USGS topographic sheet",
+"url": "https://prd-tnm.s3.amazonaws.com/StagedProducts/Maps/HistoricalTopo/GeoTIFF/CA/CA_Byron%20Hot%20Springs_295969_1911_31680_geo.tif",
+"cover": 0.0443
+},
+{
+"id": "usgs_carquinez_1901",
+"kind": "map",
+"y": 1896,
+"src": "USGS topographic sheet",
+"url": "https://prd-tnm.s3.amazonaws.com/StagedProducts/Maps/HistoricalTopo/GeoTIFF/CA/CA_Carquinez_297030_1901_62500_geo.tif",
+"cover": 0.0741
+},
+{
+"id": "usgs_concord_1897",
+"kind": "map",
+"y": 1897,
+"src": "USGS topographic sheet",
+"url": "https://prd-tnm.s3.amazonaws.com/StagedProducts/Maps/HistoricalTopo/GeoTIFF/CA/CA_Concord_297157_1897_62500_geo.tif",
+"cover": 0.1772
+},
+{
+"id": "usgs_concord_1915",
+"kind": "map",
+"y": 1915,
+"src": "USGS topographic sheet",
+"url": "https://prd-tnm.s3.amazonaws.com/StagedProducts/Maps/HistoricalTopo/GeoTIFF/CA/CA_Concord_297163_1915_62500_geo.tif",
+"cover": 0.1772
+},
+{
+"id": "usgs_karquines_1898",
+"kind": "map",
+"y": 1898,
+"src": "USGS topographic sheet",
+"url": "https://prd-tnm.s3.amazonaws.com/StagedProducts/Maps/HistoricalTopo/GeoTIFF/CA/CA_Karquines_297860_1898_62500_geo.tif",
+"cover": 0.0743
+},
+{
+"id": "usgs_lone_tree_valley_1916",
+"kind": "map",
+"y": 1913,
+"src": "USGS topographic sheet",
+"url": "https://prd-tnm.s3.amazonaws.com/StagedProducts/Maps/HistoricalTopo/GeoTIFF/CA/CA_Lone%20Tree%20Valley_296270_1916_31680_geo.tif",
+"cover": 0.026
+},
+{
+"id": "usgs_mare_island_1916",
+"kind": "map",
+"y": 1916,
+"src": "USGS topographic sheet",
+"url": "https://prd-tnm.s3.amazonaws.com/StagedProducts/Maps/HistoricalTopo/GeoTIFF/CA/CA_Mare%20Island_298113_1916_62500_geo.tif",
+"cover": 0.0582
+},
+{
+"id": "usgs_mtdiablo_1896",
+"kind": "map",
+"y": 1896,
+"src": "USGS topographic sheet",
+"url": "https://prd-tnm.s3.amazonaws.com/StagedProducts/Maps/HistoricalTopo/GeoTIFF/CA/CA_Mt%20Diablo_298281_1896_62500_geo.tif",
+"cover": 0.1772
+},
+{
+"id": "usgs_pleasanton_1906",
+"kind": "map",
+"y": 1904,
+"src": "USGS topographic sheet",
+"url": "https://prd-tnm.s3.amazonaws.com/StagedProducts/Maps/HistoricalTopo/GeoTIFF/CA/CA_Pleasanton_298577_1906_62500_geo.tif",
+"cover": 0.0234
+},
+{
+"id": "usgs_sanfrancisco_1895",
+"kind": "map",
+"y": 1895,
+"src": "USGS topographic sheet",
+"url": "https://prd-tnm.s3.amazonaws.com/StagedProducts/Maps/HistoricalTopo/GeoTIFF/CA/CA_San%20Francisco_298889_1895_62500_geo.tif",
+"cover": 0.1344
+},
+{
+"id": "usgs_sanfrancisco_1899",
+"kind": "map",
+"y": 1894,
+"src": "USGS topographic sheet",
+"url": "https://prd-tnm.s3.amazonaws.com/StagedProducts/Maps/HistoricalTopo/GeoTIFF/CA/CA_San%20Francisco_298890_1899_62500_geo.tif",
+"cover": 0.1356
+},
+{
+"id": "aer1928",
+"kind": "colour",
+"y": 1928,
+"src": "aerial 1920s",
+"cover": 0.0416,
+"soft": 1
+},
+{
+"id": "aer1931",
+"kind": "colour",
+"y": 1931,
+"src": "aerial 1930s",
+"cover": 0.002,
+"soft": 1
+},
+{
+"id": "aer1937",
+"kind": "colour",
+"y": 1937,
+"src": "aerial 1930s",
+"cover": 0.2612,
+"soft": 1
+},
+{
+"id": "aer1939",
+"kind": "colour",
+"y": 1939,
+"src": "aerial 1940s",
+"cover": 0.7368,
+"soft": 1
+},
+{
+"id": "aer1940",
+"kind": "colour",
+"y": 1940,
+"src": "aerial 1940s",
+"cover": 0.0069,
+"soft": 1
+},
+{
+"id": "aer1947",
+"kind": "colour",
+"y": 1947,
+"src": "aerial 1940s",
+"cover": 0.0261,
+"soft": 1
+},
+{
+"id": "aer1950",
+"kind": "colour",
+"y": 1950,
+"src": "aerial 1950s",
+"cover": 0.0011,
+"soft": 1
+},
+{
+"id": "aer1952",
+"kind": "colour",
+"y": 1952,
+"src": "aerial 1950s",
+"cover": 0.0009,
+"soft": 1
+},
+{
+"id": "aer1957",
+"kind": "colour",
+"y": 1957,
+"src": "aerial 1950s",
+"cover": 0.0229,
+"soft": 1
+},
+{
+"id": "aer1958",
+"kind": "colour",
+"y": 1958,
+"src": "aerial 1950s",
+"cover": 0.7796,
+"soft": 1
+},
+{
+"id": "aer1963",
+"kind": "colour",
+"y": 1963,
+"src": "aerial 1960s",
+"cover": 0.0176,
+"soft": 1
+},
+{
+"id": "aer1965",
+"kind": "colour",
+"y": 1965,
+"src": "aerial 1960s",
+"cover": 0.7073,
+"soft": 1
+},
+{
+"id": "aer1970",
+"kind": "colour",
+"y": 1970,
+"src": "aerial 1970s",
+"cover": 0.1475,
+"soft": 1
+},
+{
+"id": "aer1971",
+"kind": "colour",
+"y": 1971,
+"src": "aerial 1970s",
+"cover": 0.0245,
+"soft": 1
+},
+{
+"id": "aer1980",
+"kind": "colour",
+"y": 1980,
+"src": "aerial 1980s",
+"cover": 0.6948,
+"soft": 1
+},
+{
+"id": "aer1981",
+"kind": "colour",
+"y": 1981,
+"src": "aerial 1980s",
+"cover": 0.0217,
+"soft": 1
+},
+{
+"id": "aer1987",
+"kind": "colour",
+"y": 1987,
+"src": "aerial 1980s",
+"cover": 0.0742,
+"soft": 1
+},
+{
+"id": "aer1988",
+"kind": "colour",
+"y": 1988,
+"src": "aerial 1980s",
+"cover": 0.0039,
+"soft": 1
+},
+{
+"id": "aer1993",
+"kind": "colour",
+"y": 1993,
+"src": "aerial 1990s",
+"cover": 0.8999,
+"soft": 1
+},
+{
+"id": "aer2005",
+"kind": "colour",
+"y": 2005,
+"src": "aerial 2000s",
+"cover": 1.0,
+"soft": 1
+},
+{
+"id": "aer2010",
+"kind": "colour",
+"y": 2010,
+"src": "aerial 2010s",
+"cover": 0.9911,
+"soft": 1
+},
+{
+"id": "aer1963_ABD",
+"kind": "colour",
+"y": 1963,
+"src": "aerial ABD_1963",
+"cover": 0.0649,
+"soft": 1
+},
+{
+"id": "aer1950_BUT",
+"kind": "colour",
+"y": 1950,
+"src": "aerial BUT_1950",
+"cover": 0.0468,
+"soft": 1
+},
+{
+"id": "aer1971_CAS-3069",
+"kind": "colour",
+"y": 1971,
+"src": "aerial CAS-3069_1971",
+"cover": 0.0266,
+"soft": 1
+},
+{
+"id": "aer1981_CAS-81081",
+"kind": "colour",
+"y": 1981,
+"src": "aerial CAS-81081_1981",
+"cover": 0.0504,
+"soft": 1
+},
+{
+"id": "aer1947_GS-CP",
+"kind": "colour",
+"y": 1947,
+"src": "aerial GS-CP_1946",
+"cover": 0.3414,
+"soft": 1
+},
+{
+"id": "aer1987_NAPP",
+"kind": "colour",
+"y": 1987,
+"src": "aerial NAPP_1987",
+"cover": 0.4775,
+"soft": 1
+},
+{
+"id": "aer1988_NAPP",
+"kind": "colour",
+"y": 1988,
+"src": "aerial NAPP_1987",
+"cover": 0.0596,
+"soft": 1
+},
+{
+"id": "aer1952_PAI-ABC",
+"kind": "colour",
+"y": 1952,
+"src": "aerial PAI-ABC_1952",
+"cover": 0.0436,
+"soft": 1
+},
+{
+"id": "aer1957_USDA-ABO-ABD",
+"kind": "colour",
+"y": 1957,
+"src": "aerial USDA-ABO-ABD_1957",
+"cover": 0.2104,
+"soft": 1
+},
+{
+"id": "aer1940_USDA-BUU-BUT-ABD",
+"kind": "colour",
+"y": 1940,
+"src": "aerial USDA-BUU-BUT-ABD_1940",
+"cover": 0.1743,
+"soft": 1
+},
+{
+"id": "cs1886",
+"kind": "map",
+"y": 1886,
+"src": "NOAA Coast Survey 1880s",
+"cover": 0.0418,
+"soft": 1
+},
+{
+"id": "cs1887",
+"kind": "map",
+"y": 1887,
+"src": "NOAA Coast Survey 1880s",
+"cover": 0.0219,
+"soft": 1
+},
+{
+"id": "cs1920",
+"kind": "map",
+"y": 1920,
+"src": "NOAA Coast Survey 1920s",
+"cover": 0.0191,
+"soft": 1
+},
+{
+"id": "cs1922",
+"kind": "map",
+"y": 1922,
+"src": "NOAA Coast Survey 1920s",
+"cover": 0.0011,
+"soft": 1
+},
+{
+"id": "cs1931",
+"kind": "map",
+"y": 1931,
+"src": "NOAA Coast Survey 1930s",
+"cover": 0.0107,
+"soft": 1
+},
+{
+"id": "cs1933",
+"kind": "map",
+"y": 1933,
+"src": "NOAA Coast Survey 1930s",
+"cover": 0.03,
+"soft": 1
+},
+{
+"id": "cs1934",
+"kind": "map",
+"y": 1934,
+"src": "NOAA Coast Survey 1930s",
+"cover": 0.0645,
+"soft": 1
+},
+{
+"id": "cs1939",
+"kind": "map",
+"y": 1939,
+"src": "NOAA Coast Survey 1930s",
+"cover": 0.0087,
+"soft": 1
+},
+{
+"id": "cs1941",
+"kind": "map",
+"y": 1941,
+"src": "NOAA Coast Survey 1940s",
+"cover": 0.0612,
+"soft": 1
+},
+{
+"id": "cs1942",
+"kind": "map",
+"y": 1942,
+"src": "NOAA Coast Survey 1940s",
+"cover": 0.0008,
+"soft": 1
+},
+{
+"id": "cs1943",
+"kind": "map",
+"y": 1943,
+"src": "NOAA Coast Survey 1940s",
+"cover": 0.0013,
+"soft": 1
+},
+{
+"id": "cs1944",
+"kind": "map",
+"y": 1944,
+"src": "NOAA Coast Survey 1940s",
+"cover": 0.0254,
+"soft": 1
+},
+{
+"id": "cs1945",
+"kind": "map",
+"y": 1945,
+"src": "NOAA Coast Survey 1940s",
+"cover": 0.0183,
+"soft": 1
+},
+{
+"id": "cs1946",
+"kind": "map",
+"y": 1946,
+"src": "NOAA Coast Survey 1940s",
+"cover": 0.0076,
+"soft": 1
+},
+{
+"id": "cs1977",
+"kind": "map",
+"y": 1977,
+"src": "NOAA Coast Survey 1970s",
+"cover": 0.0212,
+"soft": 1
+},
+{
+"id": "cs1979",
+"kind": "map",
+"y": 1979,
+"src": "NOAA Coast Survey 1970s",
+"cover": 0.1126,
+"soft": 1
+},
+{
+"id": "cs1983",
+"kind": "map",
+"y": 1983,
+"src": "NOAA Coast Survey 1980s",
+"cover": 0.0573,
+"soft": 1
+},
+{
+"id": "sb_Martinez_1888_1",
+"kind": "sanborn",
+"y": 1888,
+"z0": 5,
+"src": "Sanborn Fire Insurance Map, Library of Congress",
+"url": "https://tile.loc.gov/storage-services/service/gmd/gmd436m/g4364m/g4364mm/g4364mm_g006741888/00674_1888-0001.jp2",
+"town": "Martinez",
+"sheet": 1
+},
+{
+"id": "sb_Martinez_1888_3",
+"kind": "sanborn",
+"y": 1888,
+"z0": 5,
+"src": "Sanborn Fire Insurance Map, Library of Congress",
+"url": "https://tile.loc.gov/storage-services/service/gmd/gmd436m/g4364m/g4364mm/g4364mm_g006741888/00674_1888-0003.jp2",
+"town": "Martinez",
+"sheet": 3
+},
+{
+"id": "sb_Port Costa_1889_9",
+"kind": "sanborn",
+"y": 1889,
+"z0": 5,
+"src": "Sanborn Fire Insurance Map, Library of Congress",
+"url": "https://tile.loc.gov/storage-services/service/gmd/gmd436m/g4364m/g4364pm/g4364pm_g007701889/00770_1889-0009.jp2",
+"town": "Port Costa",
+"sheet": 9
+},
+{
+"id": "sb_Martinez_1891_1",
+"kind": "sanborn",
+"y": 1891,
+"z0": 5,
+"src": "Sanborn Fire Insurance Map, Library of Congress",
+"url": "https://tile.loc.gov/storage-services/service/gmd/gmd436m/g4364m/g4364mm/g4364mm_g006741891/00674_1891-0001.jp2",
+"town": "Martinez",
+"sheet": 1
+},
+{
+"id": "sb_Martinez_1891_2",
+"kind": "sanborn",
+"y": 1891,
+"z0": 5,
+"src": "Sanborn Fire Insurance Map, Library of Congress",
+"url": "https://tile.loc.gov/storage-services/service/gmd/gmd436m/g4364m/g4364mm/g4364mm_g006741891/00674_1891-0002.jp2",
+"town": "Martinez",
+"sheet": 2
+},
+{
+"id": "sb_Martinez_1891_4",
+"kind": "sanborn",
+"y": 1891,
+"z0": 5,
+"src": "Sanborn Fire Insurance Map, Library of Congress",
+"url": "https://tile.loc.gov/storage-services/service/gmd/gmd436m/g4364m/g4364mm/g4364mm_g006741891/00674_1891-0004.jp2",
+"town": "Martinez",
+"sheet": 4
+},
+{
+"id": "sb_Martinez_1891_5",
+"kind": "sanborn",
+"y": 1891,
+"z0": 5,
+"src": "Sanborn Fire Insurance Map, Library of Congress",
+"url": "https://tile.loc.gov/storage-services/service/gmd/gmd436m/g4364m/g4364mm/g4364mm_g006741891/00674_1891-0005.jp2",
+"town": "Martinez",
+"sheet": 5
+},
+{
+"id": "sb_Concord_1897_2",
+"kind": "sanborn",
+"y": 1897,
+"z0": 5,
+"src": "Sanborn Fire Insurance Map, Library of Congress",
+"url": "https://tile.loc.gov/storage-services/service/gmd/gmd436m/g4364m/g4364cm/g4364cm_g004771897/00477_1897-0002.jp2",
+"town": "Concord",
+"sheet": 2
+},
+{
+"id": "sb_Martinez_1897_1",
+"kind": "sanborn",
+"y": 1897,
+"z0": 5,
+"src": "Sanborn Fire Insurance Map, Library of Congress",
+"url": "https://tile.loc.gov/storage-services/service/gmd/gmd436m/g4364m/g4364mm/g4364mm_g006741897/00674_1897-0001.jp2",
+"town": "Martinez",
+"sheet": 1
+},
+{
+"id": "sb_Martinez_1897_2",
+"kind": "sanborn",
+"y": 1897,
+"z0": 5,
+"src": "Sanborn Fire Insurance Map, Library of Congress",
+"url": "https://tile.loc.gov/storage-services/service/gmd/gmd436m/g4364m/g4364mm/g4364mm_g006741897/00674_1897-0002.jp2",
+"town": "Martinez",
+"sheet": 2
+},
+{
+"id": "sb_Martinez_1897_4",
+"kind": "sanborn",
+"y": 1897,
+"z0": 5,
+"src": "Sanborn Fire Insurance Map, Library of Congress",
+"url": "https://tile.loc.gov/storage-services/service/gmd/gmd436m/g4364m/g4364mm/g4364mm_g006741897/00674_1897-0004.jp2",
+"town": "Martinez",
+"sheet": 4
+},
+{
+"id": "sb_Martinez_1897_5",
+"kind": "sanborn",
+"y": 1897,
+"z0": 5,
+"src": "Sanborn Fire Insurance Map, Library of Congress",
+"url": "https://tile.loc.gov/storage-services/service/gmd/gmd436m/g4364m/g4364mm/g4364mm_g006741897/00674_1897-0005.jp2",
+"town": "Martinez",
+"sheet": 5
+},
+{
+"id": "sb_Martinez_1908_2",
+"kind": "sanborn",
+"y": 1908,
+"z0": 5,
+"src": "Sanborn Fire Insurance Map, Library of Congress",
+"url": "https://tile.loc.gov/storage-services/service/gmd/gmd436m/g4364m/g4364mm/g4364mm_g006741908/00674_1908-0002.jp2",
+"town": "Martinez",
+"sheet": 2
+},
+{
+"id": "sb_Martinez_1908_3",
+"kind": "sanborn",
+"y": 1908,
+"z0": 5,
+"src": "Sanborn Fire Insurance Map, Library of Congress",
+"url": "https://tile.loc.gov/storage-services/service/gmd/gmd436m/g4364m/g4364mm/g4364mm_g006741908/00674_1908-0003.jp2",
+"town": "Martinez",
+"sheet": 3
+},
+{
+"id": "sb_Martinez_1908_4",
+"kind": "sanborn",
+"y": 1908,
+"z0": 5,
+"src": "Sanborn Fire Insurance Map, Library of Congress",
+"url": "https://tile.loc.gov/storage-services/service/gmd/gmd436m/g4364m/g4364mm/g4364mm_g006741908/00674_1908-0004.jp2",
+"town": "Martinez",
+"sheet": 4
+},
+{
+"id": "sb_Martinez_1908_7",
+"kind": "sanborn",
+"y": 1908,
+"z0": 5,
+"src": "Sanborn Fire Insurance Map, Library of Congress",
+"url": "https://tile.loc.gov/storage-services/service/gmd/gmd436m/g4364m/g4364mm/g4364mm_g006741908/00674_1908-0007.jp2",
+"town": "Martinez",
+"sheet": 7
+},
+{
+"id": "sb_Martinez_1908_8",
+"kind": "sanborn",
+"y": 1908,
+"z0": 5,
+"src": "Sanborn Fire Insurance Map, Library of Congress",
+"url": "https://tile.loc.gov/storage-services/service/gmd/gmd436m/g4364m/g4364mm/g4364mm_g006741908/00674_1908-0008.jp2",
+"town": "Martinez",
+"sheet": 8
+},
+{
+"id": "sb_Martinez_1908_9",
+"kind": "sanborn",
+"y": 1908,
+"z0": 5,
+"src": "Sanborn Fire Insurance Map, Library of Congress",
+"url": "https://tile.loc.gov/storage-services/service/gmd/gmd436m/g4364m/g4364mm/g4364mm_g006741908/00674_1908-0009.jp2",
+"town": "Martinez",
+"sheet": 9
+},
+{
+"id": "sb_Martinez_1908_10",
+"kind": "sanborn",
+"y": 1908,
+"z0": 5,
+"src": "Sanborn Fire Insurance Map, Library of Congress",
+"url": "https://tile.loc.gov/storage-services/service/gmd/gmd436m/g4364m/g4364mm/g4364mm_g006741908/00674_1908-0010.jp2",
+"town": "Martinez",
+"sheet": 10
+},
+{
+"id": "sb_Richmond_1909_5",
+"kind": "sanborn",
+"y": 1909,
+"z0": 5,
+"src": "Sanborn Fire Insurance Map, Library of Congress",
+"url": "https://tile.loc.gov/storage-services/service/gmd/gmd436m/g4364m/g4364rm/g4364rm_g007871909/00787_1909-0005.jp2",
+"town": "Richmond",
+"sheet": 5
+},
+{
+"id": "sb_Richmond_1909_10",
+"kind": "sanborn",
+"y": 1909,
+"z0": 5,
+"src": "Sanborn Fire Insurance Map, Library of Congress",
+"url": "https://tile.loc.gov/storage-services/service/gmd/gmd436m/g4364m/g4364rm/g4364rm_g007871909/00787_1909-0010.jp2",
+"town": "Richmond",
+"sheet": 10
+},
+{
+"id": "sb_Pinole_1910_3",
+"kind": "sanborn",
+"y": 1910,
+"z0": 5,
+"src": "Sanborn Fire Insurance Map, Library of Congress",
+"url": "https://tile.loc.gov/storage-services/service/gmd/gmd436m/g4364m/g4364pm/g4364pm_g007581910/00758_1910-0003.jp2",
+"town": "Pinole",
+"sheet": 3
+},
+{
+"id": "sb_Crockett_1913_6",
+"kind": "sanborn",
+"y": 1913,
+"z0": 5,
+"src": "Sanborn Fire Insurance Map, Library of Congress",
+"url": "https://tile.loc.gov/storage-services/service/gmd/gmd436m/g4364m/g4364cm/g4364cm_g004911913/00491_1913-0006.jp2",
+"town": "Crockett",
+"sheet": 6
+},
+{
+"id": "sb_Richmond_1916_10",
+"kind": "sanborn",
+"y": 1916,
+"z0": 5,
+"src": "Sanborn Fire Insurance Map, Library of Congress",
+"url": "https://tile.loc.gov/storage-services/service/gmd/gmd436m/g4364m/g4364rm/g4364rm_g007871916/00787_1916-0010.jp2",
+"town": "Richmond",
+"sheet": 10
+},
+{
+"id": "sb_Martinez_1920_3",
+"kind": "sanborn",
+"y": 1920,
+"z0": 5,
+"src": "Sanborn Fire Insurance Map, Library of Congress",
+"url": "https://tile.loc.gov/storage-services/service/gmd/gmd436m/g4364m/g4364mm/g4364mm_g006741920/00674_1920-0003.jp2",
+"town": "Martinez",
+"sheet": 3
+},
+{
+"id": "sb_Martinez_1920_4",
+"kind": "sanborn",
+"y": 1920,
+"z0": 5,
+"src": "Sanborn Fire Insurance Map, Library of Congress",
+"url": "https://tile.loc.gov/storage-services/service/gmd/gmd436m/g4364m/g4364mm/g4364mm_g006741920/00674_1920-0004.jp2",
+"town": "Martinez",
+"sheet": 4
+},
+{
+"id": "sb_Martinez_1920_7",
+"kind": "sanborn",
+"y": 1920,
+"z0": 5,
+"src": "Sanborn Fire Insurance Map, Library of Congress",
+"url": "https://tile.loc.gov/storage-services/service/gmd/gmd436m/g4364m/g4364mm/g4364mm_g006741920/00674_1920-0007.jp2",
+"town": "Martinez",
+"sheet": 7
+},
+{
+"id": "sb_Martinez_1920_8",
+"kind": "sanborn",
+"y": 1920,
+"z0": 5,
+"src": "Sanborn Fire Insurance Map, Library of Congress",
+"url": "https://tile.loc.gov/storage-services/service/gmd/gmd436m/g4364m/g4364mm/g4364mm_g006741920/00674_1920-0008.jp2",
+"town": "Martinez",
+"sheet": 8
+},
+{
+"id": "sb_Martinez_1920_9",
+"kind": "sanborn",
+"y": 1920,
+"z0": 5,
+"src": "Sanborn Fire Insurance Map, Library of Congress",
+"url": "https://tile.loc.gov/storage-services/service/gmd/gmd436m/g4364m/g4364mm/g4364mm_g006741920/00674_1920-0009.jp2",
+"town": "Martinez",
+"sheet": 9
+},
+{
+"id": "sb_Martinez_1920_10",
+"kind": "sanborn",
+"y": 1920,
+"z0": 5,
+"src": "Sanborn Fire Insurance Map, Library of Congress",
+"url": "https://tile.loc.gov/storage-services/service/gmd/gmd436m/g4364m/g4364mm/g4364mm_g006741920/00674_1920-0010.jp2",
+"town": "Martinez",
+"sheet": 10
+},
+{
+"id": "sb_Martinez_1920_11",
+"kind": "sanborn",
+"y": 1920,
+"z0": 5,
+"src": "Sanborn Fire Insurance Map, Library of Congress",
+"url": "https://tile.loc.gov/storage-services/service/gmd/gmd436m/g4364m/g4364mm/g4364mm_g006741920/00674_1920-0011.jp2",
+"town": "Martinez",
+"sheet": 11
+},
+{
+"id": "sb_Martinez_1920_13",
+"kind": "sanborn",
+"y": 1920,
+"z0": 5,
+"src": "Sanborn Fire Insurance Map, Library of Congress",
+"url": "https://tile.loc.gov/storage-services/service/gmd/gmd436m/g4364m/g4364mm/g4364mm_g006741920/00674_1920-0013.jp2",
+"town": "Martinez",
+"sheet": 13
+},
+{
+"id": "sb_Martinez_1920_14",
+"kind": "sanborn",
+"y": 1920,
+"z0": 5,
+"src": "Sanborn Fire Insurance Map, Library of Congress",
+"url": "https://tile.loc.gov/storage-services/service/gmd/gmd436m/g4364m/g4364mm/g4364mm_g006741920/00674_1920-0014.jp2",
+"town": "Martinez",
+"sheet": 14
+},
+{
+"id": "sb_Martinez_1920_21",
+"kind": "sanborn",
+"y": 1920,
+"z0": 5,
+"src": "Sanborn Fire Insurance Map, Library of Congress",
+"url": "https://tile.loc.gov/storage-services/service/gmd/gmd436m/g4364m/g4364mm/g4364mm_g006741920/00674_1920-0021.jp2",
+"town": "Martinez",
+"sheet": 21
+},
+{
+"id": "sb_Crockett_1924_9",
+"kind": "sanborn",
+"y": 1924,
+"z0": 5,
+"src": "Sanborn Fire Insurance Map, Library of Congress",
+"url": "https://tile.loc.gov/storage-services/service/gmd/gmd436m/g4364m/g4364cm/g4364cm_g004911924/00491_1924-0009.jp2",
+"town": "Crockett",
+"sheet": 9
+},
+{
+"id": "sb_El Cerrito_1926_9",
+"kind": "sanborn",
+"y": 1926,
+"z0": 5,
+"src": "Sanborn Fire Insurance Map, Library of Congress",
+"url": "https://tile.loc.gov/storage-services/service/gmd/gmd436m/g4364m/g4364em/g4364em_g005201926/00520_1926-0009.jp2",
+"town": "El Cerrito",
+"sheet": 9
+},
+{
+"id": "sb_El Cerrito_1926_10",
+"kind": "sanborn",
+"y": 1926,
+"z0": 5,
+"src": "Sanborn Fire Insurance Map, Library of Congress",
+"url": "https://tile.loc.gov/storage-services/service/gmd/gmd436m/g4364m/g4364em/g4364em_g005201926/00520_1926-0010.jp2",
+"town": "El Cerrito",
+"sheet": 10
+}
+],
+"packs": [
+"4_0_0",
+"4_0_1",
+"4_1_0",
+"4_1_1",
+"4_2_0",
+"4_2_1",
+"4_3_0",
+"4_3_1",
+"5_0_0",
+"5_0_1",
+"5_0_2",
+"5_1_0",
+"5_1_1",
+"5_1_2",
+"5_2_0",
+"5_2_1",
+"5_2_2",
+"5_2_3",
+"5_3_0",
+"5_3_1",
+"5_3_2",
+"5_3_3",
+"5_3_4",
+"5_4_0",
+"5_4_1",
+"5_4_2",
+"5_4_3",
+"5_4_4",
+"5_5_0",
+"5_5_1",
+"5_5_2",
+"5_5_3",
+"5_6_0",
+"5_6_1",
+"5_6_2",
+"5_6_3",
+"5_7_0",
+"5_7_1",
+"5_7_2",
+"5_7_3",
+"6_0_1",
+"6_1_0",
+"6_1_1",
+"6_1_2",
+"6_2_0",
+"6_2_1",
+"6_3_1",
+"7_0_1",
+"7_1_0",
+"7_1_1",
+"7_1_2",
+"7_2_0",
+"7_2_1",
+"7_3_1",
+"top"
+]
+}

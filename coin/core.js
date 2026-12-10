@@ -3,12 +3,12 @@
 // stutter; where that is not possible coin.js runs it on the page instead. E = { canvas, w, h, box, dpr, phone, fixed, emit }.
 import * as THREE from '../three.module.js';
 export async function start(E) {
-const cv = E.canvas, B = new URL('.', import.meta.url).href, PHONE = E.phone;
+const cv = E.canvas, B = new URL('.', import.meta.url).href, V = new URL(import.meta.url).search, PHONE = E.phone;
 // pictures arrive decoded off the main thread and already flipped the way three.js expects
-const img = (u, raw) => fetch(B + u).then(r => r.blob()).then(b => createImageBitmap(b, { imageOrientation: 'flipY', ...(raw ? { colorSpaceConversion: 'none', premultiplyAlpha: 'none' } : {}) }));
+const img = (u, raw) => fetch(B + u + V).then(r => r.blob()).then(b => createImageBitmap(b, { imageOrientation: 'flipY', ...(raw ? { colorSpaceConversion: 'none', premultiplyAlpha: 'none' } : {}) }));
 // start every download at once, before any building
 const LOAD = { pic: img('pic.webp'), bg: img('bg.webp'), dz: img('dz.webp', true), mr: img('mr.webp', true), ao: img('ao.webp', true), nm: img('nm.webp', true),
-  gl: import('./glyphs.js').then(m => [m.IDX, Uint8Array.from(atob(m.DATA), c => c.charCodeAt(0)).buffer]) };
+  gl: import('./glyphs.js' + V).then(m => [m.IDX, Uint8Array.from(atob(m.DATA), c => c.charCodeAt(0)).buffer]) };
 const R = 1, T = 0.11, AR = 0.022, DEP = 0.9; // radius, coin thickness, raised lettering and lips, how deep the scene reaches behind the face
 const RINGS = 320, SEG = 720, REEDS = 150, SPIN = 24; // SPIN = seconds per turn
 const renderer = new THREE.WebGLRenderer({ canvas: cv, antialias: true, alpha: true, stencil: true });
@@ -67,7 +67,7 @@ const ring = s => { const RN = 110, pos = [], uv = [], idx = [];
 const GL = await LOAD.gl.then(([ix, buf]) => { const o = {}; let at = 0; // compact glyph meshes (build_site.py): int16 positions, uint16 triangles
   for (const g of ix) { const q = new Int16Array(buf, at, g.nv * 3); at += g.nv * 6; const p = new Float32Array(g.nv * 3); for (let i = 0; i < p.length; i++) p[i] = q[i] / 32767 * g.s;
     const i16 = new Uint16Array(buf, at, g.ni); at += g.ni * 2; o[g.c] = { p, i: i16, cx: g.cx }; } return o; });
-const TOP = [['T', 130.65], ['H', 123.75], ['E', 116.73], ['S', 99.23], ['E', 92.77], ['A', 84.53], ['L', 77.67], ['O', 58.87], ['F', 52.05]];
+const TOP = [['T', 130.65], ['H', 123.75], ['E', 116.73], ['S', 97.17], ['E', 92.16], ['A', 85.84], ['L', 79.73], ['O', 58.87], ['F', 52.05]];
 const BOT = [['C', -177.23], ['O', -170.45], ['N', -164.02], ['T', -157.62], ['R', -151.31], ['A', -144.23], ['C', -132.63], ['O', -125.52], ['S', -119.1], ['T', -113.67], ['A', -108.19],
   ['C', -97.83], ['O', -90.6], ['U', -84.31], ['N', -76.67], ['T', -70.1], ['Y', -63.91], ['C', -53], ['A', -46.11], ['L', -41.2], ['I', -36.38], ['F', -31.96], ['O', -25.94], ['R', -19.81], ['N', -12.71], ['I', -7.38], ['A', -2.13]];
 const STARS = [145.14, 157.79, 170.72, 38.25, 24.6, 11.2];
@@ -168,13 +168,14 @@ renderer.setAnimationLoop(() => {
   if (fly && fly.wait) { th += speed(th) * dt * Math.PI / 180;   // keep the natural spin until a face (either: both are the same) turns to the viewer
     if (th >= fly.face) { th = fly.face; fly.wait = false; fly.t0 = now; E.emit('flystart'); } }
   else if (fly) { const k = Math.min(1, (now - fly.t0) / fly.ms);
-    FADE.value = 1 - sm(.05, .4, k);
-    const e = sm(.1, 1, k); camera.position.z = fly.z0 + (.25 - fly.z0) * e * e;
+    FADE.value = 1 - sm(.08, .55, k);   // the landscape slowly clears to glass, showing the county behind
+    // the camera glides through the ring at an even, unhurried zoom (equal steps in distance ratio), easing in and out
+    const e = sm(.2, 1, k); camera.position.z = fly.z0 * Math.pow(.25 / fly.z0, e);
     if (k >= 1) { fly = null; FADE.value = 0; E.emit('flown'); } }
   else if (fixed === fixed) th = fixed * Math.PI / 180; else th += speed(th) * dt * Math.PI / 180;
   coin.rotation.y = th; renderer.render(scene, camera);
   // during the hand-off, tell the page how big the opening is on screen (radius in CSS pixels), so the county never outgrows it
-  if (fly) E.emit({ open: r0 / (camera.position.z - T / 2) * (E.h / 2) / Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) }); if (th >= Math.PI * 2 && !isTurned) { isTurned = true; E.emit('turned'); }
+  if (fly) E.emit({ open: R / (camera.position.z - T / 2) * (E.h / 2) / Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) }); // the coin's outer edge if (th >= Math.PI * 2 && !isTurned) { isTurned = true; E.emit('turned'); }
   if (first) { first = false; E.emit('ready'); } });
 return {
   resize(w, h, box) { Object.assign(E, { w, h, box }); size(); },

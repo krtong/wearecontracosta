@@ -4,7 +4,7 @@
 {
 const V = new URL(import.meta.url).search; // the site's version (?v=), passed to every coin file so a browser never mixes old and new copies
 const cv = document.getElementById('coin'), bcv = document.getElementById('loadbarcv');
-if (cv) {
+if (cv && window.ccTier !== 'light') { // the weakest devices get no coin (index.html quality level)
   const PHONE = matchMedia('(pointer: coarse)').matches && Math.min(screen.width, screen.height) < 900;
   const box = () => { const r = document.getElementById('coinbox')?.getBoundingClientRect(); return r ? { width: r.width, top: r.top, height: r.height } : null; };
   const geo = () => [cv.clientWidth || innerWidth, cv.clientHeight || innerHeight, box()];

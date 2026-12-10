@@ -697,7 +697,7 @@ function redrape() {
     return pts; };
   // centre on the whole block, then the distance at which it fills the page (about 92% of the width, 80% of the height, clear of the bars), like the opening view
   const fitView = (c, az) => { const THREE = c.THREE, P = samples(THREE), bb = new THREE.Box3().setFromPoints(P), t = bb.getCenter(new THREE.Vector3());
-    const cam = c.camera.clone(), pol = TILT, v = new THREE.Vector3(); let d = bb.getSize(new THREE.Vector3()).length();
+    const cam = c.camera.clone(), pol = window.ccTier === 'light' ? 1e-4 : TILT, v = new THREE.Vector3(); let d = bb.getSize(new THREE.Vector3()).length();
     for (let it = 0; it < 3; it++) { cam.position.set(t.x + d * Math.sin(pol) * Math.sin(az), t.y + d * Math.cos(pol), t.z + d * Math.sin(pol) * Math.cos(az)); cam.lookAt(t); cam.updateMatrixWorld(); let X = 0, Y = 0;
       for (const p of P) { v.copy(p).project(cam); if (v.z < 1) { X = Math.max(X, Math.abs(v.x) * innerWidth / 2); Y = Math.max(Y, Math.abs(v.y) * innerHeight / 2); } }
       d *= Math.max(X / (.46 * innerWidth), Y / (.40 * innerHeight)); }
@@ -710,7 +710,7 @@ function redrape() {
     const step = () => { const k = Math.min(1, (performance.now() - s0) / D), q = k < .5 ? 2 * k * k : 1 - Math.pow(-2 * k + 2, 2) / 2;
       const r = r0 + (home.r - r0) * q, p = p0 + (home.p - p0) * q; ct.target.lerpVectors(t0, home.t, q);
       cam.position.set(ct.target.x + r * Math.sin(p) * Math.sin(az), ct.target.y + r * Math.cos(p), ct.target.z + r * Math.sin(p) * Math.cos(az)); cam.lookAt(ct.target); ct.update();
-      if (k < 1) anim = requestAnimationFrame(step); else { anim = 0; ct.autoRotate = true; ct.autoRotateSpeed = .45; b.classList.remove('moved'); } };
+      if (k < 1) anim = requestAnimationFrame(step); else { anim = 0; if (window.ccTier !== 'light') { ct.autoRotate = true; ct.autoRotateSpeed = .45; } b.classList.remove('moved'); } };
     anim = requestAnimationFrame(step); };
 })();
 

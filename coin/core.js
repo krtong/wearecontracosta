@@ -165,15 +165,16 @@ const sm = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
 let first = true, done = false, isTurned = false;
 // the loading bar under the coin, drawn here too (its own small canvas), so it fades in with the coin and moves smoothly even
 // while the page is busy building the county; the page only reports progress (0-100) and when loading is complete
-const BAR = E.bar ? E.bar.getContext('2d') : null; let barP = 0, barTo = 0, barDone = 0, barA = 0, barT0 = 0, lastBar = 0;
-const drawBar = now => { if (!BAR) return; if (!barT0) barT0 = now; const dt = Math.min(.1, (now - (lastBar || now)) / 1000); lastBar = now;
+const BAR = E.bar ? E.bar.getContext('2d') : null; let barP = 0, barTo = 0, barDone = 0, barA = 0, barT0 = 0, lastBar = 0, barOff = false;
+const drawBar = now => { if (!BAR || barOff) return;   // once faded out after loading it is finished for good
+  if (!barT0) barT0 = now; const dt = Math.min(.1, (now - (lastBar || now)) / 1000); lastBar = now;
   barP += (barTo - barP) * Math.min(1, dt * 6);                                   // glide toward the reported progress
   const want = barDone && now - barDone > 1400 ? 0 : 1;                           // full bar shows a moment, then fades
   barA += Math.sign(want - barA) * Math.min(Math.abs(want - barA), dt / .8);
-  const c = E.bar, w = c.width, h = c.height; BAR.clearRect(0, 0, w, h); if (barA <= 0) return;
+  const c = E.bar, w = c.width, h = c.height; BAR.clearRect(0, 0, w, h); if (barA <= 0) { if (want === 0) barOff = true; return; }
   if (!BAR.roundRect) BAR.roundRect = function (x, y, rw, rh) { this.rect(x, y, rw, rh); };
-  BAR.globalAlpha = barA; BAR.fillStyle = 'rgba(255,255,255,.18)'; BAR.beginPath(); BAR.roundRect(0, 0, w, h, h / 2); BAR.fill();
-  BAR.fillStyle = '#e9d9a6'; BAR.beginPath(); BAR.roundRect(0, 0, Math.max(h, w * barP / 100), h, h / 2); BAR.fill(); };
+  BAR.globalAlpha = barA; BAR.fillStyle = 'rgba(255,255,255,.13)'; BAR.beginPath(); BAR.roundRect(0, 0, w, h, h / 2); BAR.fill();
+  BAR.fillStyle = '#cfd8df'; BAR.beginPath(); BAR.roundRect(0, 0, Math.max(h, w * barP / 100), h, h / 2); BAR.fill(); };
 renderer.setAnimationLoop(() => {
   const now = performance.now(), dt = Math.min(.1, (now - last) / 1000); last = now;
   if (fly && fly.wait) { th += speed(th) * dt * Math.PI / 180;   // keep the natural spin until a face (either: both are the same) turns to the viewer

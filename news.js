@@ -10,6 +10,7 @@ window.ccLayers = Object.assign({ towns: true, rail: false, creeks: false, freew
 window.ccLabels = window.ccLayers.towns; // town names go with town boundaries (Kevin 2026-12-10)
 const meta = await fetch('lite/meta.json').then(r => r.json());
 const ALL = data.items, HIST = ALL.filter(d => d.kind === 'history'), NOWALL = ALL.filter(d => d.kind === 'issue');
+let inCity = d => true; // place filter set by the search box (Kevin 2026-12-10)
 let NOW = NOWALL, cat = ''; // interest category filter (Kevin 2026-12-07); categories.json
 const CATS = await fetch('categories.json').then(r => r.json()).catch(() => null);
 const catsOf = d => !CATS ? [] : CATS.tags[d.id] || d.cats || CATS.topics[d.topic] || [];
@@ -110,7 +111,7 @@ function leaveExt() { const t = extTab; extTab = null; try { t.leave && t.leave(
 window.ccTabs = { add(t) { if (tabs.has(t.id)) return; tabs.set(t.id, t); const b = document.createElement('button'); b.dataset.tab = t.id; b.textContent = t.label; $('#mode').append(b);
   b.onclick = () => { if (extTab === t) return; if (extTab) leaveExt();
     document.querySelectorAll('#mode button').forEach(x => x.classList.toggle('on', x === b));
-    $('#card').classList.remove('show'); regionTerrain(false); histPicture(false); histYear(null); track.style.display = 'none'; $('#pins').style.display = 'none'; cv.style.display = 'none';
+    $('#card').classList.remove('show'); regionTerrain(false); histPicture(false); histYear(null); eraTitle(null); track.style.display = 'none'; $('#pins').style.display = 'none'; cv.style.display = 'none';
     slot.style.display = ''; extTab = t; catVis(); try { t.enter && t.enter(slot); } catch (e) { console.error(e); } }; },
   get active() { return extTab ? extTab.id : mode === 'now' ? 'news' : 'history'; } };
 // interest categories (Kevin 2026-12-07): one picker; only categories with stories are listed, with counts
@@ -119,16 +120,16 @@ const catSel = $('#cat');
 function catVis() { catSel.style.display = (mode === 'hist' || CATS) && !extTab ? '' : 'none'; if (window.ccKeyPaint) window.ccKeyPaint(); }
 // colour key (Kevin 2026-12-09): a Key button opens the list of topic colours; pick one to show only that topic, or All
 { const kb = $('#keyb'), km = $('#keym'), esc2 = t => String(t).replace(/[&<>"]/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[m]);
-  const rowsNow = () => { const on = NOWALL.filter(d => life(d) > .02), n = c => on.filter(d => catsOf(d).includes(c)).length; return [['', 'All topics', null, on.length]].concat((CATS ? CATS.categories : []).filter(([c]) => n(c)).map(([c, l, col]) => [c, l, col, n(c)])); };
-  const rowsHist = () => { const n = g => HIST.filter(d => hgOf(d) === g).length; return [['', 'All history', null, HIST.length]].concat(HGROUPS.filter(([g]) => n(g)).map(([g, l, col]) => [g, l, col, n(g)])); };
+  const rowsNow = () => { const on = NOWALL.filter(d => life(d) > .02 && inCity(d)), n = c => on.filter(d => catsOf(d).includes(c)).length; return [['', 'All topics', null, on.length]].concat((CATS ? CATS.categories : []).filter(([c]) => n(c)).map(([c, l, col]) => [c, l, col, n(c)])); };
+  const rowsHist = () => { const n = g => HIST.filter(d => hgOf(d) === g && inCity(d)).length; return [['', 'All history', null, HIST.filter(inCity).length]].concat(HGROUPS.filter(([g]) => n(g)).map(([g, l, col]) => [g, l, col, n(g)])); };
   const cur = () => mode === 'hist' ? hcat : cat;
   const paint = () => { const rows = mode === 'hist' ? rowsHist() : rowsNow(), c0 = cur(), r = rows.find(r => r[0] === c0) || rows[0]; kb.innerHTML = `<i class="sw${r[2] ? '' : ' all'}"${r[2] ? ` style="background:${r[2]}"` : ''}></i>${c0 ? esc2(r[1]) : 'Key'}`;
     km.innerHTML = rows.map(([c, l, col, k]) => `<button role="menuitemradio" aria-checked="${c === c0}" data-c="${c}" class="${c === c0 ? 'on' : ''}"><i class="sw${col ? '' : ' all'}"${col ? ` style="background:${col}"` : ''}></i>${esc2(l)}<em>${k}</em></button>`).join(''); };
   const shut = () => { catSel.classList.remove('open'); kb.setAttribute('aria-expanded', 'false'); };
   kb.onclick = e => { e.stopPropagation(); paint(); const o = catSel.classList.toggle('open'); kb.setAttribute('aria-expanded', o); };
   km.onclick = e => { const b = e.target.closest('button'); if (!b) return; e.stopPropagation(); const c = b.dataset.c;
-    if (mode === 'hist') { hcat = c; HISTF = c ? HIST.filter(d => hgOf(d) === c) : HIST; list = HISTF; }
-    else { cat = c; NOW = c ? NOWALL.filter(d => catsOf(d).includes(c)) : NOWALL; list = NOW; }
+    if (mode === 'hist') { hcat = c; HISTF = HIST.filter(d => (!c || hgOf(d) === c) && inCity(d)); list = HISTF; }
+    else { cat = c; NOW = NOWALL.filter(d => (!c || catsOf(d).includes(c)) && inCity(d)); list = NOW; }
     clearSel(); drawTrack(); lastKey = ''; updatePins(true); paint(); shut(); };
   addEventListener('pointerdown', e => { if (!e.target.closest('#cat')) shut(); }, true); addEventListener('keydown', e => { if (e.key === 'Escape') shut(); });
   window.ccKeyPaint = paint; paint(); }
@@ -732,3 +733,74 @@ function redrape() {
     const go = () => { if (mode !== want) { const b = document.querySelector('#mode button[data-m=' + want + ']'); if (b) b.click(); } select(d); fly(d); };
     const wait = () => (cc && !document.body.classList.contains('intro')) ? setTimeout(go, 400) : setTimeout(wait, 250); wait(); };
   open(); addEventListener('hashchange', open); })();
+// search (Kevin 2026-12-10): find a town or a story; picking a town flies there and shows only its stories (plus countywide ones) until cleared
+(() => { const css = document.createElement('style'); css.textContent = "#srch{position:fixed;z-index:21;font:14px/1.45 system-ui,-apple-system,Segoe UI,sans-serif;color:var(--fg)}#srb{display:flex;min-width:0;align-items:center;gap:6px;height:32px;max-width:220px;background:var(--bg);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);color:var(--fg);border:1px solid var(--line);border-radius:9px;padding:0 10px;font:inherit;font-size:13px;cursor:pointer;white-space:nowrap}#srb svg{flex:none;opacity:.85}#srb span{overflow:hidden;text-overflow:ellipsis;min-width:0}#srb b{flex:none}#srb b{font-weight:400;color:var(--mute);margin-left:2px;padding:0 2px;font-size:15px;line-height:1}#srb b:hover{color:var(--fg)}#srp{display:none;position:absolute;left:0;top:calc(100% + 6px);width:280px;background:rgba(14,16,20,.94);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);border:1px solid var(--line);border-radius:11px;padding:6px;z-index:40}#srch.open #srp{display:block}#sri{width:100%;background:rgba(255,255,255,.07);border:1px solid var(--line);border-radius:8px;color:var(--fg);font:inherit;font-size:13px;padding:6px 9px;outline:none}#sri:focus{border-color:rgba(159,231,255,.5)}#srl{max-height:min(60vh,420px);overflow:auto;margin-top:5px}#srl .h{font-size:10.5px;letter-spacing:.05em;text-transform:uppercase;color:var(--mute);padding:6px 8px 2px}#srl button{display:flex;align-items:center;gap:8px;width:100%;background:none;border:0;color:var(--fg);font:inherit;font-size:12.5px;padding:5px 8px;border-radius:7px;cursor:pointer;text-align:left}#srl button:hover,#srl button.on{background:rgba(255,255,255,.09)}#srl button em{margin-left:auto;font-style:normal;color:var(--mute);font-size:11px;flex:none}#srl button span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}@media (max-width:700px){#srb{height:26px;padding:0 8px;gap:4px;font-size:10px;border-radius:7px}#srb.on{padding:0 5px 0 8px}#srb.on svg{display:none}#srb b{margin-left:0}#srb svg{width:12px;height:12px}#srp{width:min(280px,calc(100vw - 16px))}#sri{font-size:16px;padding:4px 8px}#srl button{font-size:11.5px}}";
+  document.head.append(css);
+  const box = document.createElement('div'); box.id = 'srch';
+  box.innerHTML = '<button id="srb" aria-label="Search" aria-expanded="false"></button><div id="srp"><input id="sri" type="text" enterkeyhint="search" placeholder="Town or story" autocomplete="off" spellcheck="false"><div id="srl" role="listbox"></div></div>';
+  document.body.append(box);
+  const srb = $('#srb'), inp = $('#sri'), lst = $('#srl'), esc = t => String(t).replace(/[&<>"]/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[m]);
+  const ICON = '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="6.8" cy="6.8" r="4.8"/><path d="M10.4 10.4 14 14" stroke-linecap="round"/></svg>';
+  let PLACES = [], city = null, hi = 0, rows = [];
+  fetch('bounds/places.json').then(r => r.json()).then(j => { PLACES = j.places.map(p => { const v = [...p.v].reverse().find(v => v.r); return v && !p.end ? { n: p.n, k: p.k, r: v.r.flat() } : null; }).filter(Boolean).sort((a, b) => a.n.localeCompare(b.n)); if (box.classList.contains('open')) draw(); }).catch(() => { });
+  // even-odd point in polygon over all of a place's rings (holes and separate pieces)
+  const inside = (P, x, z) => { let c = false; for (const f of P.r) for (let i = 0, j = f.length - 2; i < f.length; j = i, i += 2) { const xi = f[i], zi = f[i + 1], xj = f[j], zj = f[j + 1]; if ((zi > z) !== (zj > z) && x < (xj - xi) * (z - zi) / (zj - zi) + xi) c = !c; } return c; };
+  const PRIM = ['site', 'fire', 'road', 'area', 'venue', 'water'];
+  const touches = (P, d) => { if (!d.xz || d.where === 'county' || (d.shapes || []).some(s => s.kind === 'county')) return true; if (inside(P, d.xz[0], d.xz[1])) return true; // countywide stories stay in every town
+    for (const s of d.shapes || []) if (PRIM.includes(s.kind)) for (const ring of s.rings || []) for (let i = 0; i < ring.length; i += Math.max(1, Math.floor(ring.length / 40))) if (inside(P, ring[i][0], ring[i][1])) return true;
+    return false; };
+  const label = () => { srb.innerHTML = ICON + (city ? '<span>' + esc(city.n) + '</span><b role="button" aria-label="Show the whole county" title="Whole county">×</b>' : ''); srb.classList.toggle('on', !!city); srb.title = city ? 'Search' : 'Find a town or story'; requestAnimationFrame(() => place()); };
+  const refilter = () => { inCity = city ? (d => touches(city, d)) : (d => true); const P = city;
+    NOW = NOWALL.filter(d => (!cat || catsOf(d).includes(cat)) && (!P || inCity(d))); HISTF = HIST.filter(d => (!hcat || hgOf(d) === hcat) && (!P || inCity(d)));
+    if (!extTab) list = mode === 'hist' ? HISTF : NOW; clearSel(); drawTrack(); lastKey = ''; updatePins(true); if (window.ccKeyPaint) window.ccKeyPaint(); label(); };
+  const flyTo = PL => { if (!cc) return; const f = PL.r, rings = [], pts = []; for (const ring of f) { const q = []; for (let i = 0; i < ring.length; i += 2) q.push([ring[i], ring[i + 1]]); rings.push(q); pts.push(...q); }
+    const xs = pts.map(p => p[0]), zs = pts.map(p => p[1]); cc.controls.autoRotate = false; const s = $('#seal'); if (s) s.classList.add('moved');
+    // town view: about 50 degrees down, facing Mount Diablo (north-up near the summit), close enough that the town fills the space above the bar
+    const { camera, controls, THREE } = cc, F = new THREE.Vector3((Math.min(...xs) + Math.max(...xs)) / 2, 0, (Math.min(...zs) + Math.max(...zs)) / 2); F.y = ground(F.x, F.z);
+    const u = new THREE.Vector3(DIABLO[0] - F.x, 0, DIABLO[2] - F.z); if (u.length() < 4000) u.set(0, 0, -1); u.normalize();
+    const probe = camera.clone(); probe.far = 1e7; probe.updateProjectionMatrix(); const Q = new THREE.Vector3(), step = Math.max(1, Math.floor(pts.length / 300)), samp = pts.filter((_, i) => i % step === 0);
+    const yb = -1 + 2 * ((innerWidth < 700 ? 60 : 100) / innerHeight), yt = 1 - 2 * ((innerWidth < 700 ? 44 : 60) / innerHeight), t = ((controls.maxPolarAngle ?? 9) < .3 ? 89.5 : 50) * Math.PI / 180, minUp = (controls.minDistance || 1800) + 100;
+    let P = null, T = F.clone();
+    for (let L = 2500; L < 4e5; L *= 1.06) { const C = F.clone().addScaledVector(u, -L * Math.cos(t)); C.y += L * Math.sin(t); if (C.y < ground(C.x, C.z) + minUp) continue;
+      probe.position.copy(C); probe.lookAt(F); probe.updateMatrixWorld(); let lx = 9, hx = -9, ly = 9, hy = -9, ok = true;
+      for (const [x, z] of samp) { Q.set(x, ground(x, z), z).project(probe); if (Q.z > 1) { ok = false; break; } lx = Math.min(lx, Q.x); hx = Math.max(hx, Q.x); ly = Math.min(ly, Q.y); hy = Math.max(hy, Q.y); }
+      if (!ok || hx - lx > 1.8 || hy - ly > (yt - yb) * .94) continue;
+      const up = new THREE.Vector3().setFromMatrixColumn(probe.matrixWorld, 1), right = new THREE.Vector3().setFromMatrixColumn(probe.matrixWorld, 0), hpp = L * Math.tan(camera.fov * Math.PI / 360);
+      const mv = up.multiplyScalar(((ly + hy) / 2 - (yb + yt) / 2) * hpp).add(right.multiplyScalar((lx + hx) / 2 * hpp * camera.aspect)); P = C.add(mv); T = F.clone().add(mv); break; }
+    if (!P) return; const p0 = camera.position.clone(), t0 = controls.target.clone(), T0 = performance.now();
+    anim = () => { let k = Math.min(1, (performance.now() - T0) / 1600); k = k < .5 ? 2 * k * k : 1 - (-2 * k + 2) ** 2 / 2; camera.position.lerpVectors(p0, P, k); controls.target.lerpVectors(t0, T, k); controls.update(); if (k >= 1) anim = null; }; };
+  const pickPlace = P => { city = P; refilter(); flyTo(P); shut(); };
+  const clearPlace = () => { city = null; refilter(); const s = $('#seal'); if (s) s.click(); };
+  const pickStory = d => { shut(); const want = d.kind === 'issue' ? 'now' : 'hist';
+    if (!inCity(d)) { city = null; refilter(); } // a story outside the chosen town: show the whole county again
+    if (mode !== want || extTab) { const b = document.querySelector('#mode button[data-m=' + want + ']'); if (b) b.click(); } select(d); fly(d); };
+  const norm = t => String(t).toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
+  function draw() { const q = norm(inp.value.trim()), out = []; rows = [];
+    const add = (h, items) => { if (!items.length) return; out.push('<div class="h">' + h + '</div>'); for (const [html, fn] of items) { out.push('<button role="option" data-i="' + rows.length + '">' + html + '</button>'); rows.push(fn); } };
+    const pl = PLACES.filter(p => !q || norm(p.n).split(/\s+/).some(w => w.startsWith(q)) || norm(p.n).startsWith(q));
+    add('Places', (city && !q ? [['<span>Whole county</span>', clearPlace]] : []).concat(pl.map(p => ['<span>' + esc(p.n) + '</span>' + (p === city ? '<em>✓</em>' : ''), () => pickPlace(p)])));
+    if (q.length > 1) { const words = q.split(/\s+/), hit = d => { const t = norm(d.title + ' ' + (d.text || '')); return words.every(w => t.includes(w)); };
+      const inT = d => words.every(w => norm(d.title).includes(w)) ? 0 : 1, ord = (a, b) => inT(a) - inT(b) || b.y - a.y; // title matches first, newest first
+      const st = NOWALL.filter(hit).sort(ord).concat(HIST.filter(hit).sort(ord)).sort((a, b) => inT(a) - inT(b)).slice(0, 12);
+      add('Stories', st.map(d => ['<span>' + esc(d.title) + '</span><em>' + (d.kind === 'issue' ? esc(d.date.slice(0, 4)) : esc(String(fmtDate(d)).slice(0, 14))) + '</em>', () => pickStory(d)])); }
+    lst.innerHTML = out.join('') || '<div class="h">No match</div>'; hi = Math.min(hi, Math.max(0, rows.length - 1)); mark(); }
+  const mark = () => lst.querySelectorAll('button').forEach((b, i) => { b.classList.toggle('on', i === hi); if (i === hi) b.scrollIntoView({ block: 'nearest' }); });
+  const shut = () => { box.classList.remove('open'); srb.setAttribute('aria-expanded', 'false'); inp.blur(); };
+  srb.onclick = e => { e.stopPropagation(); if (e.target.closest('b')) { shut(); clearPlace(); return; }
+    const o = box.classList.toggle('open'); srb.setAttribute('aria-expanded', o); if (o) { inp.value = ''; hi = 0; draw(); inp.focus(); } else inp.blur(); };
+  inp.oninput = () => { hi = 0; draw(); };
+  inp.onkeydown = e => { if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); hi = Math.max(0, Math.min(rows.length - 1, hi + (e.key === 'ArrowDown' ? 1 : -1))); mark(); }
+    else if (e.key === 'Enter') { e.preventDefault(); if (rows[hi]) rows[hi](); } else if (e.key === 'Escape') shut(); e.stopPropagation(); };
+  lst.onclick = e => { const b = e.target.closest('button'); if (!b) return; e.stopPropagation(); rows[+b.dataset.i](); };
+  addEventListener('pointerdown', e => { if (!e.target.closest('#srch')) shut(); }, true);
+  addEventListener('keydown', e => { if (e.key === '/' && !/INPUT|TEXTAREA/.test(document.activeElement.tagName)) { e.preventDefault(); if (!box.classList.contains('open')) srb.click(); } });
+  // sits just right of the tab buttons
+  const m = $('#mode'), place = () => { const r = m.getBoundingClientRect(); box.style.left = Math.round(r.right + (innerWidth < 700 ? 6 : 8)) + 'px'; box.style.top = Math.round(r.top + (r.height - srb.offsetHeight) / 2) + 'px';
+    const k = $('#cat'), kr = k && getComputedStyle(k).display !== 'none' ? k.getBoundingClientRect() : null, x0 = r.right + 8; // never run under the Key/Layers buttons on phones
+    srb.style.maxWidth = (kr && kr.top < r.bottom && kr.left > x0 ? Math.max(40, kr.left - x0 - 6) : 220) + 'px';
+    $('#srp').style.left = Math.min(0, innerWidth - 8 - x0 - Math.min(280, innerWidth - 16)) + 'px'; };
+  new ResizeObserver(place).observe(m); m.addEventListener('click', () => setTimeout(place, 60));
+  // a tab switch that resets the view keeps the chosen town in view instead
+  let tabbing = false; m.addEventListener('click', () => { tabbing = true; setTimeout(() => tabbing = false, 0); }, true);
+  addEventListener('click', e => { if (tabbing && city && e.target.id === 'seal') { e.stopPropagation(); flyTo(city); } }, true); addEventListener('resize', place); setTimeout(place, 500); label(); place();
+})();

@@ -80,8 +80,19 @@ async function build() {
       mg.closePath(); mg.fillStyle = `hsl(${HUE[r.i % HUE.length]} 55% 58%)`; mg.fill('evenodd'); }
     return any ? mg.getImageData(0, 0, 256, 256).data : null; };
   const eraAt = y0 => { let e = null; for (const l of BASE) if (l.y <= y0) e = l; return e; };
+  // painted tiles are kept per era (computers: up to ~150 MB), so moving the dial back to an era already drawn only re-sends the
+  // picture; the loading screen draws every era for the opening view this way (Kevin 2026-12-11: all of it prepared while loading)
+  const memo = new Map(), MEMO = phone ? 0 : 600;
+  const tex0 = out => { const tex = new THREE.DataTexture(out, 256, 256, THREE.RGBAFormat); tex.colorSpace = THREE.SRGBColorSpace; tex.magFilter = THREE.LinearFilter;
+    tex.minFilter = THREE.LinearMipmapLinearFilter; tex.generateMipmaps = true; tex.anisotropy = 8; tex.needsUpdate = true; return tex; };
   const paint = async (key, z, x, y) => {
     const y0 = Y; if (y0 >= 2024) return null; // NAIP 2024: today's tile as it is
+    const mk = key + '|' + state(y0), hit = memo.get(mk);
+    if (hit) { memo.delete(mk); memo.set(mk, hit); return { tex: tex0(hit.out.slice()), dz: hit.dz }; } // the GPU copy drops its pixels once sent, so it gets a copy
+    const r = await paint1(key, z, x, y, y0); if (r && MEMO) { memo.set(mk, { out: r.out.slice(), dz: r.dz }); while (memo.size > MEMO) memo.delete(memo.keys().next().value); }
+    return r && { tex: tex0(r.out), dz: r.dz };
+  };
+  const paint1 = async (key, z, x, y, y0) => {
     const era = eraAt(y0), E = await tile(era, z, x, y), P = await tile(PRE, z, x, y);
     // a photo year's few uncovered spots (2010 covers 99.1%) show the photo before it, not the pre-colonial ground
     const bi = era ? BASE.indexOf(era) : -1, U = era && era.kind === 'colour' && bi > 0 && BASE[bi - 1].kind === 'colour' ? await tile(BASE[bi - 1], z, x, y) : null;
@@ -104,15 +115,13 @@ async function build() {
     const fill = (i0, st, n) => { let last = -1; for (let i = 0; i < n; i++) { const q = (i0 + i * st) * 4; if (out[q + 3] > 100) last = q; else if (last >= 0) { out[q] = out[last]; out[q + 1] = out[last + 1]; out[q + 2] = out[last + 2]; out[q + 3] = out[last + 3]; } }
       last = -1; for (let i = n - 1; i >= 0; i--) { const q = (i0 + i * st) * 4; if (out[q + 3] > 100) last = q; else if (last >= 0) { out[q] = out[last]; out[q + 1] = out[last + 1]; out[q + 2] = out[last + 2]; out[q + 3] = out[last + 3]; } } };
     for (let r = 0; r < 256; r++) fill(r * 256, 1, 256); for (let c = 0; c < 256; c++) fill(c, 256, 256);
-    const tex = new THREE.DataTexture(out, 256, 256, THREE.RGBAFormat); tex.colorSpace = THREE.SRGBColorSpace; tex.magFilter = THREE.LinearFilter;
-    tex.minFilter = THREE.LinearMipmapLinearFilter; tex.generateMipmaps = true; tex.anisotropy = 8; tex.needsUpdate = true;
     // pre-colonial heights where the ground is pre-colonial at this year
     const S = S0 / 2 ** z, dz = new Float32Array(NV * NV);
     if (y0 < 1940) for (let j = 0; j < NV; j++) for (let i = 0; i < NV; i++) {
       const e = X0 + x * S + i * S / (NV - 1) - meta.x0, n = meta.y1 - (Y1 - y * S - j * S / (NV - 1));
       if (y0 >= FIRSTMAP) { const cc2 = Math.min(cdW - 1, Math.max(0, Math.floor(e / W * cdW))), rr = Math.min(cdH - 1, Math.max(0, Math.floor(n / H * cdH))); if (CD[rr * cdW + cc2]) continue; }
       const c = Math.min(dzW - 1, Math.max(0, Math.round(e / meta.grid))), r = Math.min(dzH - 1, Math.max(0, Math.round(n / meta.grid))); dz[j * NV + i] = DZ[r * dzW + c]; }
-    return { tex, dz };
+    return { out, dz };
   };
   const set = await cc.makeTiles({ base: cc.topSet.base, maxLevel: DEEP, allow, paint, water: true, pic: null });
   if (!set) return null;
@@ -127,6 +136,9 @@ async function build() {
   addEventListener('cclayers', () => kick()); // the Towns switch turns the tribe borders on and off, the Ranchos switch the grants
   addEventListener('ccranchos', () => { publish(); kick(); });
   shown = state(Y); setYear(window.ccHistYear); addEventListener('histyear', e => setYear(e.detail));
+  // for the loading screen: one year at a time, at once (no dial throttle), and the years at which the ground changes
+  set.yearNow = y => { Y = y; kick(); };
+  set.stops = () => { const out = [], seen = new Set(); for (const y of [1700, grant0(), ...BASE.map(l => l.y), 1940, ...BASE.map(l => Math.max(l.y, 1940))]) { const k = state(y); if (!seen.has(k)) { seen.add(k); out.push(y); } } return out; };
   // today's bay water hidden for each History frame (the History pictures carry their own water), put back after
   const today = o => o.isMesh && o.material && o.material.transparent && o.material.opacity < 0.5;
   let hidden = [];
@@ -154,7 +166,10 @@ window.ccHistReady = async ms => { const t0 = performance.now();
   if (!hs && !loading && window.cc && window.cc.topSet) loading = build().then(r => (hs = r));
   if (loading) await Promise.race([loading, new Promise(r => setTimeout(r, ms))]);
   const z = hs; if (!z || want) return !!z; z.setActive(true); z.group.visible = false;
-  while (performance.now() - t0 < ms) { window.cc.camera.updateMatrixWorld(); z.update(); if (window.ccLoadPrep) window.ccLoadPrep('h', z.prog()); if (!z.busy()) break; await new Promise(r => setTimeout(r, 4)); } // hidden behind the coin, so it may run flat out
+  // every era the dial can show, drawn for this view (each era's pictures downloaded and painted), then back to the opening year
+  const ys = z.stops ? z.stops() : [1700], all = [...ys.slice(1), ys[0]];
+  for (let i = 0; i < all.length; i++) { if (z.yearNow) z.yearNow(all[i]); const t1 = performance.now();
+    while (performance.now() - t1 < ms) { window.cc.camera.updateMatrixWorld(); z.update(); if (window.ccLoadPrep) window.ccLoadPrep('h', (i + z.prog()) / all.length); if (!z.busy()) break; await new Promise(r => setTimeout(r, 4)); } } // hidden behind the coin, so it may run flat out
   // its drawing program (the History ground's own shader, with the water) is compiled now too, behind the coin: done on the
   // first History frame instead, it held that frame up for a long moment after the click (Kevin 2026-12-11)
   { const r = window.cc.renderer, g = z.group, v = g.visible, mv = g.children.map(m => m.visible); g.visible = true; for (const m of g.children) m.visible = true;

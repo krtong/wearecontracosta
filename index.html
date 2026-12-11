@@ -94,19 +94,24 @@ const bar = document.getElementById('loadbar');
 // sliver and the building steps fill the bar. Inside a step the bar moves with real counts: bytes received (against
 // sizes.json, make_sizes.py) or map pieces built; a step with no count inside it moves the bar when it finishes. The bar never
 // moves backward and reaches 100% only when everything is ready and the coin is told to fly.
+const LOCAL0 = /^(localhost|127\.|\[::1\])/.test(location.hostname);
 let shown = 0; const LD = { it: new Map(), on: true, g: {} }; window.ccLoading = true;
+// map picture pieces are kept on the device between visits (sw.js)
+if ('serviceWorker' in navigator && !LOCAL0) navigator.serviceWorker.register('sw.js').catch(() => { });
 const SIZES = await fetch('sizes.json', { cache: 'no-cache' }).then(r => r.json()).catch(() => ({}));
 const BASE = new URL('.', location.href).href;
 const keyOf = u => { try { const h = new URL(u, location.href).href.split(/[?#]/)[0]; return h.startsWith(BASE) ? h.slice(BASE.length) : null; } catch (e) { return null; } };
-const STEPS = { files: 2, model: 1, photo: 1, late: .5, tabs: 2, tiles: 1.5, hist: 2.5, wx: 2 }; // seconds: a first visit's guess, replaced by measured times
+const STEPS = { files: 2, model: 1, photo: 1, late: .5, tabs: 2, deep: 30, tiles: 1.5, hist: 2.5, wx: 2 }; // seconds: a first visit's guess, replaced by measured times
 let STW = STEPS; try { const m = JSON.parse(localStorage.getItem('cc-loadt')); if (m && typeof m.files === 'number') STW = { ...STEPS, ...m }; } catch (e) { }
-const SF = {}, SD = {}, LT0 = performance.now();
+const SF = {}, SD = {}, LT0 = performance.now(); let DEEPF = 1; const DEEP0 = STW.deep;
 const show = () => { let a = 0, t = 0; for (const k in STW) { t += STW[k]; a += STW[k] * (SF[k] || 0); }
   shown = Math.max(shown, Math.min(99.5, a / t * 100)); bar.style.width = shown + '%'; window.coinBar && window.coinBar(shown); };
 const step = (k, f) => { if (SD[k]) return; SF[k] = Math.max(SF[k] || 0, Math.min(1, f)); if (SF[k] >= 1) SD[k] = performance.now(); show(); };
 // at the hand-off: each step's time = from the step finished before it to its own finish; averaged with last visit's
 const saveSteps = () => { const ks = Object.keys(SD).sort((a, b) => SD[a] - SD[b]); let prev = LT0; const m = { ...STW };
-  for (const k of ks) { const d = Math.max(.05, (SD[k] - prev) / 1000); m[k] = STW === STEPS ? d : (STW[k] + d) / 2; prev = SD[k]; }
+  for (const k of ks) { let d = Math.max(.05, (SD[k] - prev) / 1000); prev = SD[k];
+    if (k === 'deep') { m.deep = DEEPF < .2 ? DEEP0 : STW === STEPS ? d / DEEPF : (DEEP0 + d / DEEPF) / 2; continue; } /* kept as the time a whole download takes */
+    m[k] = STW === STEPS ? d : (STW[k] + d) / 2; }
   try { localStorage.setItem('cc-loadt', JSON.stringify(m)); } catch (e) { } };
 // bytes: each planned file belongs to a step; the step's share filled = its bytes received / its bytes expected
 const grp = k => LD.g[k] || (LD.g[k] = { exp: 0, got: 0 });
@@ -156,17 +161,43 @@ const flip = async im => createImageBitmap(im, { imageOrientation: 'flipY', colo
 // so a visitor who only reads the News map never spends their data on them
 // Kevin 2026-12-11: everything is loaded during the loading screen, on every device, and nothing downloads after it: every
 // tab's data (History's top layer, the town maps, the region relief, the calendar, the place and precinct lines of every election)
-const WARM = ['news.json', 'categories.json', 'bridge3d.json', 'bridges3d.json', 'news.js', 'calendar.js', 'bounds.js', 'hist_ground.js', 'hist/catalog.json', 'region_tin.json', 'calendar.json', 'culture.json', 'culture.js', 'hist_towns.json', 'bounds/places.json', 'bounds/precincts.json', 'weather.js', 'astronomy.min.js', 'moon.jpg', 'lite/height.png']; // History's map atlases for the opening view are fetched by hist_ground.js (ccHistReady) behind the coin
+const WARM = ['news.json', 'categories.json', 'bridge3d.json', 'bridges3d.json', 'news.js', 'calendar.js', 'bounds.js', 'hist_ground.js', 'hist/catalog.json', 'region_tin.json', 'calendar.json', 'culture.json', 'culture.js', 'hist_towns.json', 'bounds/places.json', 'bounds/precincts.json', 'weather.js', 'astronomy.min.js', 'moon.jpg', 'lite/height.png',
+  ...Object.keys(SIZES).filter(k => /^hist\/a_[0-4]_/.test(k)), ...Object.keys(SIZES).filter(k => /^tpk_naip\/[hp]_3_\d+_\d+_[45]\.webp$/.test(k))]; /* and today's photo map at the two next sharper levels and every History era down to level 4 */ // History's map atlases for the opening view are fetched by hist_ground.js (ccHistReady) behind the coin
 // the plan: everything the loading screen fetches, listed at the start so the bar's total is known from the first byte
 for (const k of [P + 'meta.json', P + 'ringz.json', PHONE ? P + 'mask.png' : 'mask.png', 'zone.png', 'strat.png', 'lut.json', P + 's120.png', PHONE ? P + 'water.png' : 'water.png', P + 'wc120.png']) want(k, 'files');
 for (const k of ['tpk_naip/manifest.json', ...Object.keys(SIZES).filter(k => /^tpk_naip\/[hp]_t_[0-3]\.webp$/.test(k))]) want(k, 'photo');
 for (const k of [P + 'shade' + (PHONE ? '_2k' : '') + '.jpg', P + 'g120.png']) want(k, 'late');
 for (const k of [...WARM, ...Object.keys(SIZES).filter(k => /^bounds\/prec_/.test(k))]) want(k, 'tabs');
+// Kevin 2026-12-11: the sharper map pieces too, so zooming in or the camera flying low never shows a blurry map waiting to
+// sharpen: every level of today's photo map and of every History era, on every device, kept on the device (sw.js cache) so a
+// repeat visit only checks they are there. A device short on storage stops one level before the sharpest (0.6 m photo, 5 m old maps).
+const DEEP = Object.keys(SIZES).filter(k => /^(tpk_naip\/[hp]_3_\d+_\d+_[67]|hist\/a_[56]_)/.test(k) && k.endsWith('.webp'));
+for (const k of DEEP) want(k, 'deep');
 // only into the browser's cache, four at a time: each file is read and let go, nothing is decoded or kept in memory
 let mapGo; const mapIn = new Promise(r => { mapGo = r; });   // the map's own pictures go first; this waits for them
-const warm = (async () => { await mapIn; const q = WARM.slice(); await Promise.all([0, 1, 2, 3].map(async () => { while (q.length) { const u = q.shift();
-  try { const r = await fetch(u, { priority: 'low' });
+let HV = null; const warm = (async () => { await mapIn; const q = WARM.slice(); await Promise.all([0, 1, 2, 3].map(async () => { while (q.length) { const u = q.shift();
+  try { let w = u; if (u.startsWith('hist/a_')) { HV = HV || fetch('hist/catalog.json', { cache: 'no-cache' }).then(r => r.json()).then(c => c.v).catch(() => 0); const v = await HV; if (v) w += '?v=' + v; } // as hist_ground.js asks for them
+    const r = await fetch(w, { priority: 'low' });
     if (u === 'bounds/precincts.json') { const j = await r.json(); for (const x of j.sets || []) q.push('bounds/' + x.f); } else await r.arrayBuffer(); } catch (e) { } } })); })();
+const TC = 'cc-tiles-v1', TILE_SW = !LOCAL0 && 'serviceWorker' in navigator;
+const deep = (async () => { await warm; if (!window.caches) { for (const k of DEEP) fin(want(k)); return; }
+  let q = DEEP.slice(); const fine = k => /^(tpk_naip\/[hp]_3_\d+_\d+_7|hist\/a_6_)/.test(k);
+  let room = Infinity; try { const e = await navigator.storage.estimate(); room = (e.quota || 0) - (e.usage || 0); } catch (e) { }
+  const need = q.reduce((a, k) => a + (SIZES[k] || 0), 0);
+  if (room < need * 1.2) { for (const k of q) if (fine(k)) fin(want(k)); q = q.filter(k => !fine(k)); }
+  if (TILE_SW) await Promise.race([navigator.serviceWorker.ready, new Promise(r => setTimeout(r, 3000))]);
+  const c = await caches.open(TC);
+  /* what an earlier visit already left on the device: only the rest is downloaded, and the bar's share for this step shrinks to it */
+  const v0 = q.some(k => k.startsWith('hist/')) ? (HV = HV || fetch('hist/catalog.json', { cache: 'no-cache' }).then(r => r.json()).then(c => c.v).catch(() => 0), await HV) : 0;
+  const url = k => k.startsWith('hist/') && v0 ? k + '?v=' + v0 : k;
+  const have = await Promise.all(q.map(k => c.match(url(k)).then(r => !!r).catch(() => false)));
+  for (let i = 0; i < q.length; i++) if (have[i]) fin(want(q[i]));
+  const all = q.reduce((a, k) => a + (SIZES[k] || 0), 0); q = q.filter((k, i) => !have[i]);
+  DEEPF = all ? q.reduce((a, k) => a + (SIZES[k] || 0), 0) / all : 0; STW.deep = Math.max(.05, DEEP0 * DEEPF); show();
+  await Promise.all([0, 1, 2, 3, 4, 5].map(async () => { while (q.length) { const k = q.shift();
+    try { const w = url(k);
+      const r = await fetch(w, { priority: 'low' }); if (!r.ok) continue;
+      if (navigator.serviceWorker && navigator.serviceWorker.controller) await r.arrayBuffer(); else await c.put(w, r); } catch (e) { fin(want(k)); } } })); })(); /* sw.js stores what passes through it */
 const [maskF, wallF] = await Promise.all([flip(maskIm), flip(wallIm)]);
 
 const { cols, rows, grid: G, zmax, zmin } = meta;
@@ -575,7 +606,7 @@ const barTimer = setTimeout(() => { if (!window.coinReady) document.getElementBy
 // 2 s limit for the tabs' data)
 // every wait here has a time limit, so the map always arrives even if a download or the coin stalls (a reload once hung for minutes)
 const cap = (p, ms) => Promise.race([p, new Promise(r => setTimeout(r, ms))]);
-await cap(lateLoad(), 15000); step('late', 1); mapGo(); await cap(warm, 60000); step('tabs', 1); // all of it (a stalled download gives up after a minute)
+await cap(lateLoad(), 15000); step('late', 1); mapGo(); await cap(warm, 60000); step('tabs', 1); await cap(deep, 240000); step('deep', 1); /* the sharp map pieces: on a slow line the intro gives up waiting after 4 minutes and they finish behind the map */ // all of it (a stalled download gives up after a minute)
 // on a slow device the coin may still be starting: give it a few seconds, so the loading screen always ends with the coin
 if (!LIGHT) await Promise.race([new Promise(r => { const f = () => window.coinReady ? r() : setTimeout(f, 100); f(); }), new Promise(r => setTimeout(r, 8000))]);
 // once everything is ready the bar fills, shows full a moment (1.4 s, then .8 s fade) and is removed, so it can never show again;

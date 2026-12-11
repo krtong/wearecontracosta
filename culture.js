@@ -1,7 +1,7 @@
-// Culture tab: events, arts, music, food, trails and parks on the 3D county map, each with its source.
-// Data: culture.json, built by cutout/culture/build_culture.py from items.json (sourced items) + OpenStreetMap park outlines and trail lines.
-// The bar is a day dial: today to eight weeks out. Dated events sit on it as dots; the map shows what is on around the chosen day,
-// farmers' markets open that day, and the places that are always there (parks, trails, museums, theatres, venues).
+// Culture tab: festivals, parades, theater, art exhibits, Native and Indigenous displays and music on the 3D county map, each with its source.
+// Data: culture.json, built by cutout/culture/build_culture.py from items.json (sourced items).
+// The bar is a day dial: the past year to about eight months out. Dated events sit on it as dots; the map shows what is on around the chosen day,
+// and the places that are always there (museums, theatres, venues, the Summit Museum's Native history panels).
 // Registers with news.js's tab API (window.ccTabs). Scene: x = UTM10 E - centre, z = centre - N, metres at 1:1.
 const css = document.createElement('style'); css.textContent = `
 #culcard { position: fixed; right: 12px; top: 12px; width: 310px; max-height: calc(100% - 110px); overflow: auto; z-index: 20; display: none;
@@ -17,7 +17,8 @@ const css = document.createElement('style'); css.textContent = `
 #culcard #cux { position: absolute; right: 8px; top: 6px; background: none; border: 0; color: #9aa3ad; font-size: 18px; padding: 0 6px; cursor: pointer; }
 #cultrack { position: absolute; inset: 0; cursor: pointer; touch-action: none; user-select: none; font: 11px system-ui, -apple-system, Segoe UI, sans-serif; color: #9aa3ad; }
 #cultrack .rail { position: absolute; left: 0; right: 0; top: 30px; height: 2px; background: rgba(255,255,255,.14); }
-#cultrack .we { position: absolute; top: 14px; height: 32px; background: rgba(255,255,255,.035); border-radius: 3px; pointer-events: none; }
+#cultrack .mt { position: absolute; top: 24px; width: 1px; height: 12px; background: rgba(255,255,255,.16); pointer-events: none; }
+#cultrack .ev.past { opacity: .5; } #cultrack .ev.past.on { opacity: 1; }
 #cultrack .t { position: absolute; top: 40px; transform: translateX(-50%); white-space: nowrap; pointer-events: none; }
 #cultrack .ev { position: absolute; width: 7px; height: 7px; margin: -3.5px 0 0 -3.5px; border-radius: 50%; z-index: 1; }
 #cultrack .ev::after { content: ''; position: absolute; inset: -5px; border-radius: 50%; }
@@ -27,7 +28,7 @@ const css = document.createElement('style'); css.textContent = `
 #culkey { position: absolute; right: 0; top: 50%; transform: translateY(-50%); z-index: 3; }
 #culkey > button { display: flex; align-items: center; gap: 6px; background: rgba(255,255,255,.06); color: #eef0f2; border: 1px solid rgba(255,255,255,.14); border-radius: 9px; padding: 5px 9px; font: 12.5px system-ui, -apple-system, Segoe UI, sans-serif; cursor: pointer; white-space: nowrap; }
 #culkey .sw { width: 10px; height: 10px; border-radius: 50%; display: inline-block; flex: none; }
-#culkey .sw.all { background: conic-gradient(#ff8a65, #c792ea, #4fc3f7, #ffd166, #7bd88f, #ff8a65); }
+#culkey .sw.all { background: conic-gradient(#ff8a65, #f06292, #c792ea, #80cbc4, #e6b86a, #4fc3f7, #ffd166, #7bd88f, #ff8a65); }
 #culkm { display: none; position: absolute; right: 0; bottom: calc(100% + 10px); min-width: 210px; background: rgba(14,16,20,.94); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); border: 1px solid rgba(255,255,255,.14); border-radius: 11px; padding: 5px; }
 #culkey.open #culkm { display: block; }
 #culkm button { display: flex; align-items: center; gap: 9px; width: 100%; background: none; border: 0; color: #eef0f2; font: 12.5px system-ui, -apple-system, Segoe UI, sans-serif; padding: 6px 8px; border-radius: 7px; cursor: pointer; text-align: left; }
@@ -36,7 +37,7 @@ const css = document.createElement('style'); css.textContent = `
   #culcard { left: 6px; right: 6px; width: auto; top: auto; bottom: calc(52px + env(safe-area-inset-bottom)); max-height: 34%; padding: 7px 10px 6px; border-radius: 11px; font-size: 11px; line-height: 1.38; }
   #culcard .k { font-size: 8.5px; } #culcard h2 { font-size: 12px; margin: 1px 22px 1px 0; } #culcard .m { font-size: 10px; margin-bottom: 3px; } #culcard p { margin-bottom: 4px; }
   #culcard a { font-size: 9.5px; } #culcard #cux { font-size: 16px; right: 3px; top: 2px; }
-  #cultrack { font-size: 8.5px; } #cultrack .rail { top: 18px; } #cultrack .t { top: 25px; } #cultrack .we { top: 6px; height: 24px; }
+  #cultrack { font-size: 8.5px; } #cultrack .rail { top: 18px; } #cultrack .t { top: 25px; } #cultrack .mt { top: 13px; height: 10px; }
   #cultrack .ev { width: 6px; height: 6px; margin: -3px 0 0 -3px; } #cultrack .ev::after { inset: -7px; } #cultrack .hd { top: 6px; height: 26px; } #cultrack .lb { top: -12px; }
   #culkey { position: fixed; right: 8px; top: calc(8px + env(safe-area-inset-top)); transform: none; } #culkey > button { font-size: 10px; padding: 4px 8px; border-radius: 7px; background: rgba(14,16,20,.78); }
   #culkm { bottom: auto; top: calc(100% + 6px); } #culkm button { font-size: 11px; padding: 5px 7px; }
@@ -50,12 +51,12 @@ const load = () => loading || (loading = fetch('culture.json').then(r => r.json(
   KINDS = d.kinds; for (const [k, l, c] of KINDS) { KC[k] = c; KL[k] = l; } IT = d.items; hImg.src = 'lite/height.png'; }));
 const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'], DOW = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const PHONE = matchMedia('(pointer: coarse)').matches && Math.min(screen.width, screen.height) < 900, LW = PHONE ? .6 : 1;
-const DAYS = 56, DAYMS = 864e5;
+const D0 = -365, D1 = 240, DAYS = D1 - D0, WIN = 30, DAYMS = 864e5;
 const iso = d => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
 const day0 = (() => { const d = new Date(); d.setHours(12, 0, 0, 0); return d; })();
 const dayAt = i => new Date(day0.getTime() + i * DAYMS);
 const idxOf = s => Math.round((new Date(s + 'T12:00:00') - day0) / DAYMS);
-const fmtLong = s => { const d = new Date(s + 'T12:00:00'); return DOW[d.getDay()] + ', ' + MON[d.getMonth()] + ' ' + d.getDate(); };
+const fmtLong = s => { const d = new Date(s + 'T12:00:00'); return DOW[d.getDay()] + ', ' + MON[d.getMonth()] + ' ' + d.getDate() + (d.getFullYear() !== day0.getFullYear() ? ', ' + d.getFullYear() : ''); };
 
 // ground height from the page's 60 m height picture (same as news.js / calendar.js)
 let hgt = null; const hImg = new Image();
@@ -72,8 +73,8 @@ let selDay = 0, kind = '', sel = null;
 const dateIdx = e => e._di || (e._di = (e.dates || []).map(idxOf));
 const onDay = (e, i) => { if (e.dates) return dateIdx(e).includes(i);
   if (e.dow) { const d = dayAt(i), m = d.getMonth() + 1; return e.dow.includes(d.getDay()) && (!e.months || (m >= e.months[0] && m <= e.months[1])); } return true; };
-const shown = e => (!kind || e.kind === kind) && (!e.dates || dateIdx(e).some(i => i >= selDay && i < selDay + 7) || e === sel);
-const bright = e => !e.dates && !e.dow ? true : onDay(e, selDay);
+const shown = e => (!kind || e.kind === kind) && (!e.dates || dateIdx(e).some(i => i >= selDay && i < selDay + WIN) || e === sel);
+const bright = e => !e.dates && !e.dow ? true : e.dates ? dateIdx(e).some(i => i >= selDay && i < selDay + 7) : onDay(e, selDay);
 
 // ---- card
 const card = document.createElement('div'); card.id = 'culcard'; document.body.append(card);
@@ -89,29 +90,33 @@ function show() {
     `<p>${esc(e.sum)}</p><a href="${esc(e.src)}" target="_blank" rel="noopener">${esc(e.srcn)}</a>`;
   card.classList.add('show'); $('#cux').onclick = () => { sel = null; show(); lastKey = ''; drawTrack(); };
 }
-function select(e, fly = true) { sel = e; if (e.dates && !onDay(e, selDay)) { const n = dateIdx(e).find(i => i >= 0); if (n != null) selDay = n; } show(); lastKey = ''; drawTrack(); if (fly) flyItem(e); }
+function select(e, fly = true) { sel = e; if (e.dates && !onDay(e, selDay)) { const di = dateIdx(e), n = di.find(i => i >= 0) ?? di[0]; if (n != null) selDay = Math.max(D0, Math.min(D1 - 1, n)); } show(); lastKey = ''; drawTrack(); if (fly) flyItem(e); }
 
-// ---- the bar: a dial of days, today to eight weeks out
+// ---- the bar: a dial of days, the past year to about eight months out
 let slotEl = null, keyEl = null;
-const fx = i => (i + .5) / DAYS;
+const fx = i => (i - D0 + .5) / DAYS;
 function drawTrack() {
-  if (!slotEl) return; const narrow = slotEl.clientWidth < 330; let h = '<div class="rail"></div>';
-  for (let i = 0; i < DAYS; i++) { const d = dayAt(i); if (d.getDay() === 6) h += `<div class="we" style="left:${i / DAYS * 100}%;width:${Math.min(2, DAYS - i) / DAYS * 100}%"></div>`;
-    if (d.getDay() === 1 && (!narrow || ((i / 7) | 0) % 2 === 0)) h += `<div class="t" style="left:${fx(i) * 100}%">${MON[d.getMonth()]} ${d.getDate()}</div>`; }
-  const small = PHONE || innerWidth <= 700, top = small ? 19 : 31, room = small ? 15 : 22, cnt = {}, lanes = {};
-  for (const e of IT) if (e.dates && (!kind || e.kind === kind)) for (const i of dateIdx(e)) cnt[i] = (cnt[i] || 0) + 1;
+  if (!slotEl) return; let h = '<div class="rail"></div>';
+  const small = PHONE || innerWidth <= 700, top = small ? 19 : 31, room = small ? 15 : 22, wpx = slotEl.clientWidth || 600, every = wpx < 330 ? 3 : wpx < 640 ? 2 : 1;
+  for (let i = D0; i < D1; i++) { const d = dayAt(i); if (d.getDate() !== 1) continue; h += `<div class="mt" style="left:${fx(i) * 100}%"></div>`;
+    if (d.getMonth() % every === 0) h += `<div class="t" style="left:${fx(i) * 100}%">${d.getMonth() === 0 ? d.getFullYear() : MON[d.getMonth()]}</div>`; }
+  // one dot per run of dates (a show's run of nights is one dot at its opening); dots that would touch stack into lanes
+  const bin = i => Math.round(fx(i) * wpx / 8), runs = [], cnt = {}, lanes = {};
+  for (const e of IT) { if (!e.dates || (kind && e.kind !== kind)) continue; let prev = -1e9;
+    for (const i of dateIdx(e)) { if (i < D0 || i >= D1) continue; if (i - prev > 3) { runs.push([e, i]); const b = bin(i); cnt[b] = (cnt[b] || 0) + 1; } prev = i; } }
   slotEl.innerHTML = h; const dots = [];
-  for (const e of IT) { if (!e.dates || (kind && e.kind !== kind)) continue;
-    for (const i of dateIdx(e)) { if (i < 0 || i >= DAYS) continue; const n = lanes[i] = (lanes[i] || 0) + 1;
-      const lane = n === 1 ? 0 : (n % 2 ? 1 : -1) * Math.ceil((n - 1) / 2), gap = Math.min(small ? 6 : 8, room / Math.max(1, Math.ceil((cnt[i] - 1) / 2)));
-      const el = document.createElement('div'); el.className = 'ev' + (e === sel ? ' on' : ''); el.style.cssText = `left:${fx(i) * 100}%;top:${top + lane * gap}px;background:${KC[e.kind]}`; el.title = e.name; el._e = e; el._i = i; dots.push(el); } }
+  // a crowded day (the Fourth of July) packs into a few columns of up to `rows` dots instead of one tall stack
+  const gap = small ? 6 : 8, rows = 2 * Math.floor(room / gap) + 1;
+  for (const [e, i] of runs) { const b = bin(i), n = (lanes[b] = (lanes[b] || 0) + 1) - 1, cols = Math.ceil(cnt[b] / rows), per = Math.ceil(cnt[b] / cols);
+    const c = Math.floor(n / per), k = n % per, lane = k === 0 ? 0 : (k % 2 ? 1 : -1) * Math.ceil(k / 2), dx = (c - (cols - 1) / 2) * gap;
+    const el = document.createElement('div'); el.className = 'ev' + (i < 0 ? ' past' : '') + (e === sel ? ' on' : ''); el.style.cssText = `left:calc(${fx(i) * 100}% + ${dx}px);top:${top + lane * gap}px;background:${KC[e.kind]}`; el.title = e.name; el._e = e; el._i = i; dots.push(el); }
   slotEl.append(...dots);
   const hd = document.createElement('div'); hd.className = 'hd'; hd.style.left = fx(selDay) * 100 + '%'; hd.innerHTML = `<div class="lb">${selDay === 0 ? 'Today' : fmtLong(iso(dayAt(selDay)))}</div>`; slotEl.append(hd);
   if (keyEl && innerWidth > 700) slotEl.append(keyEl); else if (keyEl && keyEl.parentNode !== document.body) document.body.append(keyEl);
 }
 function mountTrack(slot) {
   slotEl = document.createElement('div'); slotEl.id = 'cultrack'; slot.append(slotEl); mountKey();
-  let drag = false; const at = e => { const r = slotEl.getBoundingClientRect(); return Math.max(0, Math.min(DAYS - 1, Math.floor((e.clientX - r.left) / r.width * DAYS))); };
+  let drag = false; const at = e => { const r = slotEl.getBoundingClientRect(); return Math.max(D0, Math.min(D1 - 1, D0 + Math.floor((e.clientX - r.left) / r.width * DAYS))); };
   slotEl.addEventListener('pointerdown', e => { if (e.target.closest('#culkey')) return; const dot = e.target.closest('.ev');
     if (dot) { e.stopPropagation(); selDay = dot._i; select(dot._e); return; }
     drag = true; slotEl.setPointerCapture(e.pointerId); const i = at(e); if (i !== selDay) { selDay = i; if (sel && sel.dates && !onDay(sel, i)) { sel = null; show(); } lastKey = ''; drawTrack(); } });

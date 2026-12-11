@@ -156,7 +156,7 @@ const flip = async im => createImageBitmap(im, { imageOrientation: 'flipY', colo
 // so a visitor who only reads the News map never spends their data on them
 // Kevin 2026-12-11: everything is loaded during the loading screen, on every device, and nothing downloads after it: every
 // tab's data (History's top layer, the town maps, the region relief, the calendar, the place and precinct lines of every election)
-const WARM = ['news.json', 'categories.json', 'bridge3d.json', 'bridges3d.json', 'news.js', 'calendar.js', 'bounds.js', 'hist_ground.js', 'hist/catalog.json', 'region_tin.json', 'calendar.json', 'hist/p_top.json', 'hist_towns.json', 'bounds/places.json', 'bounds/precincts.json']; // p_top gets the catalog's ?v= below, as hist_ground.js asks for it
+const WARM = ['news.json', 'categories.json', 'bridge3d.json', 'bridges3d.json', 'news.js', 'calendar.js', 'bounds.js', 'hist_ground.js', 'hist/catalog.json', 'region_tin.json', 'calendar.json', 'hist_towns.json', 'bounds/places.json', 'bounds/precincts.json']; // History's map atlases for the opening view are fetched by hist_ground.js (ccHistReady) behind the coin
 // the plan: everything the loading screen fetches, listed at the start so the bar's total is known from the first byte
 for (const k of [P + 'meta.json', P + 'ringz.json', PHONE ? P + 'mask.png' : 'mask.png', 'zone.png', 'strat.png', 'lut.json', P + 's120.png', PHONE ? P + 'water.png' : 'water.png', P + 'wc120.png']) want(k, 'files');
 for (const k of ['tpk_naip/manifest.json', ...Object.keys(SIZES).filter(k => /^tpk_naip\/[hp]_t_[0-3]\.webp$/.test(k))]) want(k, 'photo');
@@ -165,7 +165,7 @@ for (const k of [...WARM, ...Object.keys(SIZES).filter(k => /^bounds\/prec_/.tes
 // only into the browser's cache, four at a time: each file is read and let go, nothing is decoded or kept in memory
 let mapGo; const mapIn = new Promise(r => { mapGo = r; });   // the map's own pictures go first; this waits for them
 const warm = (async () => { await mapIn; const q = WARM.slice(); await Promise.all([0, 1, 2, 3].map(async () => { while (q.length) { const u = q.shift();
-  try { let w = u; if (u === 'hist/p_top.json') { const c = await fetch('hist/catalog.json').then(r => r.json()).catch(() => ({})); if (c.v) w += '?v=' + c.v; } const r = await fetch(w, { priority: 'low' });
+  try { const r = await fetch(u, { priority: 'low' });
     if (u === 'bounds/precincts.json') { const j = await r.json(); for (const x of j.sets || []) q.push('bounds/' + x.f); } else await r.arrayBuffer(); } catch (e) { } } })); })();
 const [maskF, wallF] = await Promise.all([flip(maskIm), flip(wallIm)]);
 

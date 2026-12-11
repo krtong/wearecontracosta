@@ -79,6 +79,8 @@ async function build() {
   const paint = async (key, z, x, y) => {
     const y0 = Y; if (y0 >= 2024) return null; // NAIP 2024: today's tile as it is
     const era = eraAt(y0), E = await tile(era, z, x, y), P = await tile(PRE, z, x, y);
+    // a photo year's few uncovered spots (2010 covers 99.1%) show the photo before it, not the pre-colonial ground
+    const bi = era ? BASE.indexOf(era) : -1, U = era && era.kind === 'colour' && bi > 0 && BASE[bi - 1].kind === 'colour' ? await tile(BASE[bi - 1], z, x, y) : null;
     // the era map over the pre-colonial ground (its alpha = water code); the old printed sheets leave the bay as blank paper:
     // there the pre-colonial bay water shows (Kevin 2026-12-10: a pale tan band where the bay should be)
     const out = new Uint8Array(256 * 256 * 4), lm = tribeMask(z, x, y, y0), rt = E ? null : ranchoTint(z, x, y, y0), sheet = era && era.kind === 'era' && era.y < 1950;
@@ -86,6 +88,7 @@ async function build() {
       for (let c = 0; c < 256; c++) { const k = (r * 256 + c) * 4, q = (o + c) * 4;
         let R = 0, G = 0, B = 0, A = 0;
         if (P) { R = P[k]; G = P[k + 1]; B = P[k + 2]; A = P[k + 3]; }
+        if (U) { const a = U[k + 3] / 255; R = R * (1 - a) + U[k] * a; G = G * (1 - a) + U[k + 1] * a; B = B * (1 - a) + U[k + 2] * a; A = A * (1 - a) + 255 * a; }
         if (E) { let a = E[k + 3] / 255; if (sheet && P) a *= Math.min(1, Math.max(0, (P[k + 3] - 150) / 41));
           R = R * (1 - a) + E[k] * a; G = G * (1 - a) + E[k + 1] * a; B = B * (1 - a) + E[k + 2] * a; A = A * (1 - a) + 255 * a; }
         if (rt && rt[k + 3]) { const t = rt[k + 3] / 255 * .30; R = R * (1 - t) + rt[k] * t; G = G * (1 - t) + rt[k + 1] * t; B = B * (1 - t) + rt[k + 2] * t; }

@@ -197,7 +197,7 @@ const deep = (async () => { await warm; if (!window.caches) { for (const k of DE
   await Promise.all([0, 1, 2, 3, 4, 5].map(async () => { while (q.length) { const k = q.shift();
     try { const w = url(k);
       const r = await fetch(w, { priority: 'low' }); if (!r.ok) continue;
-      if (navigator.serviceWorker && navigator.serviceWorker.controller) await r.arrayBuffer(); else await c.put(w, r); } catch (e) { fin(want(k)); } } })); })(); /* sw.js stores what passes through it */
+      if (navigator.serviceWorker && navigator.serviceWorker.controller) await r.arrayBuffer(); else await c.put(w, r); } catch (e) { fin(want(k)); } } })); })().catch(() => { for (const k of DEEP) fin(want(k)); }); /* sw.js stores what passes through it; if the device's storage can't be opened, the intro goes on without */
 const [maskF, wallF] = await Promise.all([flip(maskIm), flip(wallIm)]);
 
 const { cols, rows, grid: G, zmax, zmin } = meta;

@@ -289,7 +289,7 @@ let lastF = 0; (function loop(t) { requestAnimationFrame(loop); if (!active) ret
 let refreshing = false;
 setInterval(async () => { if (!active || refreshing || document.hidden) return; refreshing = true;
   try { await getObs(); const end = Math.floor(Date.now() / STEP) * STEP, want = []; for (let t = end - 3 * STEP; t <= end; t += STEP) if (!sat.has(t) || !rad.has(t)) want.push(t);
-    await getFrames(want); for (const m of [sat, rad]) for (const t of [...m.keys()]) if (t < Date.now() - SPAN - STEP) m.delete(t); if (Date.now() - T < 12e5) T = Date.now(); apply(); } catch (e) { } refreshing = false; }, STEP);
+    await getFrames(want); for (const m of [sat, rad]) for (const t of [...m.keys()]) if (t < Date.now() - SPAN - STEP) m.delete(t); if (Date.now() - T < 12e5) T = Date.now(); if (active) apply(); } catch (e) { } refreshing = false; }, STEP);
 
 // ---- prepared during the loading screen: data, pictures, light and shaders, so the tab opens ready
 let ready = null;
@@ -299,7 +299,7 @@ window.ccWxReady = () => ready || (ready = (async () => { prep(.02);
   // build everything once, hidden behind the coin, so the first click shows it at once
   const was = wx.on.value; wx.on.value = 1; apply(); for (const o of [sky, clouds, rain]) o.visible = true;
   try { renderer.compile(scene, camera); } catch (e) { }
-  for (const o of [sky, clouds, rain]) o.visible = false; wx.on.value = was; restore(); prep(1); })());
+  if (!active) { for (const o of [sky, clouds, rain]) o.visible = false; wx.on.value = was; restore(); } prep(1); })());
 
 function restore() { lights.hemi.intensity = keep.hemiI; lights.hemi.color.copy(keep.hemiC); lights.hemi.groundColor.copy(keep.hemiG); lights.sun.intensity = keep.sunI;
   lights.sun.color.copy(keep.sunC); lights.sun.position.copy(keep.sunP); lights.fill.intensity = keep.fillI; wallU.wxK.value = 1; wallU.wxC.value.set(1, 1, 1);
@@ -317,7 +317,7 @@ function faceLight() { if (LIGHT || !sk) return; const L = sk.sAlt > -.3 ? sv : 
 addEventListener('pointerdown', () => { anim = null; }, true);
 (function spin() { requestAnimationFrame(spin); if (anim) anim(); })();
 const tab = { id: 'weather', label: 'Weather',
-  enter(slot) { active = true; document.body.classList.add('wxsky'); wx.on.value = 1; for (const o of [sky, clouds, rain]) o.visible = true; if (Date.now() - T < 12e5) T = Date.now(); mountTrack(slot); apply(); faceLight(); },
+  enter(slot) { active = true; document.body.classList.add('wxsky'); wx.on.value = 1; for (const o of [sky, clouds, rain]) o.visible = true; T = Date.now(); mountTrack(slot); apply(); faceLight(); },
   leave() { active = false; wx.on.value = 0; for (const o of [sky, clouds, rain]) o.visible = false; slotEl = null; restore(); setTimeout(() => document.body.classList.remove('wxsky'), 1300); cc.kick(3); } };
 if (window.ccTabs) window.ccTabs.add(tab); else addEventListener('cctabs-ready', () => window.ccTabs.add(tab), { once: true });
 window.ccWx = { get T() { return T; }, set T(v) { T = v; apply(); }, sat, rad, get obs() { return obs; }, get cover() { return cover; }, get sky() { return sk; }, cloudU, rainU, apply }; // for testing

@@ -759,7 +759,7 @@ function redrape() {
     const { camera, controls, THREE } = cc, F = new THREE.Vector3((Math.min(...xs) + Math.max(...xs)) / 2, 0, (Math.min(...zs) + Math.max(...zs)) / 2); F.y = ground(F.x, F.z);
     const u = new THREE.Vector3(DIABLO[0] - F.x, 0, DIABLO[2] - F.z); if (u.length() < 4000) u.set(0, 0, -1); u.normalize();
     const probe = camera.clone(); probe.far = 1e7; probe.updateProjectionMatrix(); const Q = new THREE.Vector3(), step = Math.max(1, Math.floor(pts.length / 300)), samp = pts.filter((_, i) => i % step === 0);
-    const yb = -1 + 2 * ((innerWidth < 700 ? 60 : 100) / innerHeight), yt = 1 - 2 * ((innerWidth < 700 ? 44 : 60) / innerHeight), t = 50 * Math.PI / 180, minUp = (controls.minDistance || 1800) + 100;
+    const yb = -1 + 2 * ((innerWidth < 700 ? 60 : 100) / innerHeight), yt = 1 - 2 * ((innerWidth < 700 ? 44 : 60) / innerHeight), t = ((controls.maxPolarAngle ?? 9) < .3 ? 89.5 : 50) * Math.PI / 180, minUp = (controls.minDistance || 1800) + 100;
     let P = null, T = F.clone();
     for (let L = 2500; L < 4e5; L *= 1.06) { const C = F.clone().addScaledVector(u, -L * Math.cos(t)); C.y += L * Math.sin(t); if (C.y < ground(C.x, C.z) + minUp) continue;
       probe.position.copy(C); probe.lookAt(F); probe.updateMatrixWorld(); let lx = 9, hx = -9, ly = 9, hy = -9, ok = true;

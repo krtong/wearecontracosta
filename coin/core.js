@@ -127,10 +127,12 @@ const T2 = (i, mip) => { const t = new THREE.Texture(i); t.flipY = false; t.colo
   t.minFilter = mip ? THREE.LinearMipmapLinearFilter : THREE.LinearFilter; t.anisotropy = 8; t.needsUpdate = true; return t; };
 const TX = { pic: T2(pi, true), bg: T2(bi, true), dz: T2(zi, false) }; TX.dz.minFilter = TX.dz.magFilter = THREE.NearestFilter; // crisp steps at depth edges, so thin things (stacks, truss) keep straight sides
 const FADE = { value: 1 }; // 1 = the landscape shows, 0 = the window is clear (see-through to the county behind)
+const NMAX = PHONE ? 110 : 160, STEPS = { value: NMAX }; // march steps: fewer while the landscape fades during the fly-through, when the
+// opening grows to fill the screen (all 160 steps over the whole screen made the hand-off drop to 20-30 frames a second)
 const glass = s => new THREE.ShaderMaterial({ glslVersion: THREE.GLSL3, toneMapped: false, transparent: true,
-  uniforms: { uPic: { value: TX.pic }, uBg: { value: TX.bg }, uDz: { value: TX.dz }, uCam: { value: new THREE.Vector3() }, uFade: FADE },
+  uniforms: { uPic: { value: TX.pic }, uBg: { value: TX.bg }, uDz: { value: TX.dz }, uCam: { value: new THREE.Vector3() }, uFade: FADE, uN: STEPS },
   vertexShader: 'out vec3 vP; void main(){ vP = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }',
-  fragmentShader: `precision highp float; in vec3 vP; out vec4 oc; uniform sampler2D uPic, uBg, uDz; uniform vec3 uCam; uniform float uFade;
+  fragmentShader: `precision highp float; in vec3 vP; out vec4 oc; uniform sampler2D uPic, uBg, uDz; uniform vec3 uCam; uniform float uFade, uN;
   const float DEP = ${DEP.toFixed(3)}, CAMG = ${CAMG.toFixed(4)}, K = ${(PR / r0).toFixed(3)};
   float zof(float d){ return DEP * pow(1. - d, 1.35) + .004; }
   vec2 uvAt(vec3 P){ float zd = -P.z; vec2 q = P.xy * CAMG / (CAMG + zd); return vec2((${PCX}. + q.x * K) / ${PW}., 1. - (${PCY}. - q.y * K) / ${PH}.); }
@@ -139,7 +141,7 @@ const glass = s => new THREE.ShaderMaterial({ glslVersion: THREE.GLSL3, toneMapp
   void main(){
     vec3 I = normalize(vP - uCam), N = vec3(0, 0, 1), r = refract(I, N, 1. / ${NG.toFixed(2)});
     float tmax = (DEP + .03) / max(-r.z, .05), t0 = 0., t1 = 0.; int hit = 0;
-    for (int i = 1; i <= ${PHONE ? 110 : 160}; i++) { t1 = tmax * float(i) / ${PHONE ? '110.' : '160.'}; hit = layer(vP + r * t1); if (hit > 0) break; t0 = t1; }
+    for (int i = 1; i <= ${NMAX}; i++) { if (float(i) > uN) break; t1 = tmax * float(i) / uN; hit = layer(vP + r * t1); if (hit > 0) break; t0 = t1; }
     if (hit == 0) hit = 2;
     for (int k = 0; k < 7; k++) { float tm = .5 * (t0 + t1); if (layer(vP + r * tm) == hit) t1 = tm; else t0 = tm; }
     vec2 uv = uvAt(vP + r * t1);
@@ -180,7 +182,11 @@ renderer.setAnimationLoop(() => {
   if (fly && fly.wait) { th += speed(th) * dt * Math.PI / 180;   // keep the natural spin until a face (either: both are the same) turns to the viewer
     if (th >= fly.face) { th = fly.face; fly.wait = false; fly.t0 = now; E.emit('flystart'); } }
   else if (fly) { const k = Math.min(1, (now - fly.t0) / fly.ms);
+    // once the ring starts to grow toward the viewer it is drawn at one pixel per screen point: it soon covers the whole screen, and at
+    // full sharpness the glass's depth march over every pixel made the coin itself stutter (20-40 ms frames on a Mac)
+    if (!fly.low && k > .2) { fly.low = true; renderer.setPixelRatio(1); renderer.setSize(E.w, E.h, false); }
     FADE.value = 1 - sm(.08, .55, k);   // the landscape slowly clears to glass, showing the county behind
+    STEPS.value = Math.round(28 + (NMAX - 28) * FADE.value);   // a fading picture needs less precision
     // the camera glides through the ring at an even, unhurried zoom (equal steps in distance ratio), easing in and out
     const e = sm(.2, 1, k); camera.position.z = fly.z0 * Math.pow(.25 / fly.z0, e);
     if (k >= 1) { fly = null; FADE.value = 0; E.emit('flown'); } }

@@ -13,7 +13,7 @@
 <meta property="og:url" content="https://wearecontracosta.com/"><meta property="og:image" content="https://wearecontracosta.com/og.jpg">
 <meta property="og:image:width" content="1200"><meta property="og:image:height" content="630"><meta name="twitter:card" content="summary_large_image">
 <script type="application/ld+json">{"@context":"https://schema.org","@type":"WebSite","name":"We Are Contra Costa","url":"https://wearecontracosta.com/","description":"Contra Costa County, California history, culture and news on a 3D map.","about":{"@type":"AdministrativeArea","name":"Contra Costa County, California","containedInPlace":{"@type":"State","name":"California"}},"hasPart":[{"@type":"CollectionPage","name":"Contra Costa County history","url":"https://wearecontracosta.com/history/"},{"@type":"CollectionPage","name":"Contra Costa culture and heritage","url":"https://wearecontracosta.com/culture/"},{"@type":"CollectionPage","name":"Contra Costa County news","url":"https://wearecontracosta.com/news/"}]}</script>
-<link rel="modulepreload" href="coin/coin.js?v=13">
+<link rel="modulepreload" href="coin/coin.js?v=14">
 <style>
 /* VOICE: quiet museum diorama
    IDEA: a cut block of the county on a plinth of air
@@ -73,7 +73,7 @@ document.documentElement.dataset.tier = window.ccTier;
 <body class="intro">
 <nav id="sitenav"><h1>We Are Contra Costa: history, culture and news of Contra Costa County on a 3D map</h1><a href="/history/">Contra Costa history</a><a href="/culture/">Culture and heritage</a><a href="/news/">Contra Costa news</a></nav>
 <div id="load"><div id="loadbg"></div><div id="coinbox"><canvas id="coin" aria-hidden="true"></canvas></div><canvas id="loadbarcv" aria-hidden="true"></canvas><div id="loadtrack"><i id="loadbar"></i></div></div>
-<script type="module" src="coin/coin.js?v=13"></script>
+<script type="module" src="coin/coin.js?v=14"></script>
 <script type="module">
 import * as THREE from './three.module.js';
 import { OrbitControls } from './OrbitControls.js';
@@ -503,12 +503,12 @@ const keepAbove = () => { const p = camera.position, g = ground(p.x, p.z), cl = 
 // otherwise a frame every half second. While moving, the drawing resolution follows the frame time (down to 1 pixel per
 // screen point when frames take over 25 ms, back up to the screen's own when under 14 ms).
 const PRMAX = Math.min(devicePixelRatio, 3), PRMIN = PHONE ? Math.min(PRMAX, 1.5) : 1, PRMOVE = PHONE ? Math.min(PRMAX, 1.5) : PRMAX; let lastIn = 0; let pr = PRMAX, dirty = 30, lastDraw = 0, lastT = 0, acc = 0, cnt = 0;
-const lastCam = new THREE.Matrix4(); let lastMove = 0, wasMoving = false;
+const lastCam = new THREE.Matrix4(); let lastMove = 0, wasMoving = false, hold = false; // hold: the intro's zoom draws the tiles it has, unchanged
 for (const ev of ['pointerdown', 'pointermove', 'wheel', 'keydown', 'click', 'resize', 'touchmove']) addEventListener(ev, () => { dirty = Math.max(dirty, 60); lastIn = performance.now(); if (pr > PRMOVE) { pr = PRMOVE; renderer.setPixelRatio(pr); size(); } }, { passive: true });
 // under the coin the county is drawn only every 2.5 s (each draw shares the phone's GPU with the turning coin)
 renderer.setAnimationLoop(t => { if (covered && t - lastDraw < 2500) { lastT = 0; return; } controls.update(); keepAbove();
   camera.updateMatrixWorld(); if (!lastCam.equals(camera.matrixWorld)) { lastCam.copy(camera.matrixWorld); dirty = Math.max(dirty, 30); lastMove = t; }
-  const zb = zoom && zoom.busy && zoom.busy(); if (zKick) { zKick = false; dirty = Math.max(dirty, 3); }
+  const zb = !hold && zoom && zoom.busy && zoom.busy(); if (zKick) { zKick = false; dirty = Math.max(dirty, 3); }
   // phones draw at 1.5x while anything moves (the intro's fly-through and slow turn included) and sharpen only once the view
   // is still; before, the turning county was drawn at the full 3x and the frame-time step-down was undone the next frame,
   // so the drawing buffer was rebuilt over and over (stutter)
@@ -518,7 +518,7 @@ renderer.setAnimationLoop(t => { if (covered && t - lastDraw < 2500) { lastT = 0
   if (dirty > 0) dirty--;
   if (lastT) { acc += t - lastT; if (++cnt === 20) { const ms = acc / cnt; acc = cnt = 0; if (!covered) try { localStorage.setItem('cc-fms', ms.toFixed(1)); } catch (e) { } /* this device's frame time while moving, for the next visit's quality level */
     const np = ms > 25 ? Math.max(PRMIN, pr - 0.25) : ms < 14 ? Math.min(top, pr + 0.25) : pr; if (np !== pr) { pr = np; renderer.setPixelRatio(pr); size(); } } }
-  lastT = t; lastDraw = t; fitDepth(); if (zoom) zoom.update(); renderer.render(scene, camera); });
+  lastT = t; lastDraw = t; fitDepth(); if (zoom && !hold) zoom.update(); renderer.render(scene, camera); });
 // the loading screen stays until the map's own pictures are in and the coin has started
 // (if the coin's own files never arrived, it does not hold the page up). Then the coin's landscape fades, the camera flies
 // through the coin into the county, and the county turns slowly until the visitor touches it.
@@ -540,7 +540,7 @@ setTimeout(() => { const c = document.getElementById('loadbarcv'); if (c) c.styl
 { const L = document.getElementById('load'), MS = 5200, end = camera.position.clone(), dir = end.clone().sub(controls.target), dEnd = dir.length(); dir.normalize();
   const sm = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); }, bg = document.getElementById('loadbg');
   const fly = window.coinReady && window.coinFly ? window.coinFly(MS) : null;
-  if (fly && fly.start && fly.done) {
+  if (fly && fly.start && fly.done) { let tFly = 0; fly.start.then(() => { tFly = performance.now(); });   // the coin's fly-through clock starts here
     // centre the county: aim at the middle of the whole block (keeping the viewing angle), so it sits balanced in the page
     { const bb = new THREE.Box3(); model.updateMatrixWorld(true); model.traverseVisible(o => { if (o.isMesh && o.geometry) { o.geometry.computeBoundingBox && !o.geometry.boundingBox && o.geometry.computeBoundingBox(); bb.union(o.geometry.boundingBox.clone().applyMatrix4(o.matrixWorld)); } }); const c = bb.getCenter(new THREE.Vector3()), off = camera.position.clone().sub(controls.target); controls.target.copy(c); camera.position.copy(c).add(off); }
     // the county's size on screen at the usual view: its farthest points from the screen centre, across and up/down (CSS px)
@@ -555,6 +555,14 @@ setTimeout(() => { const c = document.getElementById('loadbarcv'); if (c) c.styl
     const place = () => { const ro = window.coinOpen || Math.min(innerWidth, innerHeight) * .3, q = Pf / (.97 * ro);
       const d = dFill * Math.pow(1 + q ** 4, .25), off = camera.position.clone().sub(controls.target).normalize();
       camera.position.copy(controls.target).addScaledVector(off, d); dirty = Math.max(dirty, 2); };
+    // build and upload, behind the coin, the photo tiles of both ends of the zoom: the full-screen view it lands on, then the view it
+    // starts from. Before, the landing view's sharper tiles were first built and sent to the graphics chip during the zoom itself
+    // and from then until the county has landed the tile set is held as it is: those sharp tiles (finer than the farther views
+    // need) are drawn throughout the zoom, and nothing is fetched, built or swapped while it moves
+    { const off = camera.position.clone().sub(controls.target).normalize(); camera.position.copy(controls.target).addScaledVector(off, dFill);
+      camera.updateMatrixWorld(); fitDepth(); const t1 = performance.now();
+      while (zoom && performance.now() - t1 < 4000) { zoom.update(); if (!zoom.busy()) break; await new Promise(r => setTimeout(r, 4)); } // hidden behind the coin, so it may run flat out
+      if (zoom) zoom.update(); renderer.render(scene, camera); hold = true; }
     place(); dirty = Math.max(dirty, 2); lastDraw = -1e9;   // one draw at the new view now, so it is ready behind the coin
     // the coin keeps its own pace until a face turns to the viewer (at most about 11 s); if it has not got there in 16 s it has
     // stalled, and the loading screen simply fades out instead
@@ -563,14 +571,22 @@ setTimeout(() => { const c = document.getElementById('loadbarcv'); if (c) c.styl
     covered = false;   // only now is the county drawn every frame (until then it stays hidden under the coin, sharing its GPU)
     controls.autoRotate = true; controls.autoRotateSpeed = .45;
     let landed = false; fly.done.then(() => { landed = true; });
-    const t0 = performance.now(); await new Promise(res => { const step = () => { const k = Math.min(1, (performance.now() - t0) / MS);
+    // the county zooms in on the page's own clock, over the same stretch as the coin's camera (k .2 to 1), evenly in distance
+    // ratio with a soft start and end. Before, it followed the ring's size as the coin reported it: it did all its growing in
+    // the first second and a half, in steps whenever the coin's reports came late, and then stopped dead (Kevin 2026-12-10)
+    const d0 = camera.position.distanceTo(controls.target), off = new THREE.Vector3();
+    const t0 = tFly || performance.now(); await new Promise(res => { const step = () => { const k = Math.min(1, (performance.now() - t0) / MS);
       if (landed) window.coinOpen = Infinity;
+      // never larger than the ring's opening on screen (the gold ring hides what lies behind it)
+      const ro = window.coinOpen || Math.min(innerWidth, innerHeight) * .3, dIn = dFill * Pf / (.97 * ro);
+      const d = Math.max(d0 * Math.pow(dFill / d0, sm(.2, 1, k)), Math.min(dIn, d0));
+      off.copy(camera.position).sub(controls.target).normalize(); camera.position.copy(controls.target).addScaledVector(off, d); dirty = Math.max(dirty, 2);
       // the page keeps its own clock: it finishes when the fly-through's time is up, even if the coin's 'flown' never comes
       // (before, a missing 'flown' left the empty loading layer over the map, so it looked frozen and took no clicks)
-      place(); bg.style.opacity = 1 - sm(.08, .55, k); if (k < 1 || (!landed && performance.now() - t0 < MS + 600)) requestAnimationFrame(step); else res(); }; step(); });
+      bg.style.opacity = 1 - sm(.08, .55, k); if (k < 1 || (!landed && performance.now() - t0 < MS + 600)) requestAnimationFrame(step); else res(); }; step(); });
     window.coinOpen = Infinity; }
   } else { covered = false; dirty = 60; L.style.transition = 'opacity .6s'; L.style.opacity = 0; await new Promise(r => setTimeout(r, 650)); }
-  L.remove(); window.coinStop && window.coinStop();
+  L.remove(); window.coinStop && window.coinStop(); hold = false; dirty = Math.max(dirty, 3);
   document.body.classList.replace('intro', 'uiin'); setTimeout(() => document.body.classList.remove('uiin'), 800);
   // History is built in the background on computers, so the tab opens at once; phones build it only when History is opened (memory)
   // (started once the page has been quiet for a while, and spread over frames, so the turning county never stalls)

@@ -655,6 +655,7 @@ function updatePins(rebuild) {
 }
 (function loop() { requestAnimationFrame(loop);
   if (!cc) { try { cc = window.cc || null; if (cc) { updatePins(true); setTimeout(() => { if (sel && $('#card').classList.contains('show')) { fly(sel); regionTerrain((sel.shapes || []).some(s => s.kind === 'region')); } }, 1500); } } catch (e) { } return; }
+  if (document.body.classList.contains('intro')) return; // hidden under the intro: no pin or outline work while the map flies in (index.html)
   if (anim) anim(); cc.camera.updateMatrixWorld(); updatePins(false); drawShapes(); })();
 
 drawTrack(); $('#head').style.display = 'none'; addEventListener('resize', drawTrack);

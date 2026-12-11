@@ -51,7 +51,11 @@ async function build() {
     if (z > L5 && !a) { const s = z - L5, x5 = x >> s, y5 = y >> s, n = 256 >> s; sub = [(x - (x5 << s)) * n, (y - (y5 << s)) * n, n]; a = await atlas(L5, x5, y5, l.i); }
     if (!a) return null; g2.clearRect(0, 0, 256, 256); g2.imageSmoothingEnabled = true;
     if (sub) g2.drawImage(a.im, a.sx + sub[0], a.sy + sub[1], sub[2], sub[2], 0, 0, 256, 256); else g2.drawImage(a.im, a.sx, a.sy, 256, 256, 0, 0, 256, 256);
-    const d = g2.getImageData(0, 0, 256, 256).data; for (let k = 3; k < d.length; k += 4) if (d[k]) return d; return null; };
+    const d = g2.getImageData(0, 0, 256, 256).data; for (let k = 3; k < d.length; k += 4) if (d[k]) return d;
+    // a fine tile this layer leaves empty in an atlas other layers fill: its level-5 tile, enlarged (else the ground showed through)
+    if (z > L5 && !sub) { const s = z - L5, x5 = x >> s, y5 = y >> s, n = 256 >> s, b5 = await atlas(L5, x5, y5, l.i); if (b5) { g2.clearRect(0, 0, 256, 256);
+      g2.drawImage(b5.im, b5.sx + (x - (x5 << s)) * n, b5.sy + (y - (y5 << s)) * n, n, n, 0, 0, 256, 256); const e = g2.getImageData(0, 0, 256, 256).data; for (let k = 3; k < e.length; k += 4) if (e[k]) return e; } }
+    return null; };
   // lines and areas painted into the ground picture itself, so they lie on the terrain like ink on the map
   const mc = document.createElement('canvas'); mc.width = mc.height = 256; const mg = mc.getContext('2d', { willReadFrequently: true });
   const frame = (z, x, y) => { const S = S0 / 2 ** z; return { e0: X0 + x * S - meta.x0 - W / 2, n0: meta.y1 - (Y1 - y * S) - H / 2, S, k: 256 / S }; }; // tile corner in scene x/z
@@ -79,6 +83,8 @@ async function build() {
   const paint = async (key, z, x, y) => {
     const y0 = Y; if (y0 >= 2024) return null; // NAIP 2024: today's tile as it is
     const era = eraAt(y0), E = await tile(era, z, x, y), P = await tile(PRE, z, x, y);
+    // a photo year's few uncovered spots (2010 covers 99.1%) show the photo before it, not the pre-colonial ground
+    const bi = era ? BASE.indexOf(era) : -1, U = era && era.kind === 'colour' && bi > 0 && BASE[bi - 1].kind === 'colour' ? await tile(BASE[bi - 1], z, x, y) : null;
     // the era map over the pre-colonial ground (its alpha = water code); the old printed sheets leave the bay as blank paper:
     // there the pre-colonial bay water shows (Kevin 2026-12-10: a pale tan band where the bay should be)
     const out = new Uint8Array(256 * 256 * 4), lm = tribeMask(z, x, y, y0), rt = E ? null : ranchoTint(z, x, y, y0), sheet = era && era.kind === 'era' && era.y < 1950;
@@ -86,6 +92,7 @@ async function build() {
       for (let c = 0; c < 256; c++) { const k = (r * 256 + c) * 4, q = (o + c) * 4;
         let R = 0, G = 0, B = 0, A = 0;
         if (P) { R = P[k]; G = P[k + 1]; B = P[k + 2]; A = P[k + 3]; }
+        if (U) { const a = U[k + 3] / 255; R = R * (1 - a) + U[k] * a; G = G * (1 - a) + U[k + 1] * a; B = B * (1 - a) + U[k + 2] * a; A = A * (1 - a) + 255 * a; }
         if (E) { let a = E[k + 3] / 255; if (sheet && P) a *= Math.min(1, Math.max(0, (P[k + 3] - 150) / 41));
           R = R * (1 - a) + E[k] * a; G = G * (1 - a) + E[k + 1] * a; B = B * (1 - a) + E[k + 2] * a; A = A * (1 - a) + 255 * a; }
         if (rt && rt[k + 3]) { const t = rt[k + 3] / 255 * .30; R = R * (1 - t) + rt[k] * t; G = G * (1 - t) + rt[k + 1] * t; B = B * (1 - t) + rt[k + 2] * t; }

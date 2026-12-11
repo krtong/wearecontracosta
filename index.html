@@ -156,7 +156,7 @@ const flip = async im => createImageBitmap(im, { imageOrientation: 'flipY', colo
 // so a visitor who only reads the News map never spends their data on them
 // Kevin 2026-12-11: everything is loaded during the loading screen, on every device, and nothing downloads after it: every
 // tab's data (History's top layer, the town maps, the region relief, the calendar, the place and precinct lines of every election)
-const WARM = ['news.json', 'categories.json', 'bridge3d.json', 'bridges3d.json', 'news.js', 'calendar.js', 'bounds.js', 'hist_ground.js', 'hist/catalog.json', 'region_tin.json', 'calendar.json', 'hist/p_top.json', 'hist_towns.json', 'bounds/places.json', 'bounds/precincts.json']; // p_top gets the catalog's ?v= below, as hist_ground.js asks for it
+const WARM = ['news.json', 'categories.json', 'bridge3d.json', 'bridges3d.json', 'news.js', 'calendar.js', 'bounds.js', 'hist_ground.js', 'hist/catalog.json', 'region_tin.json', 'calendar.json', 'culture.json', 'culture.js', 'hist/p_top.json', 'hist_towns.json', 'bounds/places.json', 'bounds/precincts.json']; // p_top gets the catalog's ?v= below, as hist_ground.js asks for it
 // the plan: everything the loading screen fetches, listed at the start so the bar's total is known from the first byte
 for (const k of [P + 'meta.json', P + 'ringz.json', PHONE ? P + 'mask.png' : 'mask.png', 'zone.png', 'strat.png', 'lut.json', P + 's120.png', PHONE ? P + 'water.png' : 'water.png', P + 'wc120.png']) want(k, 'files');
 for (const k of ['tpk_naip/manifest.json', ...Object.keys(SIZES).filter(k => /^tpk_naip\/[hp]_t_[0-3]\.webp$/.test(k))]) want(k, 'photo');
@@ -505,7 +505,7 @@ Object.assign(window.cc, { topSet: { base: aerB }, override: z => { zOver = z ||
 let covered = !!document.getElementById('load'), lastCov = 0;
 camera.near = 100; camera.updateProjectionMatrix(); renderer.setAnimationLoop(t => { if (covered && t - lastCov < 1000) return; lastCov = t; controls.update(); if (zoom) zoom.update(); renderer.render(scene, camera); });
 // the News, History and Calendar tabs come right after the first frame, before the zoom photo sets are set up
-requestAnimationFrame(() => setTimeout(() => import('./news.js').then(() => import('./calendar.js')).catch(e => console.error(e)), 50));
+requestAnimationFrame(() => setTimeout(() => import('./news.js').then(() => import('./calendar.js')).then(() => import('./culture.js')).catch(e => console.error(e)), 50));
 // after the model shows: the news and calendar tabs, then the full photo, terrain shading and relief pictures
 const swapIm = (t, im) => { t.dispose(); t.image = im; t.needsUpdate = true; dirty = Math.max(dirty, 3); };
 const lateLoad = async () => {

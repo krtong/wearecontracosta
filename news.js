@@ -110,7 +110,7 @@ function leaveExt() { const t = extTab; extTab = null; try { t.leave && t.leave(
 window.ccTabs = { add(t) { if (tabs.has(t.id)) return; tabs.set(t.id, t); const b = document.createElement('button'); b.dataset.tab = t.id; b.textContent = t.label; $('#mode').append(b);
   b.onclick = () => { if (extTab === t) return; if (extTab) leaveExt();
     document.querySelectorAll('#mode button').forEach(x => x.classList.toggle('on', x === b));
-    $('#card').classList.remove('show'); regionTerrain(false); histPicture(false); histYear(null); track.style.display = 'none'; $('#pins').style.display = 'none'; cv.style.display = 'none';
+    $('#card').classList.remove('show'); regionTerrain(false); histPicture(false); histYear(null); eraTitle(null); track.style.display = 'none'; $('#pins').style.display = 'none'; cv.style.display = 'none';
     slot.style.display = ''; extTab = t; catVis(); try { t.enter && t.enter(slot); } catch (e) { console.error(e); } }; },
   get active() { return extTab ? extTab.id : mode === 'now' ? 'news' : 'history'; } };
 // interest categories (Kevin 2026-12-07): one picker; only categories with stories are listed, with counts

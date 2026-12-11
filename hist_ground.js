@@ -168,8 +168,10 @@ window.ccHistReady = async ms => { const t0 = performance.now();
   const z = hs; if (!z || want) return !!z; z.setActive(true); z.group.visible = false;
   // every era the dial can show, drawn for this view (each era's pictures downloaded and painted), then back to the opening year
   const ys = z.stops ? z.stops() : [1700], all = [...ys.slice(1), ys[0]];
-  for (let i = 0; i < all.length; i++) { if (z.yearNow) z.yearNow(all[i]); const t1 = performance.now();
+  const t1 = performance.now(); /* one time budget for all the eras together */
+  for (let i = 0; i < all.length && performance.now() - t1 < ms; i++) { if (z.yearNow) z.yearNow(all[i]);
     while (performance.now() - t1 < ms) { window.cc.camera.updateMatrixWorld(); z.update(); if (window.ccLoadPrep) window.ccLoadPrep('h', (i + z.prog()) / all.length); if (!z.busy()) break; await new Promise(r => setTimeout(r, 4)); } } // hidden behind the coin, so it may run flat out
+  if (z.yearNow) z.yearNow(ys[0]); /* back to the year History opens at, also when the budget ran out mid-way */
   // its drawing program (the History ground's own shader, with the water) is compiled now too, behind the coin: done on the
   // first History frame instead, it held that frame up for a long moment after the click (Kevin 2026-12-11)
   { const r = window.cc.renderer, g = z.group, v = g.visible, mv = g.children.map(m => m.visible); g.visible = true; for (const m of g.children) m.visible = true;

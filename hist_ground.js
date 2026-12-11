@@ -51,7 +51,11 @@ async function build() {
     if (z > L5 && !a) { const s = z - L5, x5 = x >> s, y5 = y >> s, n = 256 >> s; sub = [(x - (x5 << s)) * n, (y - (y5 << s)) * n, n]; a = await atlas(L5, x5, y5, l.i); }
     if (!a) return null; g2.clearRect(0, 0, 256, 256); g2.imageSmoothingEnabled = true;
     if (sub) g2.drawImage(a.im, a.sx + sub[0], a.sy + sub[1], sub[2], sub[2], 0, 0, 256, 256); else g2.drawImage(a.im, a.sx, a.sy, 256, 256, 0, 0, 256, 256);
-    const d = g2.getImageData(0, 0, 256, 256).data; for (let k = 3; k < d.length; k += 4) if (d[k]) return d; return null; };
+    const d = g2.getImageData(0, 0, 256, 256).data; for (let k = 3; k < d.length; k += 4) if (d[k]) return d;
+    // a fine tile this layer leaves empty in an atlas other layers fill: its level-5 tile, enlarged (else the ground showed through)
+    if (z > L5 && !sub) { const s = z - L5, x5 = x >> s, y5 = y >> s, n = 256 >> s, b5 = await atlas(L5, x5, y5, l.i); if (b5) { g2.clearRect(0, 0, 256, 256);
+      g2.drawImage(b5.im, b5.sx + (x - (x5 << s)) * n, b5.sy + (y - (y5 << s)) * n, n, n, 0, 0, 256, 256); const e = g2.getImageData(0, 0, 256, 256).data; for (let k = 3; k < e.length; k += 4) if (e[k]) return e; } }
+    return null; };
   // lines and areas painted into the ground picture itself, so they lie on the terrain like ink on the map
   const mc = document.createElement('canvas'); mc.width = mc.height = 256; const mg = mc.getContext('2d', { willReadFrequently: true });
   const frame = (z, x, y) => { const S = S0 / 2 ** z; return { e0: X0 + x * S - meta.x0 - W / 2, n0: meta.y1 - (Y1 - y * S) - H / 2, S, k: 256 / S }; }; // tile corner in scene x/z

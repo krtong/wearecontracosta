@@ -2,7 +2,9 @@
 // Tile files come from build_zoom.py: tiles/{z}/{x}/{y}.jpg and .png, listed in tiles/manifest.json.
 // The tiles are the county's top surface at every distance (index.html draws no whole-county ground mesh); a county-wide
 // picture from the picker can be laid over them (pic: { tex, use, tex2, mix } uniforms shared with index.html).
-export async function setupTiles({ THREE, model, camera, renderer, maskT, shadeT, meta, cx, cy, lite = false, base = 'tiles/', manP = null, pic = null, maxLevel = 99, paint = null, water = false, allow = null }) {
+// Weather uniforms for tile sets made without them (all off)
+let WXOFF = null;
+export async function setupTiles({ THREE, model, camera, renderer, maskT, shadeT, meta, cx, cy, lite = false, base = 'tiles/', manP = null, pic = null, maxLevel = 99, paint = null, water = false, allow = null, wx = null }) {
   // paint(key, hIm, img) -> { tex, dz }: a set that draws its own picture per tile (History: layers composed for the dial year) and may lift heights
   let man;
   try { if (manP) man = await manP; else { const r = await fetch(base + 'manifest.json'); if (!r.ok) return null; man = await r.json(); } if (!man) return null; } catch (e) { return null; }
@@ -32,6 +34,7 @@ export async function setupTiles({ THREE, model, camera, renderer, maskT, shadeT
     await turn(); // cutting a tile out of its atlas is part of the per-frame share too
     return [cut(h, x - ox, y - oy, man.nv), cut(p, x - ox, y - oy, man.px)];
   };
+  if (!WXOFF) WXOFF = { on: { value: 0 }, lit: { value: null }, cloud: { value: null }, box: { value: new THREE.Vector4(0, 0, 1, 1) }, dir: { value: new THREE.Vector3(0, 1, 0) }, h: { value: 0 }, k: { value: 0 } };
   const { s0: S0, nv: NV, x0: X0, y1: Y1 } = man, LMAX = Math.min(man.levels, maxLevel);
   const W = meta.x1 - meta.x0, H = meta.y1 - meta.y0;
   const group = new THREE.Group(); group.visible = false; model.add(group);
@@ -48,13 +51,16 @@ export async function setupTiles({ THREE, model, camera, renderer, maskT, shadeT
     m.onBeforeCompile = sh => {
       sh.uniforms.cMask = { value: maskT }; sh.uniforms.cShade = { value: shadeT };
       const P0 = pic || { tex: { value: null }, use: { value: 0 }, tex2: { value: null }, mix: { value: 0 } }; sh.uniforms.cPic = P0.tex; sh.uniforms.cUse = P0.use; sh.uniforms.cPic2 = P0.tex2; sh.uniforms.cMix = P0.mix;
-      sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec2 vMaskUv;')
-        .replace('#include <begin_vertex>', `#include <begin_vertex>\nvMaskUv = vec2((position.x + ${cx.toFixed(1)}) / ${W.toFixed(1)}, 1.0 - (position.z + ${cy.toFixed(1)}) / ${H.toFixed(1)});`);
-      sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform sampler2D cMask; uniform sampler2D cShade; uniform sampler2D cPic, cPic2; uniform float cUse, cMix; varying vec2 vMaskUv;')
+      // Weather tab (weather.js): real sun or moon light, cast shadows of the hills and the clouds' shadows; off elsewhere
+      const X0w = wx || WXOFF; sh.uniforms.cWxOn = X0w.on; sh.uniforms.cWxLit = X0w.lit; sh.uniforms.cWxCloud = X0w.cloud; sh.uniforms.cWxBox = X0w.box; sh.uniforms.cWxSun = X0w.dir; sh.uniforms.cWxH = X0w.h; sh.uniforms.cWxK = X0w.k;
+      sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec2 vMaskUv; varying vec3 vWxP;')
+        .replace('#include <begin_vertex>', `#include <begin_vertex>\nvWxP = (modelMatrix * vec4(position, 1.0)).xyz; vMaskUv = vec2((position.x + ${cx.toFixed(1)}) / ${W.toFixed(1)}, 1.0 - (position.z + ${cy.toFixed(1)}) / ${H.toFixed(1)});`);
+      sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform sampler2D cMask; uniform sampler2D cShade; uniform sampler2D cPic, cPic2; uniform float cUse, cMix; varying vec2 vMaskUv;\nuniform float cWxOn, cWxH, cWxK; uniform sampler2D cWxLit, cWxCloud; uniform vec4 cWxBox; uniform vec3 cWxSun; varying vec3 vWxP;')
         .replace('#include <clipping_planes_fragment>', '#include <clipping_planes_fragment>\nif (texture2D(cMask, vMaskUv).r < 0.5) discard;')
-        .replace('#include <map_fragment>', '#include <map_fragment>\nbool pk = cUse > 0.5; if (pk) { diffuseColor.rgb = texture2D(cPic, vMaskUv).rgb; if (cMix > 0.0) diffuseColor.rgb = mix(diffuseColor.rgb, texture2D(cPic2, vMaskUv).rgb, cMix); }\n' + (man.shaded ? 'if (pk) ' : '') + 'diffuseColor.rgb *= texture2D(cShade, vMaskUv).r * 1.4;' + (water ?
+        .replace('#include <map_fragment>', '#include <map_fragment>\nbool pk = cUse > 0.5; if (pk) { diffuseColor.rgb = texture2D(cPic, vMaskUv).rgb; if (cMix > 0.0) diffuseColor.rgb = mix(diffuseColor.rgb, texture2D(cPic2, vMaskUv).rgb, cMix); }\n' + 'if (cWxOn < 0.5) ' + (man.shaded ? 'if (pk) ' : '') + 'diffuseColor.rgb *= texture2D(cShade, vMaskUv).r * 1.4;' + (water ?
           // picture alpha = water code: bay < 0.75, creek ~0.784, land 1 (glossy water with the sky reflected, as hist_ground.js had it)
           '\nfloat bay = clamp((0.75 - sampledDiffuseColor.a) * 4.0, 0.0, 1.0); float river = clamp(1.0 - abs(sampledDiffuseColor.a - 0.784) * 8.0, 0.0, 1.0) * (1.0 - bay); diffuseColor.a = 1.0;' : ''))
+        .replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\n' + WXFS)
         .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>' + (water ? '\nfloat fres = 0.12 + 0.88 * pow(1.0 - abs(dot(normalize(vViewPosition), normal)), 4.0); totalEmissiveRadiance += bay * fres * vec3(0.30, 0.42, 0.55);' : ''))
         .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>' + (water ? '\nroughnessFactor = mix(mix(roughnessFactor, 0.08, bay), 0.4, river);' : '')); // a picker picture over the tiles; some tile sets carry the shading in their own pictures // some tile sets carry the shading in their pictures
     };
@@ -62,6 +68,13 @@ export async function setupTiles({ THREE, model, camera, renderer, maskT, shadeT
     return m;
   };
 
+  // Weather: lit = this view's light picture in county uv (r = sun/moon not hidden by the hills, g = open sky), cloud = cloud
+  // cover from the satellite over box (x, z, width, depth in scene metres), dir = toward the light, h = cloud layer height.
+  // The light reaching the ground passes the cloud layer where the ray toward the sun crosses it, so cloud shadows move with the sun.
+  const WXFS = `if (cWxOn > 0.5) { vec4 wl = texture2D(cWxLit, vMaskUv); float dh = max(cWxH - vWxP.y, 0.0);
+  vec2 q = vWxP.xz + cWxSun.xz / max(cWxSun.y, 0.06) * dh; vec2 cu = (q - cWxBox.xy) / cWxBox.zw;
+  float cd = (cu.x > 0.0 && cu.y > 0.0 && cu.x < 1.0 && cu.y < 1.0) ? texture2D(cWxCloud, cu).r : 0.0;
+  float sv = wl.r * (1.0 - cWxK * cd); reflectedLight.directDiffuse *= sv; reflectedLight.directSpecular *= sv; reflectedLight.indirectDiffuse *= wl.g; }`;
   const box = (z, x, y) => { const S = S0 / 2 ** z, w = X0 + x * S, n = Y1 - y * S; return { S, x0: w - meta.x0 - cx, z0: (meta.y1 - n) - cy }; };
 
   const pixels = im => { const c = document.createElement('canvas'); c.width = im.width; c.height = im.height; const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(im, 0, 0); return g.getImageData(0, 0, im.width, im.height).data; };

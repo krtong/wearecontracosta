@@ -1,0 +1,323 @@
+// Weather tab: the county under its real sky, now and over the last three hours.
+// - Sun and moon: positions over the county from astronomy-engine (Don Cross, MIT) for the dial's time; each is a ball in its
+//   real direction. The moon ball is lit by the real sun, so its phase and the side that is lit are the real ones; its face is
+//   NASA's LRO colour map (moon.jpg, NASA Scientific Visualization Studio, public domain) turned to the side that faces Earth.
+// - Light: the map is lit from the sun (or the moon at night) at its real height and bearing, with the hills' own shadows
+//   (worked out on the graphics chip from the page's 60 m height picture) and less sky light in narrow valleys.
+// - Clouds: GOES-West GeoColor satellite pictures (NOAA, served by NASA GIBS), every 10 minutes, moved back to where the clouds
+//   really are (the satellite sees them from the south-west, so high clouds look shifted). Their height is the lowest layer the
+//   Buchanan Field (Concord) weather station reports (NWS), otherwise 1,500 m. Their shadows fall on the ground along the sun's rays.
+// - Rain: NEXRAD radar (Iowa Environmental Mesonet composite, every 10 minutes); rain falls under the cloud where the radar sees it,
+//   as much as the radar's rain rate.
+// Everything is fetched and prepared during the loading screen (window.ccWxReady, awaited by index.html). While the tab is open the
+// newest pictures are added every 10 minutes. Registers with news.js's tab API (window.ccTabs).
+// Scene: x = UTM10 E - centre, z = centre - N, metres at 1:1.
+const cc = window.cc, { THREE, scene, renderer, camera, controls, wx, lights, wallU, maskT, meta } = cc;
+const TIER = window.ccTier || 'full', PHONE = TIER !== 'full', LIGHT = TIER === 'light';
+const W = meta.x1 - meta.x0, H = meta.y1 - meta.y0, cx = W / 2, cy = H / 2;
+const STEP = 6e5, SPAN = 3 * 36e5;   // pictures every 10 minutes, the last three hours
+const prep = (f) => window.ccLoadPrep && window.ccLoadPrep('wx', f);
+
+const css = document.createElement('style'); css.textContent = `
+#wxtrack { position: absolute; inset: 0; cursor: pointer; touch-action: none; user-select: none; font: 11px system-ui, -apple-system, Segoe UI, sans-serif; color: #9aa3ad; }
+#wxtrack .rail { position: absolute; left: 0; right: 0; top: 30px; height: 2px; background: rgba(255,255,255,.14); }
+#wxtrack .t { position: absolute; top: 40px; transform: translateX(-50%); white-space: nowrap; pointer-events: none; }
+#wxtrack .tk { position: absolute; top: 26px; width: 1px; height: 10px; background: rgba(255,255,255,.25); pointer-events: none; }
+#wxtrack .hd { position: absolute; top: 12px; width: 2px; height: 38px; margin-left: -1px; background: #fff; border-radius: 1px; pointer-events: none; }
+#wxtrack .lb { position: absolute; top: -14px; transform: translateX(-50%); font-weight: 600; color: #eef0f2; white-space: nowrap; }
+body.wxsky { transition: background 1.2s; }
+@media (max-width: 700px) { #wxtrack { font-size: 8.5px; } #wxtrack .rail { top: 18px; } #wxtrack .t { top: 25px; } #wxtrack .tk { top: 14px; } #wxtrack .hd { top: 6px; height: 26px; } #wxtrack .lb { top: -12px; } }`;
+document.head.append(css);
+
+// ---- places: UTM zone 10 <-> latitude/longitude (WGS84; the county grid is NAD83, within a metre or two here)
+const D2R = Math.PI / 180;
+function utm2ll(E, N) { const a = 6378137, f = 1 / 298.257223563, k0 = 0.9996, e2 = f * (2 - f), ep2 = e2 / (1 - e2), x = E - 500000;
+  const mu = N / k0 / (a * (1 - e2 / 4 - 3 * e2 * e2 / 64 - 5 * e2 ** 3 / 256)), e1 = (1 - Math.sqrt(1 - e2)) / (1 + Math.sqrt(1 - e2));
+  const p = mu + (3 * e1 / 2 - 27 * e1 ** 3 / 32) * Math.sin(2 * mu) + (21 * e1 * e1 / 16 - 55 * e1 ** 4 / 32) * Math.sin(4 * mu) + (151 * e1 ** 3 / 96) * Math.sin(6 * mu) + (1097 * e1 ** 4 / 512) * Math.sin(8 * mu);
+  const C = ep2 * Math.cos(p) ** 2, T = Math.tan(p) ** 2, Nn = a / Math.sqrt(1 - e2 * Math.sin(p) ** 2), R = a * (1 - e2) / (1 - e2 * Math.sin(p) ** 2) ** 1.5, D = x / (Nn * k0);
+  const lat = p - (Nn * Math.tan(p) / R) * (D * D / 2 - (5 + 3 * T + 10 * C - 4 * C * C - 9 * ep2) * D ** 4 / 24 + (61 + 90 * T + 298 * C + 45 * T * T - 252 * ep2 - 3 * C * C) * D ** 6 / 720);
+  const lon = (D - (1 + 2 * T + C) * D ** 3 / 6 + (5 - 2 * C + 28 * T - 3 * C * C + 8 * ep2 + 24 * T * T) * D ** 5 / 120) / Math.cos(p);
+  return [lat / D2R, -123 + lon / D2R]; }
+const sceneLL = (x, z) => utm2ll(x + cx + meta.x0, meta.y1 - (z + cy));
+const [LAT, LON] = sceneLL(0, 0);
+// grid north (the map's up) is this many degrees east of true north here
+const GAMMA = Math.atan(Math.tan((LON + 123) * D2R) * Math.sin(LAT * D2R));
+// a direction in the sky (azimuth from true north, clockwise; altitude) as a scene vector
+const skyVec = (az, alt, v = new THREE.Vector3()) => { const A = az * D2R - GAMMA, h = alt * D2R; return v.set(Math.sin(A) * Math.cos(h), Math.sin(h), -Math.cos(A) * Math.cos(h)); };
+
+// the area the cloud and radar pictures cover: the county and 15 km around it (shadows of clouds outside it can fall inside)
+const M = 15000, BX = -cx - M, BZ = -cy - M, BW = W + 2 * M, BH = H + 2 * M, RES = PHONE ? 400 : 250;
+const TW = Math.round(BW / RES), TH = Math.round(BH / RES);
+wx.box.value.set(BX, BZ, BW, BH);
+const LL = (() => { const c = [[BX, BZ], [BX + BW, BZ], [BX, BZ + BH], [BX + BW, BZ + BH]].map(([x, z]) => sceneLL(x, z));
+  const la = c.map(p => p[0]), lo = c.map(p => p[1]); return { s: Math.min(...la) - .02, n: Math.max(...la) + .02, w: Math.min(...lo) - .02, e: Math.max(...lo) + .02 }; })();
+// each texel's latitude/longitude, once
+const TLL = new Float32Array(TW * TH * 2);
+for (let r = 0; r < TH; r++) for (let c = 0; c < TW; c++) { const [la, lo] = sceneLL(BX + (c + .5) * RES, BZ + (r + .5) * RES); TLL[(r * TW + c) * 2] = la; TLL[(r * TW + c) * 2 + 1] = lo; }
+// GOES-West (GOES-18 over 137.0 W) sees a cloud at height h shifted away from itself by h * tan(view angle): the shift per metre of height
+const PAR = (() => { const a = 6378137, Rs = 42164160, la = LAT * D2R, lo = LON * D2R, ls = -137 * D2R;
+  const P = [a * Math.cos(la) * Math.cos(lo), a * Math.cos(la) * Math.sin(lo), a * Math.sin(la)], S = [Rs * Math.cos(ls), Rs * Math.sin(ls), 0];
+  const L = [S[0] - P[0], S[1] - P[1], S[2] - P[2]], up = [Math.cos(la) * Math.cos(lo), Math.cos(la) * Math.sin(lo), Math.sin(la)];
+  const east = [-Math.sin(lo), Math.cos(lo), 0], north = [-Math.sin(la) * Math.cos(lo), -Math.sin(la) * Math.sin(lo), Math.cos(la)];
+  const dot = (u, v) => u[0] * v[0] + u[1] * v[1] + u[2] * v[2], le = dot(L, east), ln = dot(L, north), lu = dot(L, up), hz = Math.hypot(le, ln);
+  return { e: -le / lu, n: -ln / lu }; })(); // apparent = true + h * (e, n) metres east/north
+
+// ---- sky
+await new Promise((res, rej) => { if (window.Astronomy) return res(); const s = document.createElement('script'); s.src = 'astronomy.min.js'; s.onload = res; s.onerror = rej; document.head.append(s); });
+const A = window.Astronomy, OBS = new A.Observer(LAT, LON, 100);
+const horiz = (body, d) => { const e = A.Equator(body, d, OBS, true, true); return A.Horizon(d, OBS, e.ra, e.dec, 'normal'); };
+// astronomy-engine's horizon frame (x north, y west, z up) to the scene
+const hor2scene = (v, out = new THREE.Vector3()) => { const n = v.x, e = -v.y, u = v.z; return out.set(e * Math.cos(GAMMA) - n * Math.sin(GAMMA), u, -(n * Math.cos(GAMMA) + e * Math.sin(GAMMA))).normalize(); };
+function skyAt(ms) { const d = new Date(ms), s = horiz(A.Body.Sun, d), m = horiz(A.Body.Moon, d), il = A.Illumination(A.Body.Moon, d);
+  // the moon's north pole and the point on it that faces us (libration), for turning the ball's map
+  const rot = A.Rotation_EQJ_HOR(d, OBS), ax = A.RotationAxis(A.Body.Moon, d), np = A.RotateVector(rot, ax.north), lib = A.Libration(d);
+  return { sAlt: s.altitude, sAz: s.azimuth, mAlt: m.altitude, mAz: m.azimuth, frac: il.phase_fraction, north: hor2scene(np), lon: lib.elon, lat: lib.elat }; }
+
+// sun and moon balls: their real directions, 38 km out from the county's middle, so they sit in the picture just beyond the
+// county (sizes and distance are markers, not to scale)
+const DIST = 38000, sky = new THREE.Group(); sky.visible = false; scene.add(sky);
+const glowTex = (() => { const c = document.createElement('canvas'); c.width = c.height = 128; const g = c.getContext('2d'), gr = g.createRadialGradient(64, 64, 0, 64, 64, 64);
+  gr.addColorStop(0, 'rgba(255,255,255,1)'); gr.addColorStop(.18, 'rgba(255,255,255,.55)'); gr.addColorStop(.45, 'rgba(255,255,255,.12)'); gr.addColorStop(1, 'rgba(255,255,255,0)');
+  g.fillStyle = gr; g.fillRect(0, 0, 128, 128); return new THREE.CanvasTexture(c); })();
+const sunBall = new THREE.Mesh(new THREE.SphereGeometry(1700, 48, 24), new THREE.MeshBasicMaterial({ color: 0xfff4dc, fog: false }));
+const sunGlow = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color: 0xffd9a0, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true }));
+sunGlow.scale.setScalar(17000); sunBall.add(sunGlow);
+const moonMap = await new Promise(r => new THREE.TextureLoader().load('moon.jpg', t => { t.colorSpace = THREE.SRGBColorSpace; r(t); }, undefined, () => r(null)));
+const moonU = { map: { value: moonMap }, sun: { value: new THREE.Vector3(1, 0, 0) }, k: { value: 1 }, day: { value: 0 } };
+const moonBall = new THREE.Mesh(new THREE.SphereGeometry(1500, 64, 32), new THREE.ShaderMaterial({ uniforms: moonU, transparent: true,
+  vertexShader: `varying vec2 vUv; varying vec3 vN; void main(){ vUv = uv; vN = normalize(mat3(modelMatrix) * normal); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+  fragmentShader: `uniform sampler2D map; uniform vec3 sun; uniform float k, day; varying vec2 vUv; varying vec3 vN;
+  void main(){ vec3 a = texture2D(map, vUv).rgb; a = a * a; float l = max(dot(normalize(vN), sun), 0.0);
+    vec3 c = a * (vec3(1.0, 0.98, 0.94) * l * 1.6 + vec3(0.04, 0.05, 0.07) * (1.0 - day)) * k;
+    gl_FragColor = mix(vec4(sqrt(c), 1.0), vec4(min(vec3(1.0), 0.72 + 0.6 * sqrt(a)), clamp(l * 2.5, 0.0, 1.0) * 0.85), day); }` })); // by day the unlit part is the sky's own colour
+const moonGlow = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color: 0x9fb4d8, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, opacity: .5 }));
+moonGlow.scale.setScalar(10000); moonBall.add(moonGlow);
+sky.add(sunBall, moonBall);
+// turn the moon's map so the point facing us (libration lon/lat) faces the county and its north pole points to the real north
+const E1 = new THREE.Vector3(), E2 = new THREE.Vector3(), E3 = new THREE.Vector3(), F1 = new THREE.Vector3(), F2 = new THREE.Vector3(), F3 = new THREE.Vector3(), MB = new THREE.Matrix4(), MF = new THREE.Matrix4();
+function orientMoon(toUs, north, lon, lat) { const L = lon * D2R, B = lat * D2R; E1.set(Math.cos(B) * Math.cos(L), Math.sin(B), -Math.cos(B) * Math.sin(L)); // the ball's map: longitude 0 at +x, 90 E at -z
+  E2.set(0, 1, 0).addScaledVector(E1, -E1.y).normalize(); E3.crossVectors(E1, E2);
+  F1.copy(toUs); F2.copy(north).addScaledVector(F1, -north.dot(F1)).normalize(); F3.crossVectors(F1, F2);
+  MB.makeBasis(E1, E2, E3).transpose(); MF.makeBasis(F1, F2, F3); moonBall.quaternion.setFromRotationMatrix(MF.multiply(MB)); }
+
+// ---- ground heights (60 m), for the hills' shadows, the open sky and where rain lands
+const hImg = await new Promise((r, j) => { const i = new Image(); i.onload = () => r(i); i.onerror = j; i.src = 'lite/height.png'; });
+const HC = hImg.width, HR = hImg.height, G = meta.grid;
+const hArr = (() => { const c = document.createElement('canvas'); c.width = HC; c.height = HR; const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(hImg, 0, 0);
+  const p = g.getImageData(0, 0, HC, HR).data, o = new Uint16Array(HC * HR); for (let i = 0; i < HC * HR; i++) o[i] = THREE.DataUtils.toHalfFloat(Math.max(0, (p[i * 4] * 256 + p[i * 4 + 1]) / 50 - 60)); return o; })();
+const hT = new THREE.DataTexture(hArr, HC, HR, THREE.RedFormat, THREE.HalfFloatType); hT.magFilter = hT.minFilter = THREE.LinearFilter; hT.needsUpdate = true;
+const HGL = `uniform sampler2D hT; uniform vec2 hN; float hAt(vec2 xz){ return texture2D(hT, ((xz + vec2(${cx.toFixed(1)}, ${cy.toFixed(1)})) / ${G.toFixed(1)} + 0.5) / hN).r; }`;
+
+// light picture in county uv (the tiles' vMaskUv): r = light reaching the ground past the hills (soft-edged like the sun's
+// own disc), g = share of the open sky seen from the ground. Remade when the sun or moon has moved.
+const LW = PHONE ? 1024 : 2048, LH = Math.round(LW * H / W);
+const litRT = new THREE.WebGLRenderTarget(LW, LH, { depthBuffer: false, type: THREE.UnsignedByteType, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter });
+const litM = new THREE.ShaderMaterial({ uniforms: { hT: { value: hT }, hN: { value: new THREE.Vector2(HC, HR) }, L: { value: new THREE.Vector3(0, 1, 0) } },
+  vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }`,
+  fragmentShader: `${HGL} uniform vec3 L; varying vec2 vUv;
+  void main(){ vec2 p = vec2(vUv.x * ${W.toFixed(1)} - ${cx.toFixed(1)}, (1.0 - vUv.y) * ${H.toFixed(1)} - ${cy.toFixed(1)}); float h0 = hAt(p) + 3.0;
+    float vis = 0.0;
+    if (L.y > -0.01) { vec2 d = normalize(L.xz + vec2(1e-6)); float tn = L.y / max(length(L.xz), 1e-4); float t = 45.0; vis = 1.0;
+      for (int i = 0; i < ${PHONE ? 52 : 70}; i++){ float ray = h0 + t * tn; if (ray > 1250.0) break; float th = hAt(p + d * t);
+        vis = min(vis, clamp(0.5 + (ray - th) / (0.0095 * t + 25.0), 0.0, 1.0)); t *= 1.1; } }
+    float open = 0.0;
+    for (int k = 0; k < 8; k++){ float a = float(k) * 0.7853982 + 0.39; vec2 d = vec2(cos(a), sin(a)); float t = 60.0, mx = 0.0;
+      for (int i = 0; i < 10; i++){ mx = max(mx, (hAt(p + d * t) - h0) / t); t *= 1.55; } open += 1.0 - sin(atan(max(mx, 0.0))); }
+    gl_FragColor = vec4(vis, open / 8.0, 0.0, 1.0); }` });
+const litQ = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), litM), litS = new THREE.Scene(), litC = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1); litS.add(litQ); litQ.frustumCulled = false;
+const lastL = new THREE.Vector3(0, -2, 0);
+function bakeLight(dir) { if (dir.angleTo(lastL) < .004) return; lastL.copy(dir); litM.uniforms.L.value.copy(dir);
+  const rt = renderer.getRenderTarget(); renderer.setRenderTarget(litRT); renderer.render(litS, litC); renderer.setRenderTarget(rt); }
+wx.lit.value = litRT.texture;
+
+// ---- clouds and rain pictures over the box, one per 10 minutes
+const cloudArr = new Uint8Array(TW * TH), rainArr = new Uint8Array(TW * TH);
+const cloudT = new THREE.DataTexture(cloudArr, TW, TH, THREE.RedFormat, THREE.UnsignedByteType); cloudT.magFilter = cloudT.minFilter = THREE.LinearFilter; cloudT.needsUpdate = true;
+const rainT = new THREE.DataTexture(rainArr, TW, TH, THREE.RedFormat, THREE.UnsignedByteType); rainT.magFilter = rainT.minFilter = THREE.LinearFilter; rainT.needsUpdate = true;
+wx.cloud.value = cloudT;
+const iso = ms => new Date(ms).toISOString().slice(0, 19) + 'Z';
+const PW = Math.round((LL.e - LL.w) / .005), PH = Math.round((LL.n - LL.s) / .005);
+const bbox = `${LL.s.toFixed(4)},${LL.w.toFixed(4)},${LL.n.toFixed(4)},${LL.e.toFixed(4)}`;
+const pixelsOf = async (u) => { const r = await fetch(u, { signal: AbortSignal.timeout(12000) }); if (!r.ok) return null; const b = await r.blob(); if (!/^image\//.test(b.type)) return null;
+  const im = await createImageBitmap(b, { colorSpaceConversion: 'none', premultiplyAlpha: 'none' }); const c = document.createElement('canvas'); c.width = im.width; c.height = im.height;
+  const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(im, 0, 0); return { w: im.width, h: im.height, d: g.getImageData(0, 0, im.width, im.height).data }; };
+// sample a lat/lon picture (north-up, the request's box) at a texel's place, moved by dE/dN metres
+const MLAT = 111320, MLON = 111320 * Math.cos(LAT * D2R);
+function resample(img, val, out, dE = 0, dN = 0) { const { w, h } = img, v = val(img);
+  for (let i = 0; i < TW * TH; i++) { const la = TLL[i * 2] + dN / MLAT, lo = TLL[i * 2 + 1] + dE / MLON;
+    const fx = (lo - LL.w) / (LL.e - LL.w) * w - .5, fy = (LL.n - la) / (LL.n - LL.s) * h - .5, x0 = Math.max(0, Math.min(w - 2, Math.floor(fx))), y0 = Math.max(0, Math.min(h - 2, Math.floor(fy)));
+    const ax = Math.min(1, Math.max(0, fx - x0)), ay = Math.min(1, Math.max(0, fy - y0)), k = y0 * w + x0;
+    out[i] = Math.round((v[k] * (1 - ax) + v[k + 1] * ax) * (1 - ay) + (v[k + w] * (1 - ax) + v[k + w + 1] * ax) * ay); } }
+// GeoColor to cloud (0-255). Day: clouds are the white, grey-to-bluish bright parts (brown and green land, dark water and grey
+// towns stay under the threshold). Night: GeoColor shows clouds grey from the infrared and low cloud and fog light blue over a dark
+// background with orange city lights; light shines through fog, so city-light pixels take the cloud around them.
+const sm = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+const geoCloud = (day) => img => { const n = img.w * img.h, d = img.d, o = new Float32Array(n), fl = [];
+  for (let i = 0; i < n; i++) { const r = d[i * 4], g = d[i * 4 + 1], b = d[i * 4 + 2], a = d[i * 4 + 3]; if (a < 128) { o[i] = 0; continue; }
+    const lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255, rb = b / Math.max(r, 1), sat = (Math.max(r, g, b) - Math.min(r, g, b)) / Math.max(1, Math.max(r, g, b));
+    const dd = sm(.42, .74, lum) * sm(.72, .92, rb) * (1 - sm(.3, .5, sat) * (rb < 1.05 ? 1 : 0));
+    const dn = sm(.19, .45, lum) * sm(.82, 1.0, rb);
+    o[i] = 255 * (dn + (dd - dn) * day); if (day < .5 && rb < .9 && lum > .18) { o[i] = -1; fl.push(i); } }
+  for (let p = 0; p < 12; p++) { let left = 0; const q = o.slice(); for (let i = 0; i < n; i++) if (q[i] < 0) { let s = 0, k = 0; for (const j of [i - 1, i + 1, i - img.w, i + img.w]) if (j >= 0 && j < n && q[j] >= 0) { s += q[j]; k++; } if (k) o[i] = s / k; else left++; } if (!left) break; }
+  for (let i = 0; i < n; i++) if (o[i] < 0) o[i] = 0;
+  if (fl.length) for (let p = 0; p < 6; p++) { const q = o.slice(); for (const i of fl) { let s = 0, k = 0; for (const j of [i - 1, i + 1, i - img.w, i + img.w, i - img.w - 1, i - img.w + 1, i + img.w - 1, i + img.w + 1]) if (j >= 0 && j < n) { s += q[j]; k++; } o[i] = s / k; } }
+  return o; };
+// NEXRAD composite colours (IEM n0q palette, index i = -32.5 + i/2 dBZ) to rain rate, 0-255 = log scale of mm/h
+const PAL = 'ffffff,85718f,85728f,86738d,87758b,87768b,887789,897987,897a87,8a7b85,8b7d84,8b7e84,8c7f82,8d8180,8d8280,8e837e,8f847c,8f857c,90877b,918879,918979,928b77,938d75,969153,989457,9b975b,9d9a60,a09d64,a3a068,a5a36d,a8a671,aaa976,adac7a,b0af7e,b2b283,b7b88c,babb90,bdbe94,bfc199,c2c49d,c4c7a2,c7caa6,cacdaa,ccd0af,d2d4b4,cfd2b4,c9ccb4,c6c9b4,c3c7b4,c0c4b4,bdc1b4,b9beb4,b6bbb4,b3b9b4,b0b6b4,adb3b4,aab0b4,a4abb4,a0a8b4,9da5b4,9aa2b4,97a0b4,949db4,919ab4,949bb5,9098b4,8c95b3,8892b2,808cb0,7c89af,7886ae,7483ac,7080ab,6c7daa,6779a9,6376a8,5f73a7,5b70a6,576da4,4f67a2,4b64a1,4761a0,435e9f,415b9e,4361a2,4568a6,486faa,4a76ae,4d7db2,4f84b6,518bbb,5699c3,599fc7,5ba6cb,5eadcf,60b4d4,62bbd8,65c2dc,67c9e0,6ad0e4,6fd6e8,68d6d7,59d6b3,52d6a2,4bd690,43d67e,3cd66d,35d65b,11d518,11d117,10cd17,10c816,10c416,0fbc15,0fb714,0eb314,0eaf13,0eab13,0da612,0da212,0d9e11,0c9911,0c9510,0c9110,0b880f,0b840e,0a800e,0a7c0d,0a770d,09730c,096f0c,096b0b,08660b,08620a,095e09,327308,467d08,5b8807,6f9207,849d06,98a806,adb205,c1bd05,d6c704,ead204,ffe200,ffd800,ffd300,ffce00,ffc900,ffc400,ffc000,ffbb00,ffb600,ffb100,ffac00,ffa700,ffa200,ff9900,ff9400,ff8f00,ff8a00,ff8500,ff8000,ff0000,f80000,f10000,ea0000,e30000,d50000,cd0000,c60000,bf0000,b80000,b10000,aa0000,a30000,9b0000,940000,8d0000,7f0000,780000,710000,ffffff,fff5ff,ffeaff,ffdfff,ffd4ff,ffc9ff,ffbeff,ffb3ff,ff9dff,ff92ff,ff75ff,fc6bfd,f960fa,f656f7,f34bf4,f040f1,ed36ef,ea2bec,e720e9,e10be3,b200ff,ac00fc,a400f7,9b00f4,9300ef,8800ea,8300e8,7900e2,7200dd,6900db'.split(',');
+const DBZ = new Map(); PAL.forEach((h, i) => { if (i) DBZ.set(parseInt(h, 16), -32.5 + i / 2); });
+const rainOf = img => { const n = img.w * img.h, d = img.d, o = new Float32Array(n);
+  for (let i = 0; i < n; i++) { if (d[i * 4 + 3] < 128) continue; const z = DBZ.get(d[i * 4] << 16 | d[i * 4 + 1] << 8 | d[i * 4 + 2]); if (z === undefined || z < 12) continue;
+    const mmh = Math.pow(Math.pow(10, z / 10) / 200, 1 / 1.6); o[i] = Math.min(255, 255 * Math.log2(1 + mmh) / 7); } return o; }; // 127 mm/h = 255
+
+const sat = new Map(), rad = new Map(); let obs = null, cloudH = 1500;
+const GIBS = t => `https://gibs.earthdata.nasa.gov/wms/epsg4326/best/wms.cgi?SERVICE=WMS&REQUEST=GetMap&VERSION=1.3.0&LAYERS=GOES-West_ABI_GeoColor&CRS=EPSG:4326&BBOX=${bbox}&WIDTH=${PW}&HEIGHT=${PH}&FORMAT=image/png&TIME=${iso(t)}`;
+const IEM = t => `https://mesonet.agron.iastate.edu/cgi-bin/wms/nexrad/n0q-t.cgi?SERVICE=WMS&REQUEST=GetMap&VERSION=1.1.1&LAYERS=nexrad-n0q-wmst&SRS=EPSG:4326&BBOX=${LL.w.toFixed(4)},${LL.s.toFixed(4)},${LL.e.toFixed(4)},${LL.n.toFixed(4)}&WIDTH=${PW}&HEIGHT=${PH}&FORMAT=image/png&TRANSPARENT=true&TIME=${iso(t)}`;
+// lowest reported cloud layer at Buchanan Field (KCCR), metres above the ground there (about 7 m above sea level)
+async function getObs() { try { const j = await fetch('https://api.weather.gov/stations/KCCR/observations/latest', { signal: AbortSignal.timeout(8000) }).then(r => r.json()); const p = j.properties || {};
+  const lay = (p.cloudLayers || []).filter(l => l.base && l.base.value != null && l.amount !== 'CLR' && l.amount !== 'SKC').sort((a, b) => a.base.value - b.base.value);
+  const fog = (p.presentWeather || []).some(w => /fog/i.test(w.weather || '')) || (p.textDescription || '').match(/fog/i);
+  obs = { t: Date.parse(p.timestamp), wdir: p.windDirection && p.windDirection.value, wspd: p.windSpeed && p.windSpeed.value, base: lay.length ? lay[0].base.value : null, fog: !!fog };
+  if (obs.fog) cloudH = Math.max(60, obs.base == null ? 120 : Math.min(obs.base, 300)); else if (obs.base != null) cloudH = Math.min(4000, Math.max(150, obs.base)); } catch (e) { } }
+async function getFrames(times) { const q = times.slice(), jobs = [];
+  for (let k = 0; k < (PHONE ? 3 : 4); k++) jobs.push((async () => { while (q.length) { const t = q.shift();
+    if (!sat.has(t)) { const img = await pixelsOf(GIBS(t)).catch(() => null); let any = false; if (img) for (let i = 3; i < img.d.length; i += 4) if (img.d[i] > 0) { any = true; break; }
+      if (img && any) { const day = sm(-8, 5, skyAt(t).sAlt); sat.set(t, { img, day, a: null }); } }
+    if (!rad.has(t)) { const img = await pixelsOf(IEM(t)).catch(() => null); if (img) rad.set(t, { a: (() => { const o = new Uint8Array(TW * TH); resample(img, rainOf, o); return o; })() }); }
+    done++; prep(.1 + .8 * done / total); } })());
+  let done = 0; const total = times.length; await Promise.all(jobs); }
+// a satellite frame's cloud texels at the current cloud height (parallax moved back)
+const satArr = f => { if (!f.a || f.h !== cloudH) { f.a = f.a || new Uint8Array(TW * TH); resample(f.img, geoCloud(f.day), f.a, PAR.e * cloudH, PAR.n * cloudH); f.h = cloudH; } return f.a; };
+const latest = m => { let b = -1; for (const t of m.keys()) if (t > b) b = t; return b; };
+const before = (m, T) => { let b = null; for (const t of m.keys()) if (t <= T + 1 && (b === null || t > b)) b = t; if (b === null) for (const t of m.keys()) if (b === null || t < b) b = t; return b; };
+
+// ---- cloud layer: stacked sheets, thicker where the satellite cloud is denser; only over the county (the map is a cut-out)
+const NL = LIGHT ? 3 : PHONE ? 5 : 8;
+const cloudU = { cT: { value: cloudT }, rT: { value: rainT }, mT: { value: maskT }, box: wx.box, base: { value: 1500 }, thick: { value: 700 }, lc: { value: new THREE.Color(1, 1, 1) }, sc: { value: new THREE.Color(.6, .65, .7) }, dir: wx.dir, op: { value: 1 } };
+const cg = new THREE.InstancedBufferGeometry().copy(new THREE.PlaneGeometry(W, H, 1, 1).rotateX(-Math.PI / 2)); cg.instanceCount = NL;
+cg.setAttribute('lay', new THREE.InstancedBufferAttribute(new Float32Array(Array.from({ length: NL }, (_, i) => i / (NL - 1))), 1));
+const clouds = new THREE.Mesh(cg, new THREE.ShaderMaterial({ uniforms: cloudU, transparent: true, depthWrite: false, side: THREE.DoubleSide,
+  vertexShader: `attribute float lay; uniform float base, thick; varying vec3 vP; varying float vL; void main(){ vL = lay; vec3 p = position; p.y = base + lay * thick; vP = (modelMatrix * vec4(p, 1.0)).xyz; gl_Position = projectionMatrix * viewMatrix * vec4(vP, 1.0); }`,
+  fragmentShader: `uniform sampler2D cT, rT, mT; uniform vec4 box; uniform vec3 lc, sc, dir; uniform float op; varying vec3 vP; varying float vL;
+  void main(){ vec2 mu = vec2((vP.x + ${cx.toFixed(1)}) / ${W.toFixed(1)}, 1.0 - (vP.z + ${cy.toFixed(1)}) / ${H.toFixed(1)}); if (texture2D(mT, mu).r < 0.5) discard;
+    vec2 e = vec2(1500.0 / ${W.toFixed(1)}, 1500.0 / ${H.toFixed(1)}); float edge = 0.25 * (texture2D(mT, mu + vec2(e.x, 0.0)).r + texture2D(mT, mu - vec2(e.x, 0.0)).r + texture2D(mT, mu + vec2(0.0, e.y)).r + texture2D(mT, mu - vec2(0.0, e.y)).r);
+    vec2 u = (vP.xz - box.xy) / box.zw; float d = texture2D(cT, u).r, r = texture2D(rT, u).r;
+    float th = 0.08 + vL * 0.8; float a = smoothstep(th, th + 0.18, d); if (a < 0.003) discard;
+    float top = smoothstep(th + 0.25, th, d); // near this sheet's edge = the cloud's top surface
+    vec3 c = sc * (0.75 + 0.25 * vL) + lc * (0.25 + 0.75 * vL) * (0.55 + 0.45 * top) * max(dir.y + 0.15, 0.0) * 1.4;
+    c *= 1.0 - 0.45 * smoothstep(0.1, 0.6, r);   // rain clouds are darker
+    gl_FragColor = vec4(c, edge * edge * a * op * ${(1.6 / NL).toFixed(3)} * (0.6 + 0.4 * d)); }` }));
+clouds.frustumCulled = false; clouds.renderOrder = 3; clouds.visible = false; scene.add(clouds);
+
+// ---- rain: streaks from the cloud base to the ground where the radar sees rain, as many as its rate
+const NR = LIGHT ? 3000 : PHONE ? 8000 : 24000;
+const rp = new Float32Array(NR * 2 * 3), rs = new Float32Array(NR * 2 * 4);
+for (let i = 0; i < NR; i++) { const a = Math.random(), b = Math.random(), c = Math.random(), d = Math.random(); for (let e = 0; e < 2; e++) { rs.set([a, b, c, d], (i * 2 + e) * 4); rp[(i * 2 + e) * 3 + 1] = e; } }
+const rgeo = new THREE.BufferGeometry(); rgeo.setAttribute('position', new THREE.BufferAttribute(rp, 3)); rgeo.setAttribute('seed', new THREE.BufferAttribute(rs, 4));
+const rainU = { rT: { value: rainT }, mT: { value: maskT }, hT: { value: hT }, hN: { value: new THREE.Vector2(HC, HR) }, box: wx.box, base: cloudU.base, time: { value: 0 }, len: { value: 60 }, wind: { value: new THREE.Vector2() }, col: { value: new THREE.Color(.7, .75, .82) } };
+const rain = new THREE.LineSegments(rgeo, new THREE.ShaderMaterial({ uniforms: rainU, transparent: true, depthWrite: false,
+  vertexShader: `${HGL} uniform sampler2D rT; uniform vec4 box; uniform float base, time, len; uniform vec2 wind; attribute vec4 seed; varying float vA; varying vec2 vMu;
+  void main(){ vec2 xz = vec2(-${cx.toFixed(1)} + seed.x * ${W.toFixed(1)}, -${cy.toFixed(1)} + seed.y * ${H.toFixed(1)}); float r = texture2D(rT, (xz - box.xy) / box.zw).r;
+    vA = step(seed.w, r * 1.6) * step(0.02, r); vMu = vec2(seed.x, 1.0 - seed.y);
+    float g = hAt(xz), f = fract(seed.z + time * (9.0 / max(base - g, 50.0)));
+    vec3 p = vec3(xz.x, mix(base, g, f), xz.y); p.xz -= wind * (1.0 - f) * (base - g) * 0.15; p += vec3(wind * 0.15, 1.0) * len * position.y;
+    if (vA < 0.5 || p.y < g) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; } gl_Position = projectionMatrix * viewMatrix * vec4(p, 1.0); }`,
+  fragmentShader: `uniform sampler2D mT; uniform vec3 col; varying float vA; varying vec2 vMu; void main(){ if (texture2D(mT, vMu).r < 0.5) discard; gl_FragColor = vec4(col, 0.45); }` }));
+rain.frustumCulled = false; rain.renderOrder = 4; rain.visible = false; scene.add(rain);
+
+// ---- the light for a moment: sun by day, moon by night, the sky's own light in between
+const keep = { hemiI: lights.hemi.intensity, hemiC: lights.hemi.color.clone(), hemiG: lights.hemi.groundColor.clone(), sunI: lights.sun.intensity, sunC: lights.sun.color.clone(), sunP: lights.sun.position.clone(), fillI: lights.fill.intensity, bg: '' };
+const C = (r, g, b) => new THREE.Color(r, g, b), mixC = (a, b, t) => a.clone().lerp(b, Math.min(1, Math.max(0, t)));
+let T = 0, sk = null, cover = 0, rainy = 0, active = false;
+const sv = new THREE.Vector3(), mv = new THREE.Vector3();
+function apply() {
+  sk = skyAt(T); skyVec(sk.sAz, sk.sAlt, sv); skyVec(sk.mAz, sk.mAlt, mv);
+  // pictures for this moment: the latest at or before it
+  const ts = before(sat, T), tr = before(rad, T);
+  if (ts !== null) cloudArr.set(satArr(sat.get(ts))); else cloudArr.fill(0); cloudT.needsUpdate = true;
+  if (tr !== null) rainArr.set(rad.get(tr).a); else rainArr.fill(0); rainT.needsUpdate = true;
+  { let s = 0, n = 0, rr = 0; for (let r = Math.round(M / RES); r < TH - M / RES; r += 2) for (let c = Math.round(M / RES); c < TW - M / RES; c += 2) { s += cloudArr[r * TW + c]; rr += rainArr[r * TW + c] > 8 ? 1 : 0; n++; } cover = s / n / 255; rainy = rr / n; }
+  const day = sm(-6, 6, sk.sAlt), sunUp = sm(-.8, 5, sk.sAlt), moonUp = sm(-.8, 5, sk.mAlt) * (1 - sm(-4, 2, sk.sAlt)); // moonlight counts once the sun is down
+  const warm = 1 - sm(2, 32, sk.sAlt);
+  const sunC = mixC(C(1, .96, .9), C(1, .52, .26), warm), sunI = 2.4 * sunUp * (.55 + .45 * sm(0, 30, sk.sAlt));
+  const moonI = .9 * sk.frac * moonUp, useSun = sunI >= moonI * .5;
+  const L = useSun ? sv : mv; wx.dir.value.copy(L); bakeLight(L);
+  lights.sun.position.copy(L).multiplyScalar(40000); lights.sun.color.copy(useSun ? sunC : C(.72, .8, 1)); lights.sun.intensity = useSun ? sunI : moonI;
+  // sky light: blue by day, warm in twilight, deep blue at night (a little more under a moon); greyer and softer under cloud
+  const tw = sm(-14, 4, sk.sAlt), twc = 1 - Math.abs(sm(-12, 6, sk.sAlt) * 2 - 1);
+  let hc = mixC(C(.32, .4, .7), C(.88, .93, 1), tw).lerp(C(.95, .72, .62), twc * .45); hc.lerp(C(.85, .86, .88), cover * .7);
+  lights.hemi.color.copy(hc); lights.hemi.groundColor.copy(mixC(C(.05, .05, .07), C(.23, .2, .18), tw));
+  lights.hemi.intensity = .16 + .6 * tw ** 1.6 + .12 * sk.frac * moonUp + .15 * cover * tw; lights.fill.intensity = 0;
+  wx.k.value = .85; wx.h.value = cloudH;
+  cloudU.base.value = cloudH; cloudU.thick.value = obs && obs.fog ? 180 : 700;
+  cloudU.lc.value.copy(useSun ? sunC : C(.72, .8, 1)).multiplyScalar(useSun ? Math.min(1, sunI / 1.6) : moonI * .5);
+  cloudU.sc.value.copy(hc).multiplyScalar(lights.hemi.intensity * 1.1).lerp(C(.5, .52, .6), 1 - tw); // at night cloud and fog glow from town light cloudU.op.value = 1;
+  rainU.col.value.copy(hc).multiplyScalar(.4 + lights.hemi.intensity * .8);
+  // the rock walls and base follow the overall light
+  const lev = Math.min(1, (lights.sun.intensity * Math.max(.3, L.y) + lights.hemi.intensity) / 1.3);
+  wallU.wxK.value = .12 + .88 * lev; wallU.wxC.value.set(hc.r * .3 + .7, hc.g * .3 + .7, hc.b * .3 + .7);
+  // the balls
+  sunBall.visible = sk.sAlt > -.3; sunBall.position.copy(sv).multiplyScalar(DIST); sunBall.material.color.copy(mixC(C(1, .97, .88), C(1, .6, .3), warm));
+  sunGlow.material.color.copy(mixC(C(1, .9, .7), C(1, .5, .25), warm)); sunGlow.material.opacity = .9 - .5 * cover;
+  moonBall.visible = sk.mAlt > -.3; moonBall.position.copy(mv).multiplyScalar(DIST); moonU.sun.value.copy(sv).sub(mv.clone().multiplyScalar(3.844e8 / 1.496e11)).normalize(); // from the moon toward the sun
+  orientMoon(mv.clone().negate(), sk.north, sk.lon, sk.lat); moonU.k.value = 1 - .35 * day; moonU.day.value = day; moonGlow.material.opacity = .5 * sk.frac * (1 - day);
+  // the page behind the county is the sky's colour
+  const top = mixC(C(.02, .03, .07), C(.30, .52, .78), tw).lerp(C(.36, .26, .42), twc * .5).lerp(C(.52, .55, .6), cover * .6 * tw);
+  const hor = mixC(C(.06, .08, .14), C(.70, .82, .92), tw).lerp(C(.98, .62, .42), twc * .7).lerp(C(.72, .74, .77), cover * .6 * tw);
+  document.body.style.background = `radial-gradient(ellipse at 50% 35%, ${hor.getStyle()} 0%, ${top.getStyle()} 75%)`;
+  document.documentElement.style.background = top.getStyle();
+  cc.kick(3); drawTrack(); }
+
+// ---- the dial: the last three hours to now; drag to go back
+let slotEl = null; const fmt = ms => new Date(ms).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+const t1 = () => Math.max(Date.now(), latest(sat), latest(rad)), t0 = () => t1() - SPAN;
+function drawTrack() { if (!slotEl) return; const a = t0(), b = t1(), pos = t => (t - a) / (b - a) * 100; let h = '<div class="rail"></div>';
+  for (let t = Math.ceil(a / 36e5) * 36e5; t <= b; t += 36e5) { const p = pos(t); if (p > 4 && p < 90) h += `<div class="tk" style="left:${p}%"></div><div class="t" style="left:${p}%">${new Date(t).toLocaleTimeString([], { hour: 'numeric' })}</div>`; }
+  const now = b - T < 9e4; h += `<div class="hd" style="left:${pos(T)}%"><div class="lb">${now ? 'Now' : fmt(T)}</div></div>`; slotEl.innerHTML = h; }
+function mountTrack(slot) { slotEl = document.createElement('div'); slotEl.id = 'wxtrack'; slot.append(slotEl);
+  let drag = false; const at = e => { const r = slotEl.getBoundingClientRect(), f = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)), a = t0(), b = t1(); let t = a + f * (b - a); if (b - t < 4e5) t = b; return t; };
+  const go = e => { const t = at(e); if (Math.abs(t - T) > 3e4) { T = t; apply(); } };
+  slotEl.addEventListener('pointerdown', e => { drag = true; slotEl.setPointerCapture(e.pointerId); go(e); });
+  slotEl.addEventListener('pointermove', e => drag && go(e)); slotEl.addEventListener('pointerup', () => { drag = false; });
+  drawTrack(); }
+
+// rain moves; everything else only when something changes
+let lastF = 0; (function loop(t) { requestAnimationFrame(loop); if (!active) return;
+  if (rain.visible && rainy > 0) { rainU.time.value = t / 1000; rainU.len.value = Math.min(900, Math.max(15, camera.position.distanceTo(controls.target) * .012)); cc.kick(1); }
+  if (t - lastF > 3e4) { lastF = t; if (Date.now() - T < 9e5 && t1() - T < 9e5) { const was = T; T = Date.now(); if (Math.abs(T - was) > 3e4) apply(); } } })(0);
+
+// newest pictures every 10 minutes while the tab is open
+let refreshing = false;
+setInterval(async () => { if (!active || refreshing || document.hidden) return; refreshing = true;
+  try { await getObs(); const end = Math.floor(Date.now() / STEP) * STEP, want = []; for (let t = end - 3 * STEP; t <= end; t += STEP) if (!sat.has(t) || !rad.has(t)) want.push(t);
+    await getFrames(want); for (const m of [sat, rad]) for (const t of [...m.keys()]) if (t < Date.now() - SPAN - STEP) m.delete(t); if (Date.now() - T < 12e5) T = Date.now(); apply(); } catch (e) { } refreshing = false; }, STEP);
+
+// ---- prepared during the loading screen: data, pictures, light and shaders, so the tab opens ready
+let ready = null;
+window.ccWxReady = () => ready || (ready = (async () => { prep(.02);
+  const end = Math.floor(Date.now() / STEP) * STEP, times = []; for (let t = end - SPAN; t <= end; t += STEP) times.push(t);
+  await Promise.all([getObs(), getFrames(times)]); T = Date.now();
+  // build everything once, hidden behind the coin, so the first click shows it at once
+  const was = wx.on.value; wx.on.value = 1; apply(); for (const o of [sky, clouds, rain]) o.visible = true;
+  try { renderer.compile(scene, camera); } catch (e) { }
+  for (const o of [sky, clouds, rain]) o.visible = false; wx.on.value = was; restore(); prep(1); })());
+
+function restore() { lights.hemi.intensity = keep.hemiI; lights.hemi.color.copy(keep.hemiC); lights.hemi.groundColor.copy(keep.hemiG); lights.sun.intensity = keep.sunI;
+  lights.sun.color.copy(keep.sunC); lights.sun.position.copy(keep.sunP); lights.fill.intensity = keep.fillI; wallU.wxK.value = 1; wallU.wxC.value.set(1, 1, 1);
+  document.body.style.background = ''; document.documentElement.style.background = ''; }
+
+// on opening, the camera swings round (same distance and tilt) to look toward the sun, or the moon at night, so its ball stands
+// in the sky beyond the county
+let anim = null;
+function faceLight() { if (LIGHT || !sk) return; const L = sk.sAlt > -.3 ? sv : sk.mAlt > -.3 ? mv : null; if (!L) return;
+  const t = controls.target, o = camera.position.clone().sub(t), r = o.length(), ph = Math.acos(Math.max(-1, Math.min(1, o.y / r))), a0 = Math.atan2(o.x, o.z);
+  let a1 = Math.atan2(-L.x, -L.z), da = a1 - a0; da = Math.atan2(Math.sin(da), Math.cos(da)); if (Math.abs(da) < .05) return;
+  const t0 = performance.now(), ar = controls.autoRotate; controls.autoRotate = false;
+  anim = () => { let u = Math.min(1, (performance.now() - t0) / 1600); u = u < .5 ? 2 * u * u : 1 - (-2 * u + 2) ** 2 / 2; const a = a0 + da * u;
+    camera.position.set(t.x + r * Math.sin(ph) * Math.sin(a), t.y + r * Math.cos(ph), t.z + r * Math.sin(ph) * Math.cos(a)); camera.lookAt(t); cc.kick(2); if (u >= 1) anim = null; }; }
+addEventListener('pointerdown', () => { anim = null; }, true);
+(function spin() { requestAnimationFrame(spin); if (anim) anim(); })();
+const tab = { id: 'weather', label: 'Weather',
+  enter(slot) { active = true; document.body.classList.add('wxsky'); wx.on.value = 1; for (const o of [sky, clouds, rain]) o.visible = true; if (Date.now() - T < 12e5) T = Date.now(); mountTrack(slot); apply(); faceLight(); },
+  leave() { active = false; wx.on.value = 0; for (const o of [sky, clouds, rain]) o.visible = false; slotEl = null; restore(); setTimeout(() => document.body.classList.remove('wxsky'), 1300); cc.kick(3); } };
+if (window.ccTabs) window.ccTabs.add(tab); else addEventListener('cctabs-ready', () => window.ccTabs.add(tab), { once: true });
+window.ccWx = { get T() { return T; }, set T(v) { T = v; apply(); }, sat, rad, get obs() { return obs; }, get cover() { return cover; }, get sky() { return sk; }, cloudU, rainU, apply }; // for testing

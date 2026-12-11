@@ -119,12 +119,15 @@ const flip = async im => createImageBitmap(im, { imageOrientation: 'flipY', colo
 // code, the History catalog and its whole-county tiles, and the photo map's coarse levels
 // phones skip the big tab-only files (History's top layer 7 MB, the region relief 0.9 MB, the calendar 0.3 MB): they load when that tab is opened,
 // so a visitor who only reads the News map never spends their data on them
-const WARM = ['news.json', 'categories.json', 'bridge3d.json', 'bridges3d.json', 'news.js', 'calendar.js', 'bounds.js', 'hist_ground.js', 'hist/catalog.json', ...(PHONE ? [] : ['region_tin.json', 'calendar.json', 'hist/p_top.json'])]; // p_top gets the catalog's ?v= below, as hist_ground.js asks for it
+// Kevin 2026-12-11: everything is loaded during the loading screen, on every device, and nothing downloads after it: every
+// tab's data (History's top layer, the town maps, the region relief, the calendar, the place and precinct lines of every election)
+const WARM = ['news.json', 'categories.json', 'bridge3d.json', 'bridges3d.json', 'news.js', 'calendar.js', 'bounds.js', 'hist_ground.js', 'hist/catalog.json', 'region_tin.json', 'calendar.json', 'hist/p_top.json', 'hist_towns.json', 'bounds/places.json', 'bounds/precincts.json']; // p_top gets the catalog's ?v= below, as hist_ground.js asks for it
 total = 9 + WARM.length; // the model's own files (9) and these
 // only into the browser's cache, four at a time: each file is read and let go, nothing is decoded or kept in memory
 let mapGo; const mapIn = new Promise(r => { mapGo = r; });   // the map's own pictures go first; this waits for them
 const warm = (async () => { await mapIn; const q = WARM.slice(); await Promise.all([0, 1, 2, 3].map(async () => { while (q.length) { const u = q.shift();
-  try { let w = u; if (u === 'hist/p_top.json') { const c = await fetch('hist/catalog.json').then(r => r.json()).catch(() => ({})); if (c.v) w += '?v=' + c.v; } const r = await fetch(w, { priority: 'low' }); await r.arrayBuffer(); } catch (e) { } tick(); } })); })();
+  try { let w = u; if (u === 'hist/p_top.json') { const c = await fetch('hist/catalog.json').then(r => r.json()).catch(() => ({})); if (c.v) w += '?v=' + c.v; } const r = await fetch(w, { priority: 'low' });
+    if (u === 'bounds/precincts.json') { const j = await r.json(); for (const x of j.sets || []) { q.push('bounds/' + x.f); total++; } } else await r.arrayBuffer(); } catch (e) { } tick(); } })); })();
 const [maskF, wallF] = await Promise.all([flip(maskIm), flip(wallIm)]);
 
 const { cols, rows, grid: G, zmax, zmin } = meta;
@@ -529,7 +532,7 @@ const barTimer = setTimeout(() => { if (!window.coinReady) document.getElementBy
 // 2 s more and then keeps downloading in the background, so a slow phone connection never keeps the coin turning (Kevin 2026-12-10)
 // every wait here has a time limit, so the map always arrives even if a download or the coin stalls (a reload once hung for minutes)
 const cap = (p, ms) => Promise.race([p, new Promise(r => setTimeout(r, ms))]);
-await cap(lateLoad(), 15000); mapGo(); await Promise.race([warm, new Promise(r => setTimeout(r, 2000))]);
+await cap(lateLoad(), 15000); mapGo(); await cap(warm, 60000); // all of it (a stalled download gives up after a minute)
 // on a slow device the coin may still be starting: give it a few seconds, so the loading screen always ends with the coin
 if (!LIGHT) await Promise.race([new Promise(r => { const f = () => window.coinReady ? r() : setTimeout(f, 100); f(); }), new Promise(r => setTimeout(r, 8000))]);
 clearTimeout(barTimer); document.getElementById('loadbar').style.width = '100%'; window.coinBar && window.coinBar(100, true);
@@ -539,8 +542,9 @@ setTimeout(() => { const t = document.getElementById('loadtrack'); if (t) t.clas
 setTimeout(() => { const c = document.getElementById('loadbarcv'); if (c) c.style.visibility = 'hidden'; }, 2300);
 { const L = document.getElementById('load'), MS = 5200, end = camera.position.clone(), dir = end.clone().sub(controls.target), dEnd = dir.length(); dir.normalize();
   const sm = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); }, bg = document.getElementById('loadbg');
-  const fly = window.coinReady && window.coinFly ? window.coinFly(MS) : null;
-  if (fly && fly.start && fly.done) { let tFly = 0; fly.start.then(() => { tFly = performance.now(); });   // the coin's fly-through clock starts here
+  // the coin is told to fly only once everything below is prepared: it flies at its next face-on after being told, so telling it
+  // first let it fly through onto a county that was still being prepared (Kevin 2026-12-11: a long gap between seal and map)
+  if (window.coinReady && window.coinFly) { let fly = null, tFly = 0;
     // centre the county: aim at the middle of the whole block (keeping the viewing angle), so it sits balanced in the page
     { const bb = new THREE.Box3(); model.updateMatrixWorld(true); model.traverseVisible(o => { if (o.isMesh && o.geometry) { o.geometry.computeBoundingBox && !o.geometry.boundingBox && o.geometry.computeBoundingBox(); bb.union(o.geometry.boundingBox.clone().applyMatrix4(o.matrixWorld)); } }); const c = bb.getCenter(new THREE.Vector3()), off = camera.position.clone().sub(controls.target); controls.target.copy(c); camera.position.copy(c).add(off); }
     // the county's size on screen at the usual view: its farthest points from the screen centre, across and up/down (CSS px)
@@ -550,6 +554,7 @@ setTimeout(() => { const c = document.getElementById('loadbarcv'); if (c) c.styl
     // where the fly-through ends: the county filling the screen (about 92% of its width, 80% of its height, clear of the bars)
     const dFill = Math.max(controls.minDistance, dEnd * Math.max(X / (.46 * innerWidth), Y / (.40 * innerHeight)));
     const Pf = Math.hypot(X, Y) * dEnd / dFill;   // its farthest point from the centre once there
+    { const o = camera.position.clone().sub(controls.target).normalize(); window.ccHome = { t: controls.target.clone(), r: dFill, p: Math.acos(Math.max(-1, Math.min(1, o.y))), az: Math.atan2(o.x, o.z) }; } // the seal button's view
     // the county grows with the ring as the camera flies through it: kept inside the coin's outer edge on screen (the gold ring hides
     // what lies behind it) and easing smoothly into the full-screen view; it turns from the moment it shows, so there is no pause
     const place = () => { const ro = window.coinOpen || Math.min(innerWidth, innerHeight) * .3, q = Pf / (.97 * ro);
@@ -562,11 +567,16 @@ setTimeout(() => { const c = document.getElementById('loadbarcv'); if (c) c.styl
     { const off = camera.position.clone().sub(controls.target).normalize(); camera.position.copy(controls.target).addScaledVector(off, dFill);
       camera.updateMatrixWorld(); fitDepth(); const t1 = performance.now();
       while (zoom && performance.now() - t1 < 4000) { zoom.update(); if (!zoom.busy()) break; await new Promise(r => setTimeout(r, 4)); } // hidden behind the coin, so it may run flat out
+      // History's ground for the same view too, so the History tab opens ready instead of on a blank or old map (Kevin 2026-12-11:
+      // everything is prepared during the intro); news.js loads hist_ground.js, waited for up to 5 s
+      { const t2 = performance.now(); while (!window.ccHistReady && performance.now() - t2 < 5000) await new Promise(r => setTimeout(r, 50));
+        if (window.ccHistReady) await window.ccHistReady(15000).catch(() => null); }
       if (zoom) zoom.update(); renderer.render(scene, camera); hold = true; }
     place(); dirty = Math.max(dirty, 2); lastDraw = -1e9;   // one draw at the new view now, so it is ready behind the coin
+    fly = window.coinFly(MS); fly.start.then(() => { tFly = performance.now(); });   // the coin's fly-through clock starts here
     // the coin keeps its own pace until a face turns to the viewer (at most about 11 s); if it has not got there in 16 s it has
     // stalled, and the loading screen simply fades out instead
-    if (!(await cap(fly.start.then(() => true), 16000))) { covered = false; dirty = 60; L.style.transition = 'opacity .6s'; L.style.opacity = 0; await new Promise(r => setTimeout(r, 650)); }
+    if (!(await cap(fly.start.then(() => true), 16000))) { { const off = camera.position.clone().sub(controls.target).normalize(); camera.position.copy(controls.target).addScaledVector(off, dFill); } /* stalled coin: the map still shows at its landing view */ covered = false; dirty = 60; L.style.transition = 'opacity .6s'; L.style.opacity = 0; await new Promise(r => setTimeout(r, 650)); }
     else {
     covered = false;   // only now is the county drawn every frame (until then it stays hidden under the coin, sharing its GPU)
     controls.autoRotate = true; controls.autoRotateSpeed = .45;
@@ -585,12 +595,13 @@ setTimeout(() => { const c = document.getElementById('loadbarcv'); if (c) c.styl
       // (before, a missing 'flown' left the empty loading layer over the map, so it looked frozen and took no clicks)
       bg.style.opacity = 1 - sm(.08, .55, k); if (k < 1 || (!landed && performance.now() - t0 < MS + 600)) requestAnimationFrame(step); else res(); }; step(); });
     window.coinOpen = Infinity; }
-  } else { covered = false; dirty = 60; L.style.transition = 'opacity .6s'; L.style.opacity = 0; await new Promise(r => setTimeout(r, 650)); }
+  } else { { const t2 = performance.now(); while (!window.ccHistReady && performance.now() - t2 < 5000) await new Promise(r => setTimeout(r, 50)); // no coin: History's ground for this view is still made before the map shows
+      if (window.ccHistReady) { camera.updateMatrixWorld(); await window.ccHistReady(15000).catch(() => null); } }
+    covered = false; dirty = 60; L.style.transition = 'opacity .6s'; L.style.opacity = 0; await new Promise(r => setTimeout(r, 650)); }
+  // the view the intro lands on (centre, distance, tilt): the seal button flies back to exactly this composition (Kevin 2026-12-11)
+  { const o = camera.position.clone().sub(controls.target), r = o.length(); if (!window.ccHome) window.ccHome = { t: controls.target.clone(), r, p: Math.acos(Math.max(-1, Math.min(1, o.y / r))), az: Math.atan2(o.x, o.z) }; }
   L.remove(); window.coinStop && window.coinStop(); hold = false; dirty = Math.max(dirty, 3);
   document.body.classList.replace('intro', 'uiin'); setTimeout(() => document.body.classList.remove('uiin'), 800);
-  // History is built in the background on computers, so the tab opens at once; phones build it only when History is opened (memory)
-  // (started once the page has been quiet for a while, and spread over frames, so the turning county never stalls)
-  if (!PHONE) setTimeout(() => (window.requestIdleCallback || setTimeout)(() => window.ccHistPrepare && window.ccHistPrepare(), { timeout: 4000 }), 8000);
   if (!LIGHT) { controls.autoRotate = true; controls.autoRotateSpeed = .45; }
   const stop = () => { controls.autoRotate = false; renderer.domElement.removeEventListener('pointerdown', stop); }; renderer.domElement.addEventListener('pointerdown', stop); }
 }

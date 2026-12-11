@@ -98,7 +98,7 @@ let shown = 0; const LD = { it: new Map(), on: true, g: {} }; window.ccLoading =
 const SIZES = await fetch('sizes.json', { cache: 'no-cache' }).then(r => r.json()).catch(() => ({}));
 const BASE = new URL('.', location.href).href;
 const keyOf = u => { try { const h = new URL(u, location.href).href.split(/[?#]/)[0]; return h.startsWith(BASE) ? h.slice(BASE.length) : null; } catch (e) { return null; } };
-const STEPS = { files: 2, model: 1, photo: 1, late: .5, tabs: 2, tiles: 1.5, hist: 2.5 }; // seconds: a first visit's guess, replaced by measured times
+const STEPS = { files: 2, model: 1, photo: 1, late: .5, tabs: 2, tiles: 1.5, hist: 2.5, wx: 2 }; // seconds: a first visit's guess, replaced by measured times
 let STW = STEPS; try { const m = JSON.parse(localStorage.getItem('cc-loadt')); if (m && typeof m.files === 'number') STW = { ...STEPS, ...m }; } catch (e) { }
 const SF = {}, SD = {}, LT0 = performance.now();
 const show = () => { let a = 0, t = 0; for (const k in STW) { t += STW[k]; a += STW[k] * (SF[k] || 0); }
@@ -156,7 +156,7 @@ const flip = async im => createImageBitmap(im, { imageOrientation: 'flipY', colo
 // so a visitor who only reads the News map never spends their data on them
 // Kevin 2026-12-11: everything is loaded during the loading screen, on every device, and nothing downloads after it: every
 // tab's data (History's top layer, the town maps, the region relief, the calendar, the place and precinct lines of every election)
-const WARM = ['news.json', 'categories.json', 'bridge3d.json', 'bridges3d.json', 'news.js', 'calendar.js', 'bounds.js', 'hist_ground.js', 'hist/catalog.json', 'region_tin.json', 'calendar.json', 'culture.json', 'culture.js', 'hist_towns.json', 'bounds/places.json', 'bounds/precincts.json']; // History's map atlases for the opening view are fetched by hist_ground.js (ccHistReady) behind the coin
+const WARM = ['news.json', 'categories.json', 'bridge3d.json', 'bridges3d.json', 'news.js', 'calendar.js', 'bounds.js', 'hist_ground.js', 'hist/catalog.json', 'region_tin.json', 'calendar.json', 'culture.json', 'culture.js', 'hist_towns.json', 'bounds/places.json', 'bounds/precincts.json', 'weather.js', 'astronomy.min.js', 'moon.jpg', 'lite/height.png']; // History's map atlases for the opening view are fetched by hist_ground.js (ccHistReady) behind the coin
 // the plan: everything the loading screen fetches, listed at the start so the bar's total is known from the first byte
 for (const k of [P + 'meta.json', P + 'ringz.json', PHONE ? P + 'mask.png' : 'mask.png', 'zone.png', 'strat.png', 'lut.json', P + 's120.png', PHONE ? P + 'water.png' : 'water.png', P + 'wc120.png']) want(k, 'files');
 for (const k of ['tpk_naip/manifest.json', ...Object.keys(SIZES).filter(k => /^tpk_naip\/[hp]_t_[0-3]\.webp$/.test(k))]) want(k, 'photo');
@@ -195,6 +195,8 @@ const shadeT = tex(px1('rgb(182,182,182)'), false); shadeT.flipY = false;
 // tile shader hook for a picture laid over the tiles in county uv (unused: the page shows only the NAIP tiles)
 const map2U = { value: null }, mixU = { value: 0 };
 const pic = { tex: { value: null }, use: { value: 0 }, tex2: map2U, mix: mixU };
+// the Weather tab's light (weather.js): shared by every tile set, the rock walls and the base; off (0) on the other tabs
+const wx = { on: { value: 0 }, lit: { value: null }, cloud: { value: null }, box: { value: new THREE.Vector4(0, 0, 1, 1) }, dir: { value: new THREE.Vector3(0, 1, 0) }, h: { value: 0 }, k: { value: 0 } };
 
 // height on the mesh's own triangles (so the wall meets the surface exactly)
 const hAtA = (A, e, n, cols, rows, G) => {
@@ -243,7 +245,7 @@ const lutT = new THREE.DataTexture(new Float32Array(lut.data), lut.w, lut.h, THR
 lutT.magFilter = lutT.minFilter = THREE.NearestFilter; lutT.needsUpdate = true;
 const wallM = new THREE.ShaderMaterial({
   side: THREE.DoubleSide,
-  uniforms: { zoneT: { value: wallT }, stratT: { value: stratT }, lutT: { value: lutT }, zmax: { value: zmax }, srows: { value: SR }, L: { value: new THREE.Vector3(-0.55, 0.55, 0.65).normalize() } },
+  uniforms: { zoneT: { value: wallT }, stratT: { value: stratT }, lutT: { value: lutT }, zmax: { value: zmax }, srows: { value: SR }, L: { value: new THREE.Vector3(-0.55, 0.55, 0.65).normalize() }, wxK: { value: 1 }, wxC: { value: new THREE.Vector3(1, 1, 1) } },
   vertexShader: `#include <common>
 #include <logdepthbuf_pars_vertex>
 attribute float sd; attribute float bay; attribute float gtop; varying vec2 vUv; varying vec2 vP; varying vec3 vN; varying vec3 vW; varying float vBay; varying float vTop;
@@ -254,7 +256,7 @@ gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
   fragmentShader: `precision highp float;
 #include <common>
 #include <logdepthbuf_pars_fragment>
-uniform sampler2D zoneT; uniform sampler2D stratT; uniform sampler2D lutT; uniform float zmax; uniform float srows; uniform vec3 L;
+uniform sampler2D zoneT; uniform sampler2D stratT; uniform sampler2D lutT; uniform float zmax; uniform float srows; uniform vec3 L; uniform float wxK; uniform vec3 wxC;
 varying vec2 vUv; varying vec2 vP; varying vec3 vN; varying vec3 vW; varying float vBay; varying float vTop;
 float gH = 0.0; // surface relief in metres: harder beds stand out, softer ones and cracks sit back
 float h1(float n){ return fract(sin(n * 127.1) * 43758.5453); }
@@ -391,7 +393,7 @@ void main(){
   { vec3 sx = dFdx(vW), sy = dFdy(vW); vec3 r1 = cross(sy, n), r2 = cross(n, sx); float det = dot(sx, r1);
     vec3 grad = sign(det) * (dFdx(gH) * r1 + dFdy(gH) * r2); n = normalize(abs(det) * n - grad); }
   col *= (0.62 + 0.28 * max(dot(n, L), 0.0)) * 0.6 * vec3(0.93, 0.96, 1.04); // underground faces read as in shade: mostly cool sky light, only a little sun for relief
-  gl_FragColor = vec4(col, 1.0);
+  gl_FragColor = vec4(col * wxK * wxC, 1.0);
 }
 `
 });
@@ -459,7 +461,7 @@ gr.addColorStop(0, 'rgba(0,0,0,0.55)'); gr.addColorStop(1, 'rgba(0,0,0,0)'); sx.
 const shadow = new THREE.Mesh(new THREE.PlaneGeometry(W * 1.15, H * 1.6), new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(sc), transparent: true, depthWrite: false }));
 shadow.rotation.x = -Math.PI / 2; shadow.position.y = zmin - 9000; scene.add(shadow);
 
-scene.add(new THREE.HemisphereLight(0xeef3f7, 0x3a3430, 0.6));
+const hemi = new THREE.HemisphereLight(0xeef3f7, 0x3a3430, 0.6); scene.add(hemi);
 // sun low in the west-south-west (azimuth 240, elevation 28 degrees), the same sun shade.py casts the shadows from
 const sun = new THREE.DirectionalLight(0xfff4e6, 2.3); sun.position.set(-0.866 * 40000, 0.532 * 40000, 0.5 * 40000); scene.add(sun);
 const fill = new THREE.DirectionalLight(0xdfe8f0, 0.3); fill.position.set(30000, 10000, -40000); scene.add(fill);
@@ -485,7 +487,7 @@ controls.update();
 
 const size = () => { const w = innerWidth, h = innerHeight; renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix(); };
 addEventListener('resize', size); size();
-window.cc = { camera, controls, renderer, THREE, scene, model, pic }; // used by the flyover renderer, the news timeline (news.js) and History (hist_ground.js)
+window.cc = { camera, controls, renderer, THREE, scene, model, pic, wx, lights: { hemi, sun, fill }, wallU: wallM.uniforms, maskT, meta, kick: n => { try { dirty = Math.max(dirty, n || 2); } catch (e) { } } }; // used by the flyover renderer, the news timeline (news.js) and History (hist_ground.js)
 // the aerial tile set is the top surface: its whole-county levels decode before the first frame, then the tiles that view
 // needs (a few seconds at most); sharper tiles keep streaming in by view and zoom afterwards
 // zoom = the tile set drawn as the top surface: the picker's (zBase) unless another tab overrides it (History, zOver)
@@ -494,18 +496,18 @@ const applyZ = z => { if (zoom && zoom !== z) { zoom.setActive(false); if (PHONE
 const setZoom = z => { zBase = z || null; applyZ(zOver || zBase); };
 const aerB = await aerBase;
 step('model', 1);   // the 3D county is built
-const aerial = await aerBase.then(b => setupTiles({ THREE, model, camera, renderer, maskT, shadeT, meta, cx, cy, base: b, manP: aerMan, pic, lite: PHONE })).catch(() => null);
+const aerial = await aerBase.then(b => setupTiles({ THREE, model, camera, renderer, maskT, shadeT, meta, cx, cy, base: b, manP: aerMan, pic, wx, lite: PHONE })).catch(() => null);
 if (aerial) { await aerial.warm().catch(() => null); setZoom(aerial); camera.updateMatrixWorld(); const t0 = performance.now();
   while (performance.now() - t0 < 3000) { aerial.update(); step('photo', aerial.prog() * .98); if (!aerial.busy()) break; await new Promise(r => setTimeout(r, 40)); } }
 step('photo', 1);
 Object.assign(window.cc, { topSet: { base: aerB }, override: z => { zOver = z || null; applyZ(zOver || zBase); },
-  makeTiles: o => setupTiles({ THREE, model, camera, renderer, maskT, shadeT, meta, cx, cy, lite: PHONE, ...o }) });
+  makeTiles: o => setupTiles({ THREE, model, camera, renderer, maskT, shadeT, meta, cx, cy, lite: PHONE, wx, ...o }) });
 // draw the model right away; the full loop below takes over once the zoom photo sets are set up
 // while the loading screen covers it, the county draws only once a second, so it does not take the graphics chip from the coin
 let covered = !!document.getElementById('load'), lastCov = 0;
 camera.near = 100; camera.updateProjectionMatrix(); renderer.setAnimationLoop(t => { if (covered && t - lastCov < 1000) return; lastCov = t; controls.update(); if (zoom) zoom.update(); renderer.render(scene, camera); });
 // the News, History and Calendar tabs come right after the first frame, before the zoom photo sets are set up
-requestAnimationFrame(() => setTimeout(() => import('./news.js').then(() => import('./calendar.js')).then(() => import('./culture.js')).catch(e => console.error(e)), 50));
+requestAnimationFrame(() => setTimeout(() => import('./news.js').then(() => import('./calendar.js')).then(() => import('./culture.js')).then(() => import('./weather.js')).catch(e => console.error(e)), 50));
 // after the model shows: the news and calendar tabs, then the full photo, terrain shading and relief pictures
 const swapIm = (t, im) => { t.dispose(); t.image = im; t.needsUpdate = true; dirty = Math.max(dirty, 3); };
 const lateLoad = async () => {
@@ -612,6 +614,9 @@ const barDone = () => { clearTimeout(barTimer); saveSteps(); LD.on = false; wind
       // everything is prepared during the intro); news.js loads hist_ground.js, waited for up to 5 s
       { const t2 = performance.now(); while (!window.ccHistReady && performance.now() - t2 < 5000) await new Promise(r => setTimeout(r, 50));
         if (window.ccHistReady) await window.ccHistReady(15000).catch(() => null); }
+      // the Weather tab's live satellite, radar and sky, prepared now too (weather.js)
+      { const t3 = performance.now(); while (!window.ccWxReady && performance.now() - t3 < 5000) await new Promise(r => setTimeout(r, 50));
+        if (window.ccWxReady) await cap(window.ccWxReady(), 15000); }
       if (zoom) zoom.update(); renderer.render(scene, camera); hold = true; }
     place(); dirty = Math.max(dirty, 2); lastDraw = -1e9;   // one draw at the new view now, so it is ready behind the coin
     barDone(); fly = window.coinFly(MS); fly.start.then(() => { tFly = performance.now(); });   // the coin's fly-through clock starts here
@@ -637,7 +642,9 @@ const barDone = () => { clearTimeout(barTimer); saveSteps(); LD.on = false; wind
       bg.style.opacity = 1 - sm(.08, .55, k); if (k < 1 || (!landed && performance.now() - t0 < MS + 600)) requestAnimationFrame(step); else res(); }; step(); });
     window.coinOpen = Infinity; }
   } else { { const t2 = performance.now(); while (!window.ccHistReady && performance.now() - t2 < 5000) await new Promise(r => setTimeout(r, 50)); // no coin: History's ground for this view is still made before the map shows
-      if (window.ccHistReady) { camera.updateMatrixWorld(); await window.ccHistReady(15000).catch(() => null); } }
+      if (window.ccHistReady) { camera.updateMatrixWorld(); await window.ccHistReady(15000).catch(() => null); }
+      { const t3 = performance.now(); while (!window.ccWxReady && performance.now() - t3 < 5000) await new Promise(r => setTimeout(r, 50));
+        if (window.ccWxReady) await cap(window.ccWxReady(), 15000); } }
     barDone(); covered = false; dirty = 60; L.style.transition = 'opacity .6s'; L.style.opacity = 0; await new Promise(r => setTimeout(r, 650)); }
   // the view the intro lands on (centre, distance, tilt): the seal button flies back to exactly this composition (Kevin 2026-12-11)
   { const o = camera.position.clone().sub(controls.target), r = o.length(); if (!window.ccHome) window.ccHome = { t: controls.target.clone(), r, p: Math.acos(Math.max(-1, Math.min(1, o.y / r))), az: Math.atan2(o.x, o.z) }; }

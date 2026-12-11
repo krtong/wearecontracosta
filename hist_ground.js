@@ -52,12 +52,21 @@ async function build() {
       if (mxx < e0 - pad || mnx > e0 + S + pad || mxz < n0 - pad || mnz > n0 + S + pad) continue; any = true;
       ln.forEach(([a, b], i) => { const px = (a - e0) * k, py = (b - n0) * k; i ? mg.lineTo(px, py) : mg.moveTo(px, py); }); }
     if (!any) return null; mg.lineJoin = mg.lineCap = 'round'; mg.lineWidth = 1.5; mg.strokeStyle = '#fff'; mg.stroke(); return mg.getImageData(0, 0, 256, 256).data; };
-  const paint = async (key, z, x, y) => {
-    const y0 = Y; if (y0 >= 2024) return null; // NAIP 2024: today's tile as it is
+  // one tile's picture for year y0 (rows bottom-up), or null where the packs hold nothing for it
+  const compose = async (key, z, x, y, y0) => {
     const ent = (await pack(pid(z, x, y)))[key] || [], by = new Map(ent.map(([i, b]) => [i, b]));
     let sub = null, up = null; // deeper than level 5: the other layers come from the level-5 tile above, cropped and enlarged
     if (z > L5) { const s = z - L5, x5 = x >> s, y5 = y >> s, n = 256 >> s; sub = [(x - (x5 << s)) * n, (y - (y5 << s)) * n, n];
       up = new Map(((await pack(pid(L5, x5, y5)))[`${L5}/${x5}/${y5}`] || []).map(([i, b]) => [i, b])); for (const [i, b] of up) if (!by.has(i)) by.set(i, b); }
+    if (!by.size) { // a tile the packs leave out (the coarse levels stop about 2 km short of the county's south tip, where only level
+      // 5 was built): made from its four finer tiles, halved. Left empty it showed as a glossy grey strip ('water') along the
+      // top of the wall (Kevin 2026-12-11)
+      if (z >= L5) return null; const out = new Uint8Array(256 * 256 * 4); let any = false;
+      for (let j = 0; j < 2; j++) for (let i = 0; i < 2; i++) { const cz = z + 1, cx2 = 2 * x + i, cy2 = 2 * y + j, ch = await compose(`${cz}/${cx2}/${cy2}`, cz, cx2, cy2, y0); if (!ch) continue; any = true;
+        for (let r = 0; r < 128; r++) for (let c = 0; c < 128; c++) { const R = 255 - (j * 128 + r), C = i * 128 + c, q = (R * 256 + C) * 4; let n = 0, s0 = 0, s1 = 0, s2 = 0, s3 = 0;
+          for (const [dr, dc] of [[0, 0], [0, 1], [1, 0], [1, 1]]) { const k = ((255 - (2 * r + dr)) * 256 + 2 * c + dc) * 4; if (ch[k + 3] > 100) { n++; s0 += ch[k]; s1 += ch[k + 1]; s2 += ch[k + 2]; s3 += ch[k + 3]; } }
+          if (n) { out[q] = s0 / n; out[q + 1] = s1 / n; out[q + 2] = s2 / n; out[q + 3] = s3 / n; } } }
+      return any ? out : null; }
     // newest first; a flight's alpha is its weight (it fades over ~200 m inside its cover edge onto the older photo below);
     // the 1900 map and the pre-colonial ground take what weight is left, their alpha being the water code
     const acc = new Float32Array(256 * 256 * 4), w = new Float32Array(256 * 256).fill(1); let left = 256 * 256;
@@ -82,6 +91,16 @@ async function build() {
     for (let r = 0; r < 256; r++) { const o = (255 - r) * 256; // rows bottom-up (texture flipY off)
       for (let c = 0; c < 256; c++) { const k = (r * 256 + c) * 4, q = (o + c) * 4, n = 1 - w[r * 256 + c] || 1, m = lm ? lm[k + 3] / 255 * .9 : 0;
         out[q] = acc[k] / n * (1 - m) + 245 * m; out[q + 1] = acc[k + 1] / n * (1 - m) + 236 * m; out[q + 2] = acc[k + 2] / n * (1 - m) + 214 * m; out[q + 3] = acc[k + 3] / n; } }
+    return out; };
+  const paint = async (key, z, x, y) => {
+    const y0 = Y; if (y0 >= 2024) return null; // NAIP 2024: today's tile as it is
+    const out = await compose(key, z, x, y, y0) || new Uint8Array(256 * 256 * 4);
+    // pixels no layer covers (alpha under 100: outside the county line; water codes start at 128) take the nearest covered pixel in their row, then column. They are drawn
+    // only on the strip where a tile slopes from the county edge down to its outside vertices, and with alpha 0 (= bay water)
+    // that strip showed as a glossy grey 'lake' along the top of the wall (Kevin 2026-12-11)
+    const fill = (i0, st, n) => { let last = -1; for (let i = 0; i < n; i++) { const q = (i0 + i * st) * 4; if (out[q + 3] > 100) last = q; else if (last >= 0) { out[q] = out[last]; out[q + 1] = out[last + 1]; out[q + 2] = out[last + 2]; out[q + 3] = out[last + 3]; } }
+      last = -1; for (let i = n - 1; i >= 0; i--) { const q = (i0 + i * st) * 4; if (out[q + 3] > 100) last = q; else if (last >= 0) { out[q] = out[last]; out[q + 1] = out[last + 1]; out[q + 2] = out[last + 2]; out[q + 3] = out[last + 3]; } } };
+    for (let r = 0; r < 256; r++) fill(r * 256, 1, 256); for (let c = 0; c < 256; c++) fill(c, 256, 256);
     const tex = new THREE.DataTexture(out, 256, 256, THREE.RGBAFormat); tex.colorSpace = THREE.SRGBColorSpace; tex.magFilter = THREE.LinearFilter;
     tex.minFilter = THREE.LinearMipmapLinearFilter; tex.generateMipmaps = true; tex.anisotropy = 8; tex.needsUpdate = true;
     // pre-colonial heights where the ground is pre-colonial at this year
@@ -95,7 +114,9 @@ async function build() {
   const set = await cc.makeTiles({ base: cc.topSet.base, maxLevel: DEEP, allow, paint, water: true, pic: null });
   if (!set) return null;
   let rt = 0, rq = false; const kick = () => { rt = performance.now(); rq = false; set.refresh(); }; // at most one repaint round per 120 ms while the dial is dragged, and always one for where it stops
-  const setYear = y => { const v = (y === null || y === undefined) ? -1e5 : +y; if (v === Y) return; Y = v; const w = 120 - (performance.now() - rt); if (w <= 0) kick(); else if (!rq) { rq = true; setTimeout(kick, w); } };
+  // leaving History (null) keeps the last year's tiles, so coming back needs no repaint; before History is first opened the
+  // tiles are drawn for the year it opens at (news.js: 1700)
+  const setYear = y => { if (y === null || y === undefined) { if (Y !== -1e5) return; y = 1700; } const v = +y; if (v === Y) return; Y = v; const w = 120 - (performance.now() - rt); if (w <= 0) kick(); else if (!rq) { rq = true; setTimeout(kick, w); } };
   addEventListener('cclayers', () => kick()); // the Towns switch turns the painted tribe borders on and off
   setYear(window.ccHistYear); addEventListener('histyear', e => setYear(e.detail));
   // today's bay water hidden for each History frame (the History pictures carry their own water), put back after
@@ -103,14 +124,34 @@ async function build() {
   let hidden = [];
   const b0 = scene.onBeforeRender, a0 = scene.onAfterRender;
   scene.onBeforeRender = function (...a) { if (b0) b0.apply(this, a);
-    if (want) { hidden = model.children.filter(o => today(o) && o.visible); for (const o of hidden) o.visible = false; } };
+    if (live) { hidden = model.children.filter(o => today(o) && o.visible); for (const o of hidden) o.visible = false; } };
   scene.onAfterRender = function (...a) { for (const o of hidden) o.visible = true; hidden = []; if (a0) a0.apply(this, a); };
   return set;
 }
-async function set(on) { want = on; if (on && !hs) { loading = loading || build(); hs = await loading; } if (window.cc && window.cc.override) window.cc.override(want && hs ? hs : null); }
+// Kevin 2026-12-10/11: no blank hole when History opens. Today's map stays on screen while the History tiles for this view are
+// built hidden (up to 4 s), then the ground switches over in one step
+let pre = null, live = false;
+const preload = async () => { const z = hs; z.setActive(true); z.group.visible = false; const t0 = performance.now();
+  while (want && performance.now() - t0 < 4000) { window.cc.camera.updateMatrixWorld(); z.update(); if (z.ready()) break; /* shows once the whole view has History pieces (sharper ones follow); before, it also waited for the look-ahead pieces */ await new Promise(r => setTimeout(r, 4)); }
+  if (want) z.group.visible = true; else z.setActive(false); };
+async function set(on) { want = on; if (on && !hs) { loading = loading || build(); hs = await loading; }
+  if (!window.cc || !window.cc.override) return;
+  if (want && hs) { pre = pre || preload(); await pre; if (want) { live = true; window.cc.override(hs); } }
+  else { pre = null; live = false; window.cc.override(null); } }
 window.ccHistGround = set;
-// index.html (main since PR 5) calls this on desktop after the loader: build the tile set early, so History opens ready
-window.ccHistPrepare = () => { if (!hs && !loading && window.cc && window.cc.topSet) loading = build().then(r => (hs = r)); return loading; };
+// the loading screen (index.html) calls this behind the coin, with the camera at the view the intro lands on: the History tile
+// set is built and its tiles for that view drawn and sent to the graphics chip before the county is shown, so the first History
+// click finds them ready (Kevin 2026-12-11: "the whole point is to prepare everything during the intro")
+window.ccHistReady = async ms => { const t0 = performance.now();
+  if (!hs && !loading && window.cc && window.cc.topSet) loading = build().then(r => (hs = r));
+  if (loading) await Promise.race([loading, new Promise(r => setTimeout(r, ms))]);
+  const z = hs; if (!z || want) return !!z; z.setActive(true); z.group.visible = false;
+  while (performance.now() - t0 < ms) { window.cc.camera.updateMatrixWorld(); z.update(); if (window.ccLoadPrep) window.ccLoadPrep('h', z.prog()); if (!z.busy()) break; await new Promise(r => setTimeout(r, 4)); } // hidden behind the coin, so it may run flat out
+  // its drawing program (the History ground's own shader, with the water) is compiled now too, behind the coin: done on the
+  // first History frame instead, it held that frame up for a long moment after the click (Kevin 2026-12-11)
+  { const r = window.cc.renderer, g = z.group, v = g.visible, mv = g.children.map(m => m.visible); g.visible = true; for (const m of g.children) m.visible = true;
+    try { r.compile(window.cc.scene, window.cc.camera); } catch (e) { } g.visible = v; g.children.forEach((m, i) => { m.visible = mv[i]; }); }
+  const done = !z.busy(); if (window.ccLoadPrep) window.ccLoadPrep('h', 1); if (!want) z.setActive(false); return done; };
 const sync = () => setTimeout(() => set(!!(window.ccTabs && window.ccTabs.active === 'history')), 0);
 document.addEventListener('click', e => { if (e.target.closest && e.target.closest('#mode button')) sync(); }, true);
 sync();

@@ -699,18 +699,21 @@ function redrape() {
   // centre on the whole block, then the distance at which it fills the page (about 92% of the width, 80% of the height, clear of the bars), like the opening view
   const fitView = (c, az) => { const THREE = c.THREE, P = samples(THREE), bb = new THREE.Box3().setFromPoints(P), t = bb.getCenter(new THREE.Vector3());
     const cam = c.camera.clone(), pol = window.ccTier === 'light' ? 1e-4 : TILT, v = new THREE.Vector3(); let d = bb.getSize(new THREE.Vector3()).length();
+    // the page fits the live camera's near/far to the current view; zoomed in, the whole county lay past the clone's far plane, nothing
+    // counted, and the fit came out as the closest zoom (Kevin 2026-12-11: the seal only started the turn where you were)
+    cam.near = 1; cam.far = 1e7; cam.updateProjectionMatrix();
     for (let it = 0; it < 3; it++) { cam.position.set(t.x + d * Math.sin(pol) * Math.sin(az), t.y + d * Math.cos(pol), t.z + d * Math.sin(pol) * Math.cos(az)); cam.lookAt(t); cam.updateMatrixWorld(); let X = 0, Y = 0;
       for (const p of P) { v.copy(p).project(cam); if (v.z < 1) { X = Math.max(X, Math.abs(v.x) * innerWidth / 2); Y = Math.max(Y, Math.abs(v.y) * innerHeight / 2); } }
-      d *= Math.max(X / (.46 * innerWidth), Y / (.40 * innerHeight)); }
+      if (X > 0 || Y > 0) d *= Math.max(X / (.46 * innerWidth), Y / (.40 * innerHeight)); }
     return { t, r: Math.max(c.controls.minDistance || 0, Math.min(c.controls.maxDistance || Infinity, d)), p: pol }; };
   b.onclick = e => { e.stopPropagation();
     const x = document.getElementById('x'); const card = document.getElementById('card'); if (x && card && card.classList.contains('show')) x.click();
     const c = cc(); if (!c) return; const { camera: cam, controls: ct } = c;
     const t0 = ct.target.clone(), o0 = cam.position.clone().sub(t0), r0 = o0.length(), p0 = Math.acos(Math.max(-1, Math.min(1, o0.y / r0))), az = Math.atan2(o0.x, o0.z), s0 = performance.now(), D = 1600;
-    const home = fitView(c, az); ct.autoRotate = false; cancelAnimationFrame(anim);
+    const H = window.ccHome, home = H ? { t: H.t.clone(), r: H.r, p: H.p, az: H.az } : fitView(c, az), da = home.az === undefined ? 0 : Math.atan2(Math.sin(home.az - az), Math.cos(home.az - az)); // turns back to the landing direction the short way round ct.autoRotate = false; // the intro's landing view; fitted only if there is none cancelAnimationFrame(anim);
     const step = () => { const k = Math.min(1, (performance.now() - s0) / D), q = k < .5 ? 2 * k * k : 1 - Math.pow(-2 * k + 2, 2) / 2;
       const r = r0 + (home.r - r0) * q, p = p0 + (home.p - p0) * q; ct.target.lerpVectors(t0, home.t, q);
-      cam.position.set(ct.target.x + r * Math.sin(p) * Math.sin(az), ct.target.y + r * Math.cos(p), ct.target.z + r * Math.sin(p) * Math.cos(az)); cam.lookAt(ct.target); ct.update();
+      const a = az + da * q; cam.position.set(ct.target.x + r * Math.sin(p) * Math.sin(a), ct.target.y + r * Math.cos(p), ct.target.z + r * Math.sin(p) * Math.cos(a)); cam.lookAt(ct.target); ct.update();
       if (k < 1) anim = requestAnimationFrame(step); else { anim = 0; if (window.ccTier !== 'light') { ct.autoRotate = true; ct.autoRotateSpeed = .45; } b.classList.remove('moved'); } };
     anim = requestAnimationFrame(step); };
 })();

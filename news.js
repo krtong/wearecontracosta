@@ -60,6 +60,7 @@ const track = $('#track'), dotsEl = $('#dots');
 function drawTrack() {
   dotsEl.innerHTML = '';
   for (const [y, t, c] of SC[mode].ticks) { const e = document.createElement('div'); e.className = 'tick ' + (c || ''); e.style.left = pos(y) * 100 + '%'; e.textContent = t; dotsEl.append(e); }
+  { let end = -1e9; for (const e of dotsEl.querySelectorAll('.tick')) { if (getComputedStyle(e).display === 'none') continue; const r = e.getBoundingClientRect(); if (r.left < end + 6) e.classList.add('hide'); else end = r.right; } } // a label that would run into the one before it is left out
   // every dot is its own tap target (Kevin 2026-12-06); dots that would overlap fan out upward into lanes
   const tw = track.clientWidth || 800, small = innerWidth < 700, gap = small ? 8 : 10, step = small ? 5 : 7, top0 = small ? 19 : 31, ends = [-99, -99, -99, -99];
   dotEls = new Map();
@@ -511,13 +512,16 @@ function drawSheets(cam, v, w, h, Y) {
 }
 // Town maps: Sanborn key sheets (1884-1920), recorded town plats (1868-1891) and 1938 Thomas Bros. tract maps. An edition shows until the
 // same series' next edition; printed limits and Sanborn's mapped area stop at 1947, where the dated city limits (bounds.js) begin.
-const TOWNS = {}; for (const q of (RG.towns || [])) { (TOWNS[q.grp] = TOWNS[q.grp] || []).push(q);
+// their street blocks and buildings (3 MB) are in hist_towns.json, loaded the first time History shows a year they cover (as hist_water.json)
+const TOWNS = {}; let townsLoading = false; const addTowns = L => { for (const q of L) { (TOWNS[q.grp] = TOWNS[q.grp] || []).push(q);
   for (const f of q.feats) if (f.ring && (f.c === 'own' || f.c === 'area' || f.c === 'tract')) Object.assign(f, { rings: [f.ring], kind: 'landmark', where: 'town', era: 'Towns and tracts', reg: q.src.title.split(',')[0], when: String(q.year), addr: '',
     title: f.c === 'own' ? (f.lab || 'Unnamed holding') : f.c === 'area' ? q.place + ' as mapped in ' + q.year : (f.lab || q.place + ' tract') ,
     text: f.c === 'area' ? 'The part of ' + q.place + ' drawn on the ' + q.src.title + '.' : (f.lab ? f.lab + ' on the ' : 'As drawn on the ') + q.src.title + '.' + (f.ac ? ' The map gives ' + f.ac + ' acres.' : ''), src: q.src, more: [] }); }
-for (const k in TOWNS) TOWNS[k].sort((a, b) => a.year - b.year);
+for (const k in TOWNS) TOWNS[k].sort((a, b) => a.year - b.year); };
+if (RG.towns) addTowns(RG.towns); // an older news.json that still holds them
 const TSTY = { limit: ['rgba(255,255,255,.95)', 1.6, [8, 3, 2, 3]], area: ['rgba(255,236,200,.8)', 1, null], block: ['rgba(240,225,190,.7)', .7, null], bldg: ['rgba(255,240,215,.8)', .5, null], tract: ['rgba(232,188,120,.9)', 1.3, null], own: ['rgba(232,188,120,.85)', 1.1, null] };
 function drawTowns(cam, v, w, h, Y) {
+  if (!RG.towns && !townsLoading) { townsLoading = true; fetch('hist_towns.json').then(r => r.json()).then(L => { addTowns(L); lastKey = ''; }).catch(() => { }); }
   // street blocks, buildings and tract/owner lines only when zoomed in on a town (Kevin 2026-12-10: no masses of lines over the county view)
   const gz = ground(cam.position.x, cam.position.z), near = cam.position.y - (gz === null ? 0 : gz) < 7000;
   for (const k in TOWNS) { let s = null; for (const q of TOWNS[k]) if (Y >= q.year) s = q; if (!s) continue;
@@ -546,10 +550,10 @@ function drawRegions(cam, v, w, h) {
     g2.strokeStyle = 'rgba(0,0,0,.35)'; g2.lineWidth = LW * 3.5; g2.stroke(); g2.strokeStyle = on ? 'rgba(255,214,150,1)' : 'rgba(232,188,120,.8)'; g2.lineWidth = LW * (on ? 2.4 : 1.3); g2.stroke(); g2.setLineDash([]); }
     for (const p of r.p3) { const pts = []; for (const [x, y, z] of p) { v.set(x, y, z).project(cam); if (v.z > 1 || v.z < -1) continue; pts.push([(v.x + 1) / 2 * w, (1 - v.y) / 2 * h]); } if (pts.length > 2) dimHits.push({ pts, d: r }); }
     g2.globalAlpha = 1; v.set(r.xz[0], ground(r.xz[0], r.xz[1]) + 20, r.xz[1]).project(cam); if (v.z > 1 || v.z < -1) continue; labs.push([r, (v.x + 1) / 2 * w, (1 - v.y) / 2 * h]); }
-  g2.font = '500 ' + (PHONE ? 9 : 11.5) + 'px ' + F; g2.textAlign = 'center'; g2.lineWidth = LW * 3; g2.strokeStyle = 'rgba(0,0,0,.7)'; g2.fillStyle = '#ecc98f';
+  g2.font = '500 ' + (PHONE ? 10.5 : 11.5) + 'px ' + F; g2.textAlign = 'center'; g2.lineWidth = LW * 3; g2.strokeStyle = 'rgba(0,0,0,.7)'; g2.fillStyle = '#ecc98f';
   // no two names on top of each other, and none under a pin or a town name (Kevin 2026-12-10: Las Juntas sat on El Hambre y las Bolsas):
   // each name tries its spot, then just above, then just below; if all are taken it is left out at this view
-  const fs = PHONE ? 9 : 11.5, pins = window.ccPinBoxes || [], taken = [...(window.ccTownBoxes || [])], ov = (L, b) => L.some(o => b[0] < o[2] && b[2] > o[0] && b[1] < o[3] && b[3] > o[1]), hit = b => ov(pins, b) || ov(taken, b);
+  const fs = PHONE ? 10.5 : 11.5, pins = window.ccPinBoxes || [], taken = [...(window.ccTownBoxes || [])], ov = (L, b) => L.some(o => b[0] < o[2] && b[2] > o[0] && b[1] < o[3] && b[3] > o[1]), hit = b => ov(pins, b) || ov(taken, b);
   for (const [r, x, y] of labs) { if (x < 0 || x > w || y < 0 || y > h) continue; const t = r.name.replace(/^Rancho /, ''), tw = g2.measureText(t).width / 2 + 3;
     if (ov(taken, [x - tw, y - fs, x + tw, y + 3])) continue; const dy = [0, -(fs + 9), fs + 9].find(o => !hit([x - tw, y + o - fs, x + tw, y + o + 3])); if (dy === undefined) continue; // another name here: this one is left out; a pin here: it moves aside taken.push([x - tw, y + dy - fs, x + tw, y + dy + 3]);
     g2.globalAlpha = r.al; g2.strokeText(t, x, y + dy); g2.fillText(t, x, y + dy); } g2.globalAlpha = 1;
@@ -651,6 +655,7 @@ function updatePins(rebuild) {
 }
 (function loop() { requestAnimationFrame(loop);
   if (!cc) { try { cc = window.cc || null; if (cc) { updatePins(true); setTimeout(() => { if (sel && $('#card').classList.contains('show')) { fly(sel); regionTerrain((sel.shapes || []).some(s => s.kind === 'region')); } }, 1500); } } catch (e) { } return; }
+  if (document.body.classList.contains('intro')) return; // hidden under the intro: no pin or outline work while the map flies in (index.html)
   if (anim) anim(); cc.camera.updateMatrixWorld(); updatePins(false); drawShapes(); })();
 
 drawTrack(); $('#head').style.display = 'none'; addEventListener('resize', drawTrack);
@@ -693,20 +698,23 @@ function redrape() {
     return pts; };
   // centre on the whole block, then the distance at which it fills the page (about 92% of the width, 80% of the height, clear of the bars), like the opening view
   const fitView = (c, az) => { const THREE = c.THREE, P = samples(THREE), bb = new THREE.Box3().setFromPoints(P), t = bb.getCenter(new THREE.Vector3());
-    const cam = c.camera.clone(), pol = TILT, v = new THREE.Vector3(); let d = bb.getSize(new THREE.Vector3()).length();
+    const cam = c.camera.clone(), pol = window.ccTier === 'light' ? 1e-4 : TILT, v = new THREE.Vector3(); let d = bb.getSize(new THREE.Vector3()).length();
+    // the page fits the live camera's near/far to the current view; zoomed in, the whole county lay past the clone's far plane, nothing
+    // counted, and the fit came out as the closest zoom (Kevin 2026-12-11: the seal only started the turn where you were)
+    cam.near = 1; cam.far = 1e7; cam.updateProjectionMatrix();
     for (let it = 0; it < 3; it++) { cam.position.set(t.x + d * Math.sin(pol) * Math.sin(az), t.y + d * Math.cos(pol), t.z + d * Math.sin(pol) * Math.cos(az)); cam.lookAt(t); cam.updateMatrixWorld(); let X = 0, Y = 0;
       for (const p of P) { v.copy(p).project(cam); if (v.z < 1) { X = Math.max(X, Math.abs(v.x) * innerWidth / 2); Y = Math.max(Y, Math.abs(v.y) * innerHeight / 2); } }
-      d *= Math.max(X / (.46 * innerWidth), Y / (.40 * innerHeight)); }
+      if (X > 0 || Y > 0) d *= Math.max(X / (.46 * innerWidth), Y / (.40 * innerHeight)); }
     return { t, r: Math.max(c.controls.minDistance || 0, Math.min(c.controls.maxDistance || Infinity, d)), p: pol }; };
   b.onclick = e => { e.stopPropagation();
     const x = document.getElementById('x'); const card = document.getElementById('card'); if (x && card && card.classList.contains('show')) x.click();
     const c = cc(); if (!c) return; const { camera: cam, controls: ct } = c;
     const t0 = ct.target.clone(), o0 = cam.position.clone().sub(t0), r0 = o0.length(), p0 = Math.acos(Math.max(-1, Math.min(1, o0.y / r0))), az = Math.atan2(o0.x, o0.z), s0 = performance.now(), D = 1600;
-    const home = fitView(c, az); ct.autoRotate = false; cancelAnimationFrame(anim);
+    const H = window.ccHome, home = H ? { t: H.t.clone(), r: H.r, p: H.p, az: H.az } : fitView(c, az), da = home.az === undefined ? 0 : Math.atan2(Math.sin(home.az - az), Math.cos(home.az - az)); // turns back to the landing direction the short way round ct.autoRotate = false; // the intro's landing view; fitted only if there is none cancelAnimationFrame(anim);
     const step = () => { const k = Math.min(1, (performance.now() - s0) / D), q = k < .5 ? 2 * k * k : 1 - Math.pow(-2 * k + 2, 2) / 2;
       const r = r0 + (home.r - r0) * q, p = p0 + (home.p - p0) * q; ct.target.lerpVectors(t0, home.t, q);
-      cam.position.set(ct.target.x + r * Math.sin(p) * Math.sin(az), ct.target.y + r * Math.cos(p), ct.target.z + r * Math.sin(p) * Math.cos(az)); cam.lookAt(ct.target); ct.update();
-      if (k < 1) anim = requestAnimationFrame(step); else { anim = 0; ct.autoRotate = true; ct.autoRotateSpeed = .45; b.classList.remove('moved'); } };
+      const a = az + da * q; cam.position.set(ct.target.x + r * Math.sin(p) * Math.sin(a), ct.target.y + r * Math.cos(p), ct.target.z + r * Math.sin(p) * Math.cos(a)); cam.lookAt(ct.target); ct.update();
+      if (k < 1) anim = requestAnimationFrame(step); else { anim = 0; if (window.ccTier !== 'light') { ct.autoRotate = true; ct.autoRotateSpeed = .45; } b.classList.remove('moved'); } };
     anim = requestAnimationFrame(step); };
 })();
 

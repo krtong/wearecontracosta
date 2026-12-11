@@ -74,4 +74,4 @@ function draw() {
   }
 }
 addEventListener('histyear', () => { lastKey = ''; });
-(function loop() { requestAnimationFrame(loop); if (!cc) { cc = window.cc || null; return; } cc.camera.updateMatrixWorld(); draw(); })();
+(function loop() { requestAnimationFrame(loop); if (!cc) { cc = window.cc || null; return; } if (document.body.classList.contains('intro')) return; /* hidden during the intro fly-in */ cc.camera.updateMatrixWorld(); draw(); })();

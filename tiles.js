@@ -16,7 +16,8 @@ export async function setupTiles({ THREE, model, camera, renderer, maskT, shadeT
     const hdir = ext === 'png' && man.heights ? man.heights : base;
     const d = (await pack(hdir, packOf(key)))[key]; return `data:image/${ext === 'jpg' ? 'jpeg' : 'png'};base64,` + d[ext === 'jpg' ? 0 : 1];
   };
-  const loadImg = u => { const im = new Image(); im.src = u; return im.decode().then(() => im); }; // decoded off the drawing thread
+  const loadImg = async u => { if (window.ccLoading && !u.startsWith('data:')) await fetch(u).then(r => r.arrayBuffer()).catch(() => null); // during the loading screen: fetched first, so the bar counts its bytes (then read from the cache)
+    const im = new Image(); im.src = u; await im.decode(); return im; }; // decoded off the drawing thread
   // atlas sets (manifest atlas): one picture atlas p_<id>.webp and one lossless height atlas h_<id>.webp per level-3 area
   // and level (t_<z> for the top levels), tile (x, y) at its offset inside; the last few atlases stay decoded
   const atlases = new Map();
@@ -141,12 +142,12 @@ export async function setupTiles({ THREE, model, camera, renderer, maskT, shadeT
     return false;
   };
 
-  let shown = [];
+  let shown = [], viewOk = false; // viewOk: every part of the view has a built tile to draw (finer ones may still be coming)
   const update = () => { fresh = 0;
     for (let i = 0; i < PER && waiting.length; i++) waiting.shift()();
     if (!active) return false; frame++;
     pm.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse); frustum.setFromProjectionMatrix(pm);
-    let draw = [], ok; drawE = []; ok = visit(0, 0, 0, draw);
+    let draw = [], ok; drawE = []; ok = visit(0, 0, 0, draw); viewOk = ok && draw.length > 0;
     if (gen && !drawE.some(c => c.gen !== gen && !(c.next && c.next.gen === gen))) { let sw = false; stale = 0;
       for (const c of cache.values()) if (c.next && c.next.gen === gen) { kill(c.mesh); c.mesh = c.next.mesh; c.gen = gen; c.next = null; sw = true; }
       if (sw) { draw = drawE.map(c => c.mesh); fresh++; } }
@@ -163,5 +164,5 @@ export async function setupTiles({ THREE, model, camera, renderer, maskT, shadeT
   };
   // the coarse levels (whole county) decoded up front, so the first frame already has the ground
   const warm = () => man.atlas ? Promise.all([0, 1, 2, 3].filter(z => z <= LMAX).map(z => atlas('t_' + z))) : Promise.resolve();
-  return { refresh: () => { gen++; if (!stale) stale = performance.now(); }, drop: () => { for (const c of cache.values()) { if (c.mesh) kill(c.mesh); if (c.next) kill(c.next.mesh); } cache.clear(); queue.length = 0; }, warm, group, label: man.imagery, texel: S0 / 2 ** LMAX / (man.px || 256), busy: () => active && (inflight > 0 || queue.length > 0 || fresh > 0), setActive: v => { active = v; group.visible = v; if (!v) for (const m of shown) m.visible = false; }, update };
+  return { refresh: () => { gen++; if (!stale) stale = performance.now(); }, drop: () => { for (const c of cache.values()) { if (c.mesh) kill(c.mesh); if (c.next) kill(c.next.mesh); } cache.clear(); queue.length = 0; }, warm, group, label: man.imagery, texel: S0 / 2 ** LMAX / (man.px || 256), ready: () => active && viewOk, busy: () => active && (inflight > 0 || queue.length > 0 || fresh > 0), prog: () => { let n = 0, r = 0; for (const c of cache.values()) if (c.used === frame) { n++; if (c.state === 'ready' || c.state === 'failed') r++; } return n ? r / n : 0; }, /* share of the tiles the view needs that are built (loading bar) */ setActive: v => { active = v; group.visible = v; if (!v) for (const m of shown) m.visible = false; }, update };
 }

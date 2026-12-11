@@ -132,7 +132,7 @@ async function build() {
 // built hidden (up to 4 s), then the ground switches over in one step
 let pre = null, live = false;
 const preload = async () => { const z = hs; z.setActive(true); z.group.visible = false; const t0 = performance.now();
-  while (want && performance.now() - t0 < 4000) { window.cc.camera.updateMatrixWorld(); z.update(); if (!z.busy()) break; await new Promise(r => setTimeout(r, 4)); }
+  while (want && performance.now() - t0 < 4000) { window.cc.camera.updateMatrixWorld(); z.update(); if (z.ready()) break; /* shows once the whole view has History pieces (sharper ones follow); before, it also waited for the look-ahead pieces */ await new Promise(r => setTimeout(r, 4)); }
   if (want) z.group.visible = true; else z.setActive(false); };
 async function set(on) { want = on; if (on && !hs) { loading = loading || build(); hs = await loading; }
   if (!window.cc || !window.cc.override) return;
@@ -146,8 +146,12 @@ window.ccHistReady = async ms => { const t0 = performance.now();
   if (!hs && !loading && window.cc && window.cc.topSet) loading = build().then(r => (hs = r));
   if (loading) await Promise.race([loading, new Promise(r => setTimeout(r, ms))]);
   const z = hs; if (!z || want) return !!z; z.setActive(true); z.group.visible = false;
-  while (performance.now() - t0 < ms) { window.cc.camera.updateMatrixWorld(); z.update(); if (!z.busy()) break; await new Promise(r => setTimeout(r, 4)); } // hidden behind the coin, so it may run flat out
-  const done = !z.busy(); if (!want) z.setActive(false); return done; };
+  while (performance.now() - t0 < ms) { window.cc.camera.updateMatrixWorld(); z.update(); if (window.ccLoadPrep) window.ccLoadPrep('h', z.prog()); if (!z.busy()) break; await new Promise(r => setTimeout(r, 4)); } // hidden behind the coin, so it may run flat out
+  // its drawing program (the History ground's own shader, with the water) is compiled now too, behind the coin: done on the
+  // first History frame instead, it held that frame up for a long moment after the click (Kevin 2026-12-11)
+  { const r = window.cc.renderer, g = z.group, v = g.visible, mv = g.children.map(m => m.visible); g.visible = true; for (const m of g.children) m.visible = true;
+    try { r.compile(window.cc.scene, window.cc.camera); } catch (e) { } g.visible = v; g.children.forEach((m, i) => { m.visible = mv[i]; }); }
+  const done = !z.busy(); if (window.ccLoadPrep) window.ccLoadPrep('h', 1); if (!want) z.setActive(false); return done; };
 const sync = () => setTimeout(() => set(!!(window.ccTabs && window.ccTabs.active === 'history')), 0);
 document.addEventListener('click', e => { if (e.target.closest && e.target.closest('#mode button')) sync(); }, true);
 sync();

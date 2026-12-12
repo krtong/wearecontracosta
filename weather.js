@@ -106,7 +106,7 @@ const moonBall = new THREE.Mesh(new THREE.SphereGeometry(1, 64, 32), new THREE.S
 sky.add(sunBall, moonBall);
 // they don't count toward the scene's size (index.html sets the far plane from it), or they would push it out every frame
 for (const o of [sunBall, moonBall]) { o.geometry = o.geometry.clone(); o.geometry.boundingBox = new THREE.Box3(); o.frustumCulled = false; }
-const placeSky = () => { const D = camera.far * .8, p = camera.position;
+const placeSky = () => { const D = camera.far * .8, p = camera.position; starU.D.value = D * 1.02;
   sunBall.position.copy(sv).multiplyScalar(D).add(p); sunBall.scale.setScalar(D * SUN_R);
   moonBall.position.copy(mv).multiplyScalar(D).add(p); moonBall.scale.setScalar(D * MOON_R); sky.updateMatrixWorld(true); };
 { const was = scene.onBeforeRender; scene.onBeforeRender = function (...a) { if (sky.visible) placeSky(); if (was) was.apply(this, a); }; }
@@ -116,6 +116,46 @@ function orientMoon(toUs, north, lon, lat) { const L = lon * D2R, B = lat * D2R;
   E2.set(0, 1, 0).addScaledVector(E1, -E1.y).normalize(); E3.crossVectors(E1, E2);
   F1.copy(toUs); F2.copy(north).addScaledVector(F1, -north.dot(F1)).normalize(); F3.crossVectors(F1, F2);
   MB.makeBasis(E1, E2, E3).transpose(); MF.makeBasis(F1, F2, F3); moonBall.quaternion.setFromRotationMatrix(MF.multiply(MB)); }
+
+// ---- the night sky (Kevin 2026-12-12): every star in the Yale Bright Star Catalog (9,096 stars to magnitude 6.5, J2000 positions,
+// V magnitudes, colours from each star's temperature) and the planets, in their real places over the county at the dial's time.
+// They're laid over the unchanged background, like the sun and moon: just inside the far edge of what's drawn, so the county and
+// clouds are in front. Brightness sets each point's size and strength (planets by astronomy-engine's magnitudes). Stars come out
+// through twilight as the sun sinks (brightest first), a bright moon hides the faintest, and cloud cover dims them.
+const starsBuf = await fetch('stars.bin').then(r => r.ok ? r.arrayBuffer() : null).catch(() => null);
+const starU = { rot: { value: new THREE.Matrix3() }, D: { value: 1e6 }, lim: { value: 6.5 }, k: { value: 0 }, px: { value: Math.min(2, devicePixelRatio || 1) } };
+const starVS = `attribute float mag; attribute vec3 col; uniform mat3 rot; uniform float D, lim, k, px; varying vec3 vC; varying float vA;
+  void main(){ vec3 d = normalize(rot * position); vec4 w = vec4(cameraPosition + d * D, 1.0); gl_Position = projectionMatrix * viewMatrix * w;
+    float m = mag; vA = k * smoothstep(lim + 0.4, lim - 0.6, m) * (d.y > 0.0 ? smoothstep(0.0, 0.035, d.y) : 0.0) * clamp(pow(10.0, -0.4 * (m - 2.5)), 0.42, 1.0);
+    gl_PointSize = px * (1.8 + 1.1 * pow(max(0.0, 4.6 - m), 0.85)); vC = col; if (vA < 0.01) gl_Position = vec4(2.0, 2.0, 2.0, 1.0); }`;
+const starFS = `varying vec3 vC; varying float vA; void main(){ vec2 q = gl_PointCoord * 2.0 - 1.0; float r = dot(q, q); if (r > 1.0) discard;
+  gl_FragColor = vec4(mix(vec3(1.0), vC, 0.55), vA * exp(-r * 2.6)); }`;
+const starMat = () => new THREE.ShaderMaterial({ uniforms: starU, vertexShader: starVS, fragmentShader: starFS, transparent: true, depthWrite: false, fog: false });
+let stars = null; if (starsBuf) { const n = starsBuf.byteLength / 10, dv = new DataView(starsBuf), P = new Float32Array(n * 3), M = new Float32Array(n), Cc = new Float32Array(n * 3);
+  for (let i = 0; i < n; i++) { const o = i * 10; for (let j = 0; j < 3; j++) { P[i * 3 + j] = dv.getInt16(o + j * 2, true) / 32767; Cc[i * 3 + j] = dv.getUint8(o + 7 + j) / 255; } M[i] = dv.getUint8(o + 6) / 30 - 2; }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(P, 3)); g.setAttribute('mag', new THREE.BufferAttribute(M, 1)); g.setAttribute('col', new THREE.BufferAttribute(Cc, 3));
+  g.boundingBox = new THREE.Box3(); g.boundingSphere = new THREE.Sphere(); stars = new THREE.Points(g, starMat()); stars.frustumCulled = false; stars.renderOrder = 1; sky.add(stars); }
+// planets: their directions from the county (already in the scene's frame, so this set's rot stays the identity)
+const PLAN = [['Mercury', [1, .93, .85]], ['Venus', [1, .98, .9]], ['Mars', [1, .62, .42]], ['Jupiter', [1, .95, .84]], ['Saturn', [1, .9, .7]], ['Uranus', [.8, .95, 1]]];
+const planU = { ...starU, rot: { value: new THREE.Matrix3() } };
+const planG = new THREE.BufferGeometry(); planG.setAttribute('position', new THREE.BufferAttribute(new Float32Array(PLAN.length * 3), 3)); planG.setAttribute('mag', new THREE.BufferAttribute(new Float32Array(PLAN.length), 1));
+planG.setAttribute('col', new THREE.BufferAttribute(Float32Array.from(PLAN.flatMap(p => p[1])), 3)); planG.boundingBox = new THREE.Box3(); planG.boundingSphere = new THREE.Sphere();
+const planets = new THREE.Points(planG, new THREE.ShaderMaterial({ uniforms: planU, vertexShader: starVS, fragmentShader: starFS, transparent: true, depthWrite: false, fog: false }));
+planets.frustumCulled = false; planets.renderOrder = 1; sky.add(planets);
+const pv = new THREE.Vector3(); window.ccStarU = starU;
+function nightSky(ms, sunAlt, moonAlt, moonFrac, cov) { const d = new Date(ms);
+  // equatorial (J2000) -> horizon here -> scene: the columns are where the three equatorial axes point
+  const R = A.Rotation_EQJ_HOR(d, OBS), col = [];
+  for (const v of [[1, 0, 0], [0, 1, 0], [0, 0, 1]]) { const h = A.RotateVector(R, new A.Vector(v[0], v[1], v[2], d)); col.push(hor2scene(h, new THREE.Vector3())); }
+  starU.rot.value.set(col[0].x, col[1].x, col[2].x, col[0].y, col[1].y, col[2].y, col[0].z, col[1].z, col[2].z);
+  // faintest star seen: 1 at sunset, 6.5 once the sun is 18 degrees down; a bright moon up washes out the faintest
+  const dark = Math.max(0, Math.min(1, (-sunAlt - 3) / 15)), mUp = Math.max(0, Math.min(1, (moonAlt + 1) / 6));
+  starU.lim.value = 1 + 5.5 * dark - 2 * moonFrac * mUp * dark; starU.k.value = Math.min(1, (-sunAlt - 1) / 4) > 0 ? Math.min(1, (-sunAlt - 1) / 4) * (1 - .7 * cov) : 0;
+  const P = planG.attributes.position.array, M = planG.attributes.mag.array;
+  PLAN.forEach(([b], i) => { try { const h = horiz(A.Body[b], d), a = h.altitude * D2R, z = h.azimuth * D2R;
+    hor2scene({ x: Math.cos(a) * Math.cos(z), y: -Math.cos(a) * Math.sin(z), z: Math.sin(a) }, pv); P[i * 3] = pv.x; P[i * 3 + 1] = pv.y; P[i * 3 + 2] = pv.z; M[i] = A.Illumination(A.Body[b], d).mag; } catch (e) { M[i] = 99; } });
+  planG.attributes.position.needsUpdate = planG.attributes.mag.needsUpdate = true;
+  const on = starU.k.value > 0; if (stars) stars.visible = on; planets.visible = on; }
 
 // ---- ground heights (60 m), for the hills' shadows, the open sky and where rain lands
 const hImg = await new Promise((r, j) => { const i = new Image(); i.onload = () => r(i); i.onerror = j; i.src = 'lite/height.png'; });
@@ -424,6 +464,7 @@ function apply() { window.ccTempSig = active + ':' + Math.round(T / 6e4) + ':' +
   wallU.wxK.value = .12 + .88 * lev; wallU.wxC.value.set(hc.r * .3 + .7, hc.g * .3 + .7, hc.b * .3 + .7);
   // the balls
   sunBall.visible = sk.sAlt > -.3; sunBall.material.color.copy(mixC(C(1, .97, .88), C(1, .6, .3), warm));
+  nightSky(T, sk.sAlt, sk.mAlt, sk.frac, cover);
   moonBall.visible = true; moonU.sun.value.copy(sv).sub(mv.clone().multiplyScalar(3.844e8 / 1.496e11)).normalize(); // from the moon toward the sun
   orientMoon(mv.clone().negate(), sk.north, sk.lon, sk.lat); moonU.k.value = 1 - .35 * day; moonU.day.value = day;
   cc.kick(3); drawTrack(); }

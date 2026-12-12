@@ -430,13 +430,14 @@ function sunLight(alt) { const h = Math.max(-.5, alt), m = 1 / (Math.sin(h * D2R
   const t = TAU.map(x => Math.exp(-x * m) / Math.exp(-x)), k = .2126 * t[0] + .7152 * t[1] + .0722 * t[2], mx = Math.max(...t);
   return { c: new THREE.Color(t[0] / mx, t[1] / mx, t[2] / mx), k }; }
 const C = (r, g, b) => new THREE.Color(r, g, b), mixC = (a, b, t) => a.clone().lerp(b, Math.min(1, Math.max(0, t)));
-let T = 0, sk = null, cover = 0, rainy = 0, rainAny = false, active = false;
+let rw = false, T = 0, sk = null, cover = 0, rainy = 0, rainAny = false, active = false;
 function apply() { window.ccTempSig = active + ':' + Math.round(T / 6e4) + ':' + tpAt;
   sk = skyAt(T); skyVec(sk.sAz, sk.sAlt, sv); skyVec(sk.mAz, sk.mAlt, mv);
   // pictures for this moment: the latest at or before it
   const fk = T > Date.now() + 3e5 && fc.size ? before(fc, T) : null;
-  const hz = heightsAt(T); cloudH = hz.cloudH; baseM = hz.base;
-  if (fk !== null) { const f = fcFrame(fc.get(fk)); cloudArr.set(f.c); rainArr.set(f.r); hbArr.set(f.hb); hLo = f.lo; hHi = f.hi; }   // the forecast
+  const hz = rw ? null : heightsAt(T); if (hz) { cloudH = hz.cloudH; baseM = hz.base; }
+  if (rw) { cloudArr.fill(0); rainArr.fill(0); }   // the History rewind: sun, moon and stars only
+  else if (fk !== null) { const f = fcFrame(fc.get(fk)); cloudArr.set(f.c); rainArr.set(f.r); hbArr.set(f.hb); hLo = f.lo; hHi = f.hi; }   // the forecast
   else { const ts = before(sat, T), tr = before(rad, T); hbArr.set(hz.hb); hLo = hz.lo; hHi = hz.hi;   // what the satellite and radar saw
     if (ts !== null) cloudArr.set(satArr(sat.get(ts), cloudH)); else cloudArr.fill(0);
     if (tr !== null) rainArr.set(rad.get(tr).a); else rainArr.fill(0); }
@@ -521,6 +522,19 @@ window.ccWxReady = () => ready || (ready = (async () => { prep(.02);
   const was = wx.on.value; wx.on.value = 1; apply(); for (const o of [sky, clouds, rain]) o.visible = true;
   try { renderer.compile(scene, camera); } catch (e) { }
   if (!active) { for (const o of [sky, clouds, rain]) o.visible = false; wx.on.value = was; restore(); } prep(1); })());
+
+// ---- History's opening (Kevin 2026-12-12): time runs backward. The real sun, moon and stars wheel back across the sky (rising in
+// the west, setting in the east) and the land goes through its days and nights in reverse: the first day slowly, then faster and
+// faster, about six days in all, while the History map gets ready. The background stays as it is.
+const RW_MS = 3400, RW_DAYS = 6;
+function rewind() { if (LIGHT || active || rw || !sk) return; rw = true; const T0 = Date.now(), t0 = performance.now(), was = wx.on.value;
+  wx.on.value = 1; sky.visible = true; clouds.visible = rain.visible = false;
+  const step = () => { if (active) { rw = false; return; } const u = Math.min(1, (performance.now() - t0) / RW_MS);
+    T = T0 - RW_DAYS * 864e5 * Math.pow(u, 2.3); apply();
+    if (u < 1) return requestAnimationFrame(step);
+    rw = false; sky.visible = false; wx.on.value = was; restore(); T = Date.now(); cc.kick(3); };
+  requestAnimationFrame(step); }
+document.addEventListener('click', e => { const b = e.target.closest && e.target.closest('#mode button[data-m="hist"]'); if (b && !b.classList.contains('on')) rewind(); }, true);
 
 function restore() { lights.hemi.intensity = keep.hemiI; lights.hemi.color.copy(keep.hemiC); lights.hemi.groundColor.copy(keep.hemiG); lights.sun.intensity = keep.sunI;
   lights.sun.color.copy(keep.sunC); lights.sun.position.copy(keep.sunP); lights.fill.intensity = keep.fillI; wallU.wxK.value = 1; wallU.wxC.value.set(1, 1, 1); }

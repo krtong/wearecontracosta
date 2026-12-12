@@ -134,6 +134,7 @@ function show() {
   if (sel && sel.t === 'item') { const it = sel.it, k = KIND[it.kind];
     card.innerHTML = X + `<div class="k" style="color:${col(it)}">${E(k ? k.label : '')}</div><h2>${E(it.name)}</h2><div class="m">${E(span(it))}${it.when ? ' · ' + E(it.when) : ''}</div>` +
       `<div class="m">${[it.where, it.addr || it.city].filter(Boolean).map(E).join(' · ')}</div>` + (it.sum ? `<div class="m">${E(it.sum)}</div>` : '') +
+      (it.from ? `<div class="m">${E(it.from)}${it.fromsrc ? ` · <a href="${E(it.fromsrc)}" target="_blank" rel="noopener" style="margin:0">bio</a>` : ''}</div>` : '') +
       `<a href="${E(it.src)}" target="_blank" rel="noopener">${E(it.srcn || 'Source')}</a><br>` + back + navH(); }
   else if (sel && sel.t === 'hall') { const p = sel.p;
     card.innerHTML = X + `<div class="k">Public meeting · ${fmtS(D.date)}</div><h2>${E(p.n)}</h2><div class="m">${E(p.h)} · ${E(p.a)}</div>` + meetH(p).replace(/<b[^>]*>.*?<\/b>/, '') + back + navH(); }
@@ -206,7 +207,7 @@ function frame(x, z, R) {
   return [new THREE.Vector3(T.x, T.y + L * Math.sin(t), T.z + L * Math.cos(t)), T];
 }
 // every pin of the date; on a portrait phone look from the west so the long east-west county runs up the screen
-const dayPts = () => !day ? [] : [...day.ev.map(i => i.xz), ...day.runs.map(i => i.xz), ...(day.meet ? day.meet.places.map(p => p.xz) : []), ...(day.elec ? day.elec.places.map(p => p.xz) : [])];
+const dayPts = () => !day ? [] : [...day.ev.map(i => i.xz), ...day.runs.map(i => i.xz)].filter(Boolean).concat([ ...(day.meet ? day.meet.places.map(p => p.xz) : []), ...(day.elec ? day.elec.places.map(p => p.xz) : [])]);
 function flyHome() { const pts = dayPts(); if (!cc || !pts.length) return; const { THREE, camera } = cc, xs = pts.map(p => p[0]), zs = pts.map(p => p[1]);
   const x = (Math.min(...xs) + Math.max(...xs)) / 2, z = (Math.min(...zs) + Math.max(...zs)) / 2, ew = Math.max(9000, Math.max(...xs) - Math.min(...xs)), ns = Math.max(6000, Math.max(...zs) - Math.min(...zs));
   const tall = camera.aspect < .8, t = (tall ? 50 : 40) * Math.PI / 180, vf = FOVr(), hf = Math.atan(Math.tan(vf) * camera.aspect), phone = innerWidth < 700;
@@ -216,7 +217,7 @@ function flyHome() { const pts = dayPts(); if (!cc || !pts.length) return; const
   const right = new THREE.Vector3(u.z, 0, -u.x), toward = u.clone(), mpp = 2 * L * Math.tan(vf) / innerHeight;
   if (phone) T.addScaledVector(toward, (card.offsetHeight + 50) / 2 * mpp / Math.sin(t) * .8); else T.addScaledVector(right, (card.offsetWidth + 12) / 2 * mpp);
   flyTo(new THREE.Vector3(T.x + u.x * L * Math.cos(t), T.y + L * Math.sin(t), T.z + u.z * L * Math.cos(t)), T); }
-function flyPlace(s) { const xz = s.t === 'item' ? s.it.xz : s.p.xz; let R = 1500;
+function flyPlace(s) { const xz = s.t === 'item' ? s.it.xz : s.p.xz; if (!xz) return; let R = 1500;
   if (s.t === 'poll') { const ar = day.elec.p3.areas[day.elec.places.indexOf(s.p)];
     if (ar && ar.length) { let m = 0; for (const poly of ar) for (const r of poly) for (let i = 0; i < r.length; i += 3) m = Math.max(m, Math.hypot(r[i] - xz[0], r[i + 2] - xz[1])); R = Math.max(R, m * 1.05); } }
   flyTo(...frame(xz[0], xz[1], R)); }
@@ -250,8 +251,8 @@ function draw() {
     g2.beginPath(); g2.arc(q[0], q[1], r, 0, 7); g2.fillStyle = fill; g2.fill(); if (ring) { g2.lineWidth = 1; g2.strokeStyle = '#fff'; g2.stroke(); } g2.globalAlpha = 1; };
   if (e) for (const p of e.places) pin(p.xz, p.area ? (PHONE ? 2 : 3.6) : PHONE ? 2 : 3.6, p.area ? PAL[p.c % PAL.length] : ELEC, !!p.area, { t: 'poll', p, o: p }, 1);
   if (day.meet) for (const p of day.meet.places) pin(p.xz, PHONE ? 2.6 : 3.6, HALL, false, { t: 'hall', p, o: p }, .9);
-  for (const it of day.runs) pin(it.xz, PHONE ? 3.2 : 4.4, col(it), true, { t: 'item', it, o: it }, .7);
-  for (const it of day.ev) pin(it.xz, PHONE ? 4 : 5.6, col(it), true, { t: 'item', it, o: it }, 1);
+  for (const it of day.runs) if (it.xz) pin(it.xz, PHONE ? 3.2 : 4.4, col(it), true, { t: 'item', it, o: it }, .7);
+  for (const it of day.ev) if (it.xz) pin(it.xz, PHONE ? 4 : 5.6, col(it), true, { t: 'item', it, o: it }, 1);
   // the picked pin carries its short name
   if (selObj) { const d = dots.find(x => x[2].o === selObj); if (d) { const n = selObj.name || selObj.n; g2.font = (PHONE ? '600 10px' : '600 12px') + ' system-ui, -apple-system, Segoe UI, sans-serif'; g2.textAlign = 'center';
     g2.lineWidth = 3; g2.strokeStyle = 'rgba(0,0,0,.7)'; g2.strokeText(n, d[0], d[1] - 16); g2.fillStyle = '#fff'; g2.fillText(n, d[0], d[1] - 16); } }

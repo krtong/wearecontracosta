@@ -1,31 +1,40 @@
-// Weather tab: the county under its real sky, now and over the last three hours.
+// Weather tab: the county under its real sky over the last 24 hours, now, and (from the forecast) the next 24 hours.
 // - Sun and moon: positions over the county from astronomy-engine (Don Cross, MIT) for the dial's time; each is a ball in its
-//   real direction. The moon ball is lit by the real sun, so its phase and the side that is lit are the real ones; its face is
+//   real direction, at its real size in the sky and so far off that it never moves as the camera moves. The moon ball is lit by the real sun, so its phase and the side that is lit are the real ones; its face is
 //   NASA's LRO colour map (moon.jpg, NASA Scientific Visualization Studio, public domain) turned to the side that faces Earth.
 // - Light: the map is lit from the sun (or the moon at night) at its real height and bearing, with the hills' own shadows
 //   (worked out on the graphics chip from the page's 60 m height picture) and less sky light in narrow valleys.
 // - Clouds: GOES-West GeoColor satellite pictures (NOAA, served by NASA GIBS), every 10 minutes, moved back to where the clouds
-//   really are (the satellite sees them from the south-west, so high clouds look shifted). Their height is the lowest layer the
-//   Buchanan Field (Concord) weather station reports (NWS), otherwise 1,500 m. Their shadows fall on the ground along the sun's rays.
+//   really are (the satellite sees them from the south-west, so high clouds look shifted). Their bases are the lowest layers the
+//   airport weather stations around the county report (NWS), their thickness the moist layers of the Oakland weather balloon.
+//   Drawn as a ray-marched volume, lit toward the sun; their shadows fall on the ground along the sun's rays.
 // - Rain: NEXRAD radar (Iowa Environmental Mesonet composite, every 10 minutes); rain falls under the cloud where the radar sees it,
 //   as much as the radar's rain rate.
+// - Forecast: NOAA's HRRR model through Open-Meteo, hourly cloud layers and rain for the next 24 hours (see getForecast).
 // Everything is fetched and prepared during the loading screen (window.ccWxReady, awaited by index.html). While the tab is open the
 // newest pictures are added every 10 minutes. Registers with news.js's tab API (window.ccTabs).
 // Scene: x = UTM10 E - centre, z = centre - N, metres at 1:1.
 const cc = window.cc, { THREE, scene, renderer, camera, controls, wx, lights, wallU, maskT, meta } = cc;
 const TIER = window.ccTier || 'full', PHONE = TIER !== 'full', LIGHT = TIER === 'light';
 const W = meta.x1 - meta.x0, H = meta.y1 - meta.y0, cx = W / 2, cy = H / 2;
-const STEP = 6e5, SPAN = 3 * 36e5;   // pictures every 10 minutes, the last three hours
+const STEP = PHONE ? 12e5 : 6e5;   // pictures every 10 minutes (20 on phones)
+// the dial is today, midnight to midnight (local time): what the satellite and radar saw up to now, the forecast after
+const dayStart = () => { const d = new Date(); d.setHours(0, 0, 0, 0); return d.getTime(); }, dayEnd = () => { const d = new Date(dayStart()); d.setDate(d.getDate() + 1); return d.getTime(); };
+const HMAX = 9000;   // cloud heights are kept as fractions of this (metres)
 const prep = (f) => window.ccLoadPrep && window.ccLoadPrep('wx', f);
 
 const css = document.createElement('style'); css.textContent = `
 #wxtrack { position: absolute; inset: 0; cursor: pointer; touch-action: none; user-select: none; font: 11px system-ui, -apple-system, Segoe UI, sans-serif; color: #9aa3ad; }
 #wxtrack .rail { position: absolute; left: 0; right: 0; top: 30px; height: 2px; background: rgba(255,255,255,.14); }
+#wxtrack .rail.sun { top: 28px; height: 6px; border-radius: 3px; }
+#wxtrack .rail.fc { top: 28px; height: 6px; background: repeating-linear-gradient(90deg, rgba(10,14,22,.55) 0 4px, transparent 4px 8px); }
+#wxtrack .tk.sl { top: 24px; height: 14px; width: 1px; background: rgba(255,255,255,.35); }
+#wxtrack .tk.sl.sr { width: 2px; margin-left: -1px; background: rgba(255,196,120,.9); }
+#wxtrack .tk.nw { top: 22px; height: 18px; width: 2px; margin-left: -1px; background: rgba(255,255,255,.5); }
 #wxtrack .t { position: absolute; top: 40px; transform: translateX(-50%); white-space: nowrap; pointer-events: none; }
 #wxtrack .tk { position: absolute; top: 26px; width: 1px; height: 10px; background: rgba(255,255,255,.25); pointer-events: none; }
 #wxtrack .hd { position: absolute; top: 12px; width: 2px; height: 38px; margin-left: -1px; background: #fff; border-radius: 1px; pointer-events: none; }
 #wxtrack .lb { position: absolute; top: -14px; transform: translateX(-50%); font-weight: 600; color: #eef0f2; white-space: nowrap; }
-body.wxsky { transition: background 1.2s; }
 @media (max-width: 700px) { #wxtrack { font-size: 8.5px; } #wxtrack .rail { top: 18px; } #wxtrack .t { top: 25px; } #wxtrack .tk { top: 14px; } #wxtrack .hd { top: 6px; height: 26px; } #wxtrack .lb { top: -12px; } }`;
 document.head.append(css);
 
@@ -75,24 +84,27 @@ function skyAt(ms) { const d = new Date(ms), s = horiz(A.Body.Sun, d), m = horiz
 
 // sun and moon balls: their real directions, 38 km out from the county's middle, so they sit in the picture just beyond the
 // county (sizes and distance are markers, not to scale)
-const DIST = 38000, sky = new THREE.Group(); sky.visible = false; scene.add(sky);
-const glowTex = (() => { const c = document.createElement('canvas'); c.width = c.height = 128; const g = c.getContext('2d'), gr = g.createRadialGradient(64, 64, 0, 64, 64, 64);
-  gr.addColorStop(0, 'rgba(255,255,255,1)'); gr.addColorStop(.18, 'rgba(255,255,255,.55)'); gr.addColorStop(.45, 'rgba(255,255,255,.12)'); gr.addColorStop(1, 'rgba(255,255,255,0)');
-  g.fillStyle = gr; g.fillRect(0, 0, 128, 128); return new THREE.CanvasTexture(c); })();
-const sunBall = new THREE.Mesh(new THREE.SphereGeometry(1700, 48, 24), new THREE.MeshBasicMaterial({ color: 0xfff4dc, fog: false }));
-const sunGlow = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color: 0xffd9a0, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true }));
-sunGlow.scale.setScalar(17000); sunBall.add(sunGlow);
+// the sun and moon are drawn at their real size in the sky (about half a degree across, as seen from Walnut Creek) and, like the
+// real ones, so far away that moving the camera never changes where they stand: each frame they're put in their real direction from
+// the camera, just inside the far edge of what's drawn, so the county is always in front of them
+const SUN_R = Math.tan(0.533 / 2 * D2R), MOON_R = Math.tan(0.518 / 2 * D2R), sv = new THREE.Vector3(), mv = new THREE.Vector3();
+const sky = new THREE.Group(); sky.visible = false; scene.add(sky);
+const sunBall = new THREE.Mesh(new THREE.SphereGeometry(1, 48, 24), new THREE.MeshBasicMaterial({ color: 0xfff4dc, fog: false }));
 const moonMap = await new Promise(r => new THREE.TextureLoader().load('moon.jpg', t => { t.colorSpace = THREE.SRGBColorSpace; r(t); }, undefined, () => r(null)));
 const moonU = { map: { value: moonMap }, sun: { value: new THREE.Vector3(1, 0, 0) }, k: { value: 1 }, day: { value: 0 } };
-const moonBall = new THREE.Mesh(new THREE.SphereGeometry(1500, 64, 32), new THREE.ShaderMaterial({ uniforms: moonU, transparent: true,
+const moonBall = new THREE.Mesh(new THREE.SphereGeometry(1, 64, 32), new THREE.ShaderMaterial({ uniforms: moonU, transparent: true,
   vertexShader: `varying vec2 vUv; varying vec3 vN; void main(){ vUv = uv; vN = normalize(mat3(modelMatrix) * normal); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
   fragmentShader: `uniform sampler2D map; uniform vec3 sun; uniform float k, day; varying vec2 vUv; varying vec3 vN;
   void main(){ vec3 a = texture2D(map, vUv).rgb; a = a * a; float l = max(dot(normalize(vN), sun), 0.0);
     vec3 c = a * (vec3(1.0, 0.98, 0.94) * l * 1.6 + vec3(0.04, 0.05, 0.07) * (1.0 - day)) * k;
     gl_FragColor = mix(vec4(sqrt(c), 1.0), vec4(min(vec3(1.0), 0.72 + 0.6 * sqrt(a)), clamp(l * 2.5, 0.0, 1.0) * 0.85), day); }` })); // by day the unlit part is the sky's own colour
-const moonGlow = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color: 0x9fb4d8, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, opacity: .5 }));
-moonGlow.scale.setScalar(10000); moonBall.add(moonGlow);
 sky.add(sunBall, moonBall);
+// they don't count toward the scene's size (index.html sets the far plane from it), or they would push it out every frame
+for (const o of [sunBall, moonBall]) { o.geometry = o.geometry.clone(); o.geometry.boundingBox = new THREE.Box3(); o.frustumCulled = false; }
+const placeSky = () => { const D = camera.far * .8, p = camera.position;
+  sunBall.position.copy(sv).multiplyScalar(D).add(p); sunBall.scale.setScalar(D * SUN_R);
+  moonBall.position.copy(mv).multiplyScalar(D).add(p); moonBall.scale.setScalar(D * MOON_R); sky.updateMatrixWorld(true); };
+{ const was = scene.onBeforeRender; scene.onBeforeRender = function (...a) { if (sky.visible) placeSky(); if (was) was.apply(this, a); }; }
 // turn the moon's map so the point facing us (libration lon/lat) faces the county and its north pole points to the real north
 const E1 = new THREE.Vector3(), E2 = new THREE.Vector3(), E3 = new THREE.Vector3(), F1 = new THREE.Vector3(), F2 = new THREE.Vector3(), F3 = new THREE.Vector3(), MB = new THREE.Matrix4(), MF = new THREE.Matrix4();
 function orientMoon(toUs, north, lon, lat) { const L = lon * D2R, B = lat * D2R; E1.set(Math.cos(B) * Math.cos(L), Math.sin(B), -Math.cos(B) * Math.sin(L)); // the ball's map: longitude 0 at +x, 90 E at -z
@@ -172,40 +184,160 @@ const rainOf = img => { const n = img.w * img.h, d = img.d, o = new Float32Array
 const sat = new Map(), rad = new Map(); let obs = null, cloudH = 1500;
 const GIBS = t => `https://gibs.earthdata.nasa.gov/wms/epsg4326/best/wms.cgi?SERVICE=WMS&REQUEST=GetMap&VERSION=1.3.0&LAYERS=GOES-West_ABI_GeoColor&CRS=EPSG:4326&BBOX=${bbox}&WIDTH=${PW}&HEIGHT=${PH}&FORMAT=image/png&TIME=${iso(t)}`;
 const IEM = t => `https://mesonet.agron.iastate.edu/cgi-bin/wms/nexrad/n0q-t.cgi?SERVICE=WMS&REQUEST=GetMap&VERSION=1.1.1&LAYERS=nexrad-n0q-wmst&SRS=EPSG:4326&BBOX=${LL.w.toFixed(4)},${LL.s.toFixed(4)},${LL.e.toFixed(4)},${LL.n.toFixed(4)}&WIDTH=${PW}&HEIGHT=${PH}&FORMAT=image/png&TRANSPARENT=true&TIME=${iso(t)}`;
-// lowest reported cloud layer at Buchanan Field (KCCR), metres above the ground there (about 7 m above sea level)
-async function getObs() { try { const j = await fetch('https://api.weather.gov/stations/KCCR/observations/latest', { signal: AbortSignal.timeout(8000) }).then(r => r.json()); const p = j.properties || {};
-  const lay = (p.cloudLayers || []).filter(l => l.base && l.base.value != null && l.amount !== 'CLR' && l.amount !== 'SKC').sort((a, b) => a.base.value - b.base.value);
-  const fog = (p.presentWeather || []).some(w => /fog/i.test(w.weather || '')) || (p.textDescription || '').match(/fog/i);
-  obs = { t: Date.parse(p.timestamp), wdir: p.windDirection && p.windDirection.value, wspd: p.windSpeed && p.windSpeed.value, base: lay.length ? lay[0].base.value : null, fog: !!fog };
-  if (obs.fog) cloudH = Math.max(60, obs.base == null ? 120 : Math.min(obs.base, 300)); else if (obs.base != null) cloudH = Math.min(4000, Math.max(150, obs.base)); } catch (e) { } }
+// cloud heights. Bases: the lowest cloud layer reported by the airport weather stations around the county (NWS latest
+// observations, metres above each station, plus the station's height), blended across the map by distance. Thickness: the moist
+// layers of the latest Oakland weather balloon (NWS radiosonde, from the Iowa Environmental Mesonet archive), where the air is
+// within a few per cent of saturation. Without a balloon layer the cloud is drawn 600 m thick.
+const STN = [['KCCR', 37.9897, -122.0569, 7], ['KLVK', 37.6934, -121.8204, 120], ['KOAK', 37.7213, -122.2208, 3], ['KHWD', 37.6589, -122.1217, 16],
+  ['KSUU', 38.2627, -121.9275, 18], ['KAPC', 38.2132, -122.2807, 10], ['KSCK', 37.8942, -121.2386, 8], ['KTCY', 37.6891, -121.4417, 59],
+  ['KSFO', 37.619, -122.375, 4], ['KDVO', 38.1436, -122.5561, 1]];
+// Both change over the day, so each moment on the dial uses the station reports from within 90 minutes of it and the latest balloon
+// launched before it (they go up at 4 AM and 4 PM local); the forecast hours use the latest of each.
+let stnHist = [], snds = [];
+const parseOb = (el, p) => { const lay = (p.cloudLayers || []).filter(l => l.base && l.base.value != null && !/CLR|SKC/.test(l.amount || '')).sort((a, b) => a.base.value - b.base.value);
+  const fog = (p.presentWeather || []).some(w => /fog/i.test(w.weather || '')) || /fog/i.test(p.textDescription || '');
+  return { t: Date.parse(p.timestamp), fog, base: fog ? el : lay.length ? el + lay[0].base.value : null, wdir: p.windDirection && p.windDirection.value, wspd: p.windSpeed && p.windSpeed.value }; };
+async function getStation([id, la, lo, el]) { try {
+  const j = await fetch(`https://api.weather.gov/stations/${id}/observations?start=${iso(dayStart() - 2 * 36e5)}&limit=80`, { signal: AbortSignal.timeout(10000) }).then(r => r.json());
+  const h = (j.features || []).map(f => parseOb(el, f.properties || {})).filter(o => o.t > 0).sort((a, b) => a.t - b.t); return h.length ? { id, la, lo, el, h } : null; } catch (e) { return null; } }
+async function getSounding(t) { const ts = new Date(t).toISOString().slice(0, 13).replace(/[-T]/g, '') + '00';
+  try { const j = await fetch(`https://mesonet.agron.iastate.edu/json/raob.py?ts=${ts}&station=KOAK`, { signal: AbortSignal.timeout(8000) }).then(r => r.json());
+    const pr = j.profiles && j.profiles[0] && j.profiles[0].profile; if (!pr || pr.length < 10) return null;
+    const L = pr.filter(l => l.hght != null && l.tmpc != null && l.dwpc != null).sort((a, b) => a.hght - b.hght), out = []; let cur = null;
+    for (const l of L) { const rh = Math.exp(17.625 * l.dwpc / (243.04 + l.dwpc) - 17.625 * l.tmpc / (243.04 + l.tmpc));
+      if (rh >= .9) { if (!cur) cur = [l.hght, l.hght]; else cur[1] = l.hght; } else if (cur) { out.push(cur); cur = null; } }
+    if (cur) out.push(cur); return { t, moist: out.filter(c => c[0] < 12000) }; } catch (e) { return null; } }
+async function getObs() { const t0 = Math.floor((Date.now() - 2 * 36e5) / 432e5) * 432e5, want = []; for (let k = 0; k < 4; k++) want.push(t0 - k * 432e5);
+  const [s, m] = await Promise.all([Promise.all(STN.map(getStation)), Promise.all(want.map(getSounding))]);
+  stnHist = s.filter(Boolean); snds = m.filter(Boolean).sort((a, b) => a.t - b.t); hCache.clear(); for (const f of fc.values()) f.x = null;
+  const k = stnHist.find(x => x.id === 'KCCR') || stnHist[0], o = k && k.h[k.h.length - 1]; obs = o ? { t: o.t, wdir: o.wdir, wspd: o.wspd, base: o.base, fog: o.fog } : null; }
+// heights are smooth across the county (a blend between stations), so they're kept on a grid 8 times coarser than the cloud picture
+const HW = Math.ceil(TW / 8), HH = Math.ceil(TH / 8), HN = HW * HH, HLL = new Float32Array(HN * 2), hFull = new Int32Array(HN);
+for (let r = 0; r < HH; r++) for (let c = 0; c < HW; c++) { const k = Math.min(TH - 1, r * 8 + 4) * TW + Math.min(TW - 1, c * 8 + 4), i = r * HW + c; hFull[i] = k; HLL[i * 2] = TLL[k * 2]; HLL[i * 2 + 1] = TLL[k * 2 + 1]; }
+const hbArr = new Uint16Array(HN * 2), hbT = new THREE.DataTexture(hbArr, HW, HH, THREE.RGFormat, THREE.HalfFloatType);   // half floats: whole bytes (20 m steps) drew contour rings on flat cloud tops
+hbT.magFilter = hbT.minFilter = THREE.LinearFilter;
+let hLo = 0, hHi = 2000, baseM = 1500; const hCache = new Map();
+// the heights at time T: bases (B), tops (Tp), as a texture (hb), their range, mean and the satellite parallax height
+function heightsAt(T) { const key = Math.round(Math.min(T, Date.now()) / 18e5); if (hCache.has(key)) return hCache.get(key); const Tk = key * 18e5;
+  let sd = null; for (const x of snds) if (x.t - 36e5 <= Tk) sd = x; if (!sd) sd = snds[0]; const moist = sd ? sd.moist : [];
+  const topOf = b => { for (const [lo, hi] of moist) if (hi > b + 40 && lo < b + 700) return Math.max(hi, b + 80); return b + 600; };
+  const B0 = []; for (const x of stnHist) { let o = null; for (const y of x.h) if (Math.abs(y.t - Tk) < 54e5 && (!o || Math.abs(y.t - Tk) < Math.abs(o.t - Tk))) o = y; if (o && o.base != null) B0.push({ la: x.la, lo: x.lo, base: o.base }); }
+  const cl = Math.cos(37.9 * D2R), b0 = moist.length ? moist[0][0] : 1500, B = new Float32Array(HN), Tp = new Float32Array(HN), hb = new Uint16Array(HN * 2); let sb = 0, st = 0, lo = 1e9, hi = 0;
+  for (let i = 0; i < HN; i++) { let b = b0;
+    if (B0.length) { let w = 0, s = 0; for (const x of B0) { const dy = HLL[i * 2] - x.la, dx = (HLL[i * 2 + 1] - x.lo) * cl, wt = 1 / (dx * dx + dy * dy + 1e-6); w += wt; s += wt * x.base; } b = s / w; }
+    b = Math.min(4800, Math.max(0, b)); const t = Math.min(HMAX, topOf(b)); B[i] = b; Tp[i] = t;
+    hb[i * 2] = THREE.DataUtils.toHalfFloat(b / HMAX); hb[i * 2 + 1] = THREE.DataUtils.toHalfFloat(t / HMAX); sb += b; st += t; lo = Math.min(lo, b); hi = Math.max(hi, t); }
+  const r = { B, Tp, hb, lo, hi, base: sb / HN, cloudH: Math.round(st / HN / 50) * 50 }; hCache.set(key, r); if (hCache.size > 120) hCache.delete(hCache.keys().next().value); return r; }
+// ---- the next 24 hours: NOAA's HRRR forecast model (3 km grid, hourly), served to browsers by Open-Meteo, read on a grid of points
+// over the county: total, low (below 2 km), middle (2-6 km) and high (above 6 km) cloud cover and each hour's rain. Drawn with the
+// same clouds and rain as the satellite and radar. Middle and high cloud sit at those layers' heights; low cloud at the bases the
+// stations measure now.
+const FX = PHONE ? 12 : 16, FY = PHONE ? 6 : 9, fc = new Map(); let fcAt = 0;
+async function getForecast() { try {
+  const la = [], lo = []; for (let y = 0; y < FY; y++) for (let x = 0; x < FX; x++) { la.push((LL.n - (y + .5) / FY * (LL.n - LL.s)).toFixed(4)); lo.push((LL.w + (x + .5) / FX * (LL.e - LL.w)).toFixed(4)); }
+  const j = await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${la}&longitude=${lo}&hourly=cloud_cover,cloud_cover_low,cloud_cover_mid,cloud_cover_high,precipitation&models=gfs_hrrr&timezone=GMT&forecast_hours=26`, { signal: AbortSignal.timeout(15000) }).then(r => r.json());
+  const P = Array.isArray(j) ? j : [j]; if (P.length !== FX * FY || !P[0].hourly) return;
+  P[0].hourly.time.forEach((ts, k) => { const g = n => Float32Array.from(P, p => +(p.hourly[n] && p.hourly[n][k]) || 0);
+    fc.set(Date.parse(ts + 'Z'), { c: g('cloud_cover'), l: g('cloud_cover_low'), m: g('cloud_cover_mid'), h: g('cloud_cover_high'), r: g('precipitation'), x: null }); });
+  fcAt = Date.now(); for (const t of [...fc.keys()]) if (t < Date.now() - 2 * 36e5) fc.delete(t); } catch (e) { } }
+// a forecast hour as texels: cloud (0-255), rain (same log scale as the radar) and per-texel base/top
+const grid = a => ({ w: FX, h: FY, a });
+function fcFrame(f) { if (f.x) return f.x; const N = TW * TH, c = new Uint8Array(N), r = new Uint8Array(N), l = new Uint8Array(N), m = new Uint8Array(N), h = new Uint8Array(N), hb = new Uint16Array(HN * 2), now = heightsAt(Date.now());
+  resample(grid(f.c), g => g.a.map(v => v * 2.55), c); resample(grid(f.r), g => g.a.map(v => Math.min(255, 255 * Math.log2(1 + v) / 7)), r);
+  resample(grid(f.l), g => g.a.map(v => v * 2.55), l); resample(grid(f.m), g => g.a.map(v => v * 2.55), m); resample(grid(f.h), g => g.a.map(v => v * 2.55), h);
+  let lo = 1e9, hi = 0;
+  for (let i = 0; i < HN; i++) { const k = hFull[i], wl = l[k], wm = m[k], wh = h[k], S = wl + wm + wh; let b = now.B[i], t = now.Tp[i];
+    if (S > 2) { b = (wl * now.B[i] + wm * 2400 + wh * 6500) / S; t = (wl * now.Tp[i] + wm * 4200 + wh * 7800) / S; }
+    t = Math.min(HMAX, Math.max(t, b + 80)); hb[i * 2] = THREE.DataUtils.toHalfFloat(b / HMAX); hb[i * 2 + 1] = THREE.DataUtils.toHalfFloat(t / HMAX);
+    if (c[k] > 5) { lo = Math.min(lo, b); hi = Math.max(hi, t); } }
+  if (lo > hi) { lo = now.lo; hi = now.hi; }
+  return f.x = { c, r, hb, lo, hi }; }
 async function getFrames(times) { const q = times.slice(), jobs = [];
-  for (let k = 0; k < (PHONE ? 3 : 4); k++) jobs.push((async () => { while (q.length) { const t = q.shift();
+  for (let k = 0; k < (PHONE ? 4 : 8); k++) jobs.push((async () => { while (q.length) { const t = q.shift();
     if (!sat.has(t)) { const img = await pixelsOf(GIBS(t)).catch(() => null); let any = false; if (img) for (let i = 3; i < img.d.length; i += 4) if (img.d[i] > 0) { any = true; break; }
       if (img && any) { const day = sm(-8, 5, skyAt(t).sAlt); sat.set(t, { img, day, a: null }); } }
     if (!rad.has(t)) { const img = await pixelsOf(IEM(t)).catch(() => null); if (img) rad.set(t, { a: (() => { const o = new Uint8Array(TW * TH); resample(img, rainOf, o); return o; })() }); }
     done++; prep(.1 + .8 * done / total); } })());
   let done = 0; const total = times.length; await Promise.all(jobs); }
 // a satellite frame's cloud texels at the current cloud height (parallax moved back)
-const satArr = f => { if (!f.a || f.h !== cloudH) { f.a = f.a || new Uint8Array(TW * TH); resample(f.img, geoCloud(f.day), f.a, PAR.e * cloudH, PAR.n * cloudH); f.h = cloudH; } return f.a; };
+// the satellite's 1 km pixels, smoothed (three box passes = a gaussian about 1 km wide) so cloud edges are round, not square
+function soften(a, w, h, r) { const t = new Float32Array(w * h); for (let i = 0; i < a.length; i++) t[i] = a[i]; const u = new Float32Array(w * h);
+  for (let pass = 0; pass < 3; pass++) {
+    for (let y = 0; y < h; y++) { let s = 0; const o = y * w; for (let x = -r; x <= r; x++) s += t[o + Math.min(w - 1, Math.max(0, x))];
+      for (let x = 0; x < w; x++) { u[o + x] = s / (2 * r + 1); s += t[o + Math.min(w - 1, x + r + 1)] - t[o + Math.max(0, x - r)]; } }
+    for (let x = 0; x < w; x++) { let s = 0; for (let y = -r; y <= r; y++) s += u[Math.min(h - 1, Math.max(0, y)) * w + x];
+      for (let y = 0; y < h; y++) { t[y * w + x] = s / (2 * r + 1); s += u[Math.min(h - 1, y + r + 1) * w + x] - u[Math.max(0, y - r) * w + x]; } } }
+  for (let i = 0; i < a.length; i++) a[i] = Math.round(t[i]); }
+const satArr = (f, ch) => { if (!f.a || f.h !== ch) { f.a = f.a || new Uint8Array(TW * TH); resample(f.img, geoCloud(f.day), f.a, PAR.e * ch, PAR.n * ch); soften(f.a, TW, TH, PHONE ? 1 : 2); f.h = ch; } return f.a; };
 const latest = m => { let b = -1; for (const t of m.keys()) if (t > b) b = t; return b; };
 const before = (m, T) => { let b = null; for (const t of m.keys()) if (t <= T + 1 && (b === null || t > b)) b = t; if (b === null) for (const t of m.keys()) if (b === null || t < b) b = t; return b; };
 
-// ---- cloud layer: stacked sheets, thicker where the satellite cloud is denser; only over the county (the map is a cut-out)
-const NL = LIGHT ? 3 : PHONE ? 5 : 8;
-const cloudU = { cT: { value: cloudT }, rT: { value: rainT }, mT: { value: maskT }, box: wx.box, base: { value: 1500 }, thick: { value: 700 }, lc: { value: new THREE.Color(1, 1, 1) }, sc: { value: new THREE.Color(.6, .65, .7) }, dir: wx.dir, op: { value: 1 } };
-const cg = new THREE.InstancedBufferGeometry().copy(new THREE.PlaneGeometry(W, H, 1, 1).rotateX(-Math.PI / 2)); cg.instanceCount = NL;
-cg.setAttribute('lay', new THREE.InstancedBufferAttribute(new Float32Array(Array.from({ length: NL }, (_, i) => i / (NL - 1))), 1));
-const clouds = new THREE.Mesh(cg, new THREE.ShaderMaterial({ uniforms: cloudU, transparent: true, depthWrite: false, side: THREE.DoubleSide,
-  vertexShader: `attribute float lay; uniform float base, thick; varying vec3 vP; varying float vL; void main(){ vL = lay; vec3 p = position; p.y = base + lay * thick; vP = (modelMatrix * vec4(p, 1.0)).xyz; gl_Position = projectionMatrix * viewMatrix * vec4(vP, 1.0); }`,
-  fragmentShader: `uniform sampler2D cT, rT, mT; uniform vec4 box; uniform vec3 lc, sc, dir; uniform float op; varying vec3 vP; varying float vL;
-  void main(){ vec2 mu = vec2((vP.x + ${cx.toFixed(1)}) / ${W.toFixed(1)}, 1.0 - (vP.z + ${cy.toFixed(1)}) / ${H.toFixed(1)}); if (texture2D(mT, mu).r < 0.5) discard;
-    vec2 e = vec2(1500.0 / ${W.toFixed(1)}, 1500.0 / ${H.toFixed(1)}); float edge = 0.25 * (texture2D(mT, mu + vec2(e.x, 0.0)).r + texture2D(mT, mu - vec2(e.x, 0.0)).r + texture2D(mT, mu + vec2(0.0, e.y)).r + texture2D(mT, mu - vec2(0.0, e.y)).r);
-    vec2 u = (vP.xz - box.xy) / box.zw; float d = texture2D(cT, u).r, r = texture2D(rT, u).r;
-    float th = 0.08 + vL * 0.8; float a = smoothstep(th, th + 0.18, d); if (a < 0.003) discard;
-    float top = smoothstep(th + 0.25, th, d); // near this sheet's edge = the cloud's top surface
-    vec3 c = sc * (0.75 + 0.25 * vL) + lc * (0.25 + 0.75 * vL) * (0.55 + 0.45 * top) * max(dir.y + 0.15, 0.0) * 1.4;
-    c *= 1.0 - 0.45 * smoothstep(0.1, 0.6, r);   // rain clouds are darker
-    gl_FragColor = vec4(c, edge * edge * a * op * ${(1.6 / NL).toFixed(3)} * (0.6 + 0.4 * d)); }` }));
+// ---- clouds as a volume, ray-marched on the graphics chip (the usual way games and films draw clouds: march along each view
+// ray through a density field, light each step by marching toward the sun). Where the cloud is and how much: the satellite cover
+// texture; its base and top: the station and balloon heights above. The 3D noise only gives the cloud its billows and ragged
+// edges finer than the satellite's 1 km pixels, and slowly churns in place; it never moves a cloud.
+const NS = 32, nzArr = new Uint8Array(NS * NS * NS);
+{ const lat = (P, seed) => { const a = new Float32Array(P * P * P); let x = seed; for (let i = 0; i < a.length; i++) { x = (x * 16807) % 2147483647; a[i] = x / 2147483647; } return a; };
+  const oct = [[4, 11, .55], [8, 23, .3], [16, 47, .15]].map(([P, sd, w]) => [P, lat(P, sd), w]), f = t => t * t * (3 - 2 * t);
+  for (let z = 0; z < NS; z++) for (let y = 0; y < NS; y++) for (let x = 0; x < NS; x++) { let v = 0;
+    for (const [P, L, w] of oct) { const gx = x * P / NS, gy = y * P / NS, gz = z * P / NS, ix = Math.floor(gx), iy = Math.floor(gy), iz = Math.floor(gz), fx = f(gx - ix), fy = f(gy - iy), fz = f(gz - iz);
+      const at = (a, b, c) => L[((a % P) * P + (b % P)) * P + (c % P)];
+      const l = (a, b, c) => at(ix + a, iy + b, iz + c);
+      v += w * ((((l(0, 0, 0) * (1 - fx) + l(1, 0, 0) * fx) * (1 - fy) + (l(0, 1, 0) * (1 - fx) + l(1, 1, 0) * fx) * fy) * (1 - fz)) + (((l(0, 0, 1) * (1 - fx) + l(1, 0, 1) * fx) * (1 - fy) + (l(0, 1, 1) * (1 - fx) + l(1, 1, 1) * fx) * fy) * fz)); }
+    nzArr[(z * NS + y) * NS + x] = Math.round(255 * v); } }
+const nzT = new THREE.Data3DTexture(nzArr, NS, NS, NS); nzT.format = THREE.RedFormat; nzT.magFilter = nzT.minFilter = THREE.LinearFilter; nzT.wrapS = nzT.wrapT = nzT.wrapR = THREE.RepeatWrapping; nzT.needsUpdate = true;
+const STEPS = LIGHT ? 20 : PHONE ? 32 : 56, LSTEPS = PHONE ? 2 : 3;
+const cloudU = { cT: { value: cloudT }, rT: { value: rainT }, mT: { value: maskT }, hbT: { value: hbT }, nT: { value: nzT }, hT: { value: hT }, hN: { value: new THREE.Vector2(HC, HR) }, box: wx.box,
+  bmin: { value: new THREE.Vector3(-cx, 0, -cy) }, bmax: { value: new THREE.Vector3(W - cx, 2000, H - cy) }, lc: { value: new THREE.Color(1, 1, 1) }, sc: { value: new THREE.Color(.6, .65, .7) }, dir: wx.dir, time: { value: 0 }, op: { value: 1 } };
+const clouds = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.ShaderMaterial({ uniforms: cloudU, transparent: true, depthWrite: false, depthTest: false, side: THREE.BackSide, premultipliedAlpha: true,
+  vertexShader: `uniform vec3 bmin, bmax; varying vec3 vW; void main(){ vW = mix(bmin, bmax, position + 0.5); gl_Position = projectionMatrix * viewMatrix * vec4(vW, 1.0); }`,
+  fragmentShader: `precision highp sampler3D; ${HGL} uniform sampler2D cT, rT, mT, hbT; uniform sampler3D nT; uniform vec4 box; uniform vec3 bmin, bmax, lc, sc, dir; uniform float time, op; varying vec3 vW;
+  vec2 muOf(vec2 xz){ return vec2((xz.x + ${cx.toFixed(1)}) / ${W.toFixed(1)}, 1.0 - (xz.y + ${cy.toFixed(1)}) / ${H.toFixed(1)}); }
+  float dens(vec3 p, float c, vec2 hb){ float h = (p.y - hb.x) / max(hb.y - hb.x, 40.0); if (h <= 0.0 || h >= 1.0) return 0.0;
+    // tops heap up unevenly at two sizes (mounds a few km across, lumps under a km), so the layer has hills and hollows on top;
+    // only the densest parts reach the measured top
+    float nb = 0.65 * texture(nT, vec3(p.xz / 16000.0, 0.37 + time * 0.0015)).r + 0.35 * texture(nT, vec3(vec2(0.8 * p.x - 0.6 * p.z, 0.6 * p.x + 0.8 * p.z) / 4200.0, 0.71 + time * 0.003)).r;
+    float ht = h / mix(0.22, 1.0, smoothstep(0.28, 0.72, nb) * (0.35 + 0.65 * c)); if (ht >= 1.0) return 0.0;
+    float prof = smoothstep(0.0, 0.08, h) * smoothstep(1.0, 0.6, ht);
+    vec3 q = p / vec3(10500.0, 2600.0, 10500.0), q2 = vec3(0.8 * p.x + 0.6 * p.z, p.y * 1.9, -0.6 * p.x + 0.8 * p.z) / 3300.0;   // turned, so no tile lines up
+    float n = 0.55 * texture(nT, q + vec3(0.0, time * 0.004, 0.0)).r + 0.33 * texture(nT, q2 + vec3(time * 0.009, 0.0, -time * 0.006)).r + 0.12 * texture(nT, q2 * 3.7 + vec3(0.31, time * 0.015, 0.77)).r;
+    float er = mix(0.35, 0.7, ht);   // eaten away more toward the top, so tops are lumpy and bases flatter
+    float d = c * prof; return clamp((d - n * er) / (1.0 - n * er), 0.0, 1.0); }
+  float hg(float mu, float g){ float g2 = g * g; return (1.0 - g2) / pow(1.0 + g2 - 2.0 * g * mu, 1.5); }
+  float densAt(vec3 p){ vec2 u = (p.xz - box.xy) / box.zw; return dens(p, texture2D(cT, u).r, texture2D(hbT, u).rg * 9000.0); }
+  void main(){ vec3 ro = cameraPosition, rd = normalize(vW - ro);
+    { vec3 fw = max(fwidth(vW) * 6.0, vec3(1.0)), lo = vW - bmin, hi = bmax - vW; bvec3 on = lessThan(min(lo, hi), fw); if (int(on.x) + int(on.y) + int(on.z) >= 2) discard; }   // the box's own edges, seen edge-on
+    vec3 ia = 1.0 / rd, t0 = (bmin - ro) * ia, t1 = (bmax - ro) * ia, tmn = min(t0, t1), tmx = max(t0, t1);
+    float tn = max(max(max(tmn.x, tmn.y), tmn.z), 0.0), tf = min(min(tmx.x, tmx.y), tmx.z); tf = min(tf, length(vW - ro)); if (!(tf > tn + 1.0)) discard;
+    { vec3 pe = ro + rd * (tn + 1.0); if (texture2D(mT, muOf(pe.xz)).r > 0.5 && pe.y < hAt(pe.xz)) discard; }
+    // the county block (ground surface down to its base) between the camera and the clouds hides them, e.g. seen from underneath
+    if (ro.y < bmax.y) for (int k = 0; k < 24; k++) { vec3 q = ro + rd * (tn * (float(k) + 0.5) / 24.0); if (q.y > ${meta.zmin.toFixed(1)} && texture2D(mT, muOf(q.xz)).r > 0.5 && q.y < hAt(q.xz)) discard; }   // the ray meets a hill or the county's side first
+    // long steps through empty air; once a step lands in cloud, the cloud's surface is found between it and the last step and the
+    // march goes on in short steps (a twentieth of the cloud layer's depth), so thin layers seen edge-on are still sampled finely
+    float jit = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453);
+    float dtc = max((tf - tn) / ${STEPS}.0, 25.0), dtf = clamp((bmax.y - bmin.y) / 20.0, 15.0, dtc), dt = dtc, t = tn + jit * dtc; int miss = 0; bool fine = false;
+    float T = 1.0; vec3 col = vec3(0.0); float sunUp = smoothstep(-0.05, 0.1, dir.y);
+    // water droplets throw most light forward: looking toward the sun the cloud edges glow (silver lining), away from it they're duller
+    // (two Henyey-Greenstein lobes, scaled so light scattered evenly = 1)
+    float mu = dot(rd, dir), ph = clamp(0.65 * hg(mu, -0.1) + 0.35 * hg(mu, 0.75), 0.0, 5.0);
+    for (int i = 0; i < ${STEPS * 3}; i++){ float ts = t; t += dt; if (ts > tf) break; vec3 p = ro + rd * ts;
+      if (p.y < hAt(p.xz)) break;
+      vec2 u = (p.xz - box.xy) / box.zw; float c = texture2D(cT, u).r; if (c < 0.02) { if (fine && ++miss > 8) { dt = dtc; fine = false; } continue; }
+      // inside the county and 400 m from its edge, so no cloud hangs in front of the county's sides
+      vec2 mu = muOf(p.xz); if (any(lessThan(mu, vec2(0.003))) || any(greaterThan(mu, vec2(0.997)))) continue; vec2 e = vec2(${(400 / W).toFixed(6)}, ${(400 / H).toFixed(6)});
+      float m = 0.2 * (texture2D(mT, mu).r + texture2D(mT, mu + vec2(e.x, 0.0)).r + texture2D(mT, mu - vec2(e.x, 0.0)).r + texture2D(mT, mu + vec2(0.0, e.y)).r + texture2D(mT, mu - vec2(0.0, e.y)).r); if (m < 0.97) continue;
+      vec2 hb = texture2D(hbT, u).rg * 9000.0; float d = dens(p, c, hb); if (d < 0.004) { if (fine && ++miss > 8) { dt = dtc; fine = false; } continue; }
+      miss = 0;
+      if (!fine) {   // a long step landed in cloud: find the surface between it and the last step (no rings), then go on in short steps
+        float a0 = ts - dt, a1 = ts; for (int k = 0; k < 6; k++) { float am = 0.5 * (a0 + a1); if (densAt(ro + rd * am) > 0.004) a1 = am; else a0 = am; }
+        p = ro + rd * a1; u = (p.xz - box.xy) / box.zw; c = texture2D(cT, u).r; hb = texture2D(hbT, u).rg * 9000.0; d = max(dens(p, c, hb), 0.004); dt = max(dtf, (tf - a1) / float(${STEPS * 3} - i)); t = a1 + dt; fine = true; }   // short steps, but never so short the ray can't reach its far end
+      float ld = 0.0; for (int j = 1; j <= ${LSTEPS}; j++) ld += densAt(p + dir * (140.0 * float(j * j)));
+      // sunlight reaching this point (Beer's law, plus a weaker term for light scattered many times inside the cloud, which goes deeper)
+      float Tl = max(exp(-ld * 3.0), 0.25 * exp(-ld * 0.75)), h = clamp((p.y - hb.x) / max(hb.y - hb.x, 40.0), 0.0, 1.0);
+      float pw = 1.0 - exp(-d * 4.0);   // 'powder': thin cloud edges catch less of the light scattered inside
+      vec3 lum = sc * (0.3 + 0.45 * h) + lc * Tl * (0.35 + 0.55 * pw) * sunUp * ph; float r = texture2D(rT, u).r; lum *= 1.0 - 0.45 * smoothstep(0.1, 0.6, r);
+      float a = 1.0 - exp(-d * dt * 0.012); col += T * a * lum; T *= 1.0 - a; if (T < 0.02) break; }
+    if (T > 0.995) discard; gl_FragColor = vec4(col, 1.0 - T) * op; }` }));
 clouds.frustumCulled = false; clouds.renderOrder = 3; clouds.visible = false; scene.add(clouds);
 
 // ---- rain: streaks from the cloud base to the ground where the radar sees rain, as many as its rate
@@ -213,42 +345,53 @@ const NR = LIGHT ? 3000 : PHONE ? 8000 : 24000;
 const rp = new Float32Array(NR * 2 * 3), rs = new Float32Array(NR * 2 * 4);
 for (let i = 0; i < NR; i++) { const a = Math.random(), b = Math.random(), c = Math.random(), d = Math.random(); for (let e = 0; e < 2; e++) { rs.set([a, b, c, d], (i * 2 + e) * 4); rp[(i * 2 + e) * 3 + 1] = e; } }
 const rgeo = new THREE.BufferGeometry(); rgeo.setAttribute('position', new THREE.BufferAttribute(rp, 3)); rgeo.setAttribute('seed', new THREE.BufferAttribute(rs, 4));
-const rainU = { rT: { value: rainT }, mT: { value: maskT }, hT: { value: hT }, hN: { value: new THREE.Vector2(HC, HR) }, box: wx.box, base: cloudU.base, time: { value: 0 }, len: { value: 60 }, wind: { value: new THREE.Vector2() }, col: { value: new THREE.Color(.7, .75, .82) } };
+const rainU = { rT: { value: rainT }, mT: { value: maskT }, hT: { value: hT }, hN: { value: new THREE.Vector2(HC, HR) }, box: wx.box, base: { value: 1500 }, time: { value: 0 }, len: { value: 60 }, wind: { value: new THREE.Vector2() }, col: { value: new THREE.Color(.7, .75, .82) } };
 const rain = new THREE.LineSegments(rgeo, new THREE.ShaderMaterial({ uniforms: rainU, transparent: true, depthWrite: false,
   vertexShader: `${HGL} uniform sampler2D rT; uniform vec4 box; uniform float base, time, len; uniform vec2 wind; attribute vec4 seed; varying float vA; varying vec2 vMu;
   void main(){ vec2 xz = vec2(-${cx.toFixed(1)} + seed.x * ${W.toFixed(1)}, -${cy.toFixed(1)} + seed.y * ${H.toFixed(1)}); float r = texture2D(rT, (xz - box.xy) / box.zw).r;
     vA = step(seed.w, r * 1.6) * step(0.02, r); vMu = vec2(seed.x, 1.0 - seed.y);
-    float g = hAt(xz), f = fract(seed.z + time * (9.0 / max(base - g, 50.0)));
-    vec3 p = vec3(xz.x, mix(base, g, f), xz.y); p.xz -= wind * (1.0 - f) * (base - g) * 0.15; p += vec3(wind * 0.15, 1.0) * len * position.y;
-    if (vA < 0.5 || p.y < g) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; } gl_Position = projectionMatrix * viewMatrix * vec4(p, 1.0); }`,
+    float g = hAt(xz), f = fract(seed.z + time / max(base - g, 50.0));   // time = metres fallen so far (see the loop below)
+    vec3 p = vec3(xz.x, mix(base, g, f), xz.y); p.xz -= wind * (1.0 - f) * (base - g) * 0.15; p += vec3(wind.x * 0.15, 1.0, wind.y * 0.15) * len * position.y;   // the streak hangs down (y is up)
+    p.y = max(p.y, g);   // both ends of a streak are kept or dropped together, so none is pulled across the screen
+    if (vA < 0.5) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; } gl_Position = projectionMatrix * viewMatrix * vec4(p, 1.0); }`,
   fragmentShader: `uniform sampler2D mT; uniform vec3 col; varying float vA; varying vec2 vMu; void main(){ if (texture2D(mT, vMu).r < 0.5) discard; gl_FragColor = vec4(col, 0.45); }` }));
 rain.frustumCulled = false; rain.renderOrder = 4; rain.visible = false; scene.add(rain);
 
 // ---- the light for a moment: sun by day, moon by night, the sky's own light in between
 const keep = { hemiI: lights.hemi.intensity, hemiC: lights.hemi.color.clone(), hemiG: lights.hemi.groundColor.clone(), sunI: lights.sun.intensity, sunC: lights.sun.color.clone(), sunP: lights.sun.position.clone(), fillI: lights.fill.intensity, bg: '' };
+// the sun's colour and brightness at the ground for its height: sunlight dimmed along its path through the air (Kasten & Young air
+// mass; Rayleigh scattering by the air, which takes blue most, plus a light haze of aerosols), relative to the sun straight overhead
+const TAU = [.0400 + .060, .0973 + .080, .2371 + .107];   // optical depth at sea level for red 680, green 550, blue 440 nm
+function sunLight(alt) { const h = Math.max(-.5, alt), m = 1 / (Math.sin(h * D2R) + .50572 * Math.pow(h + 6.07995, -1.6364));
+  const t = TAU.map(x => Math.exp(-x * m) / Math.exp(-x)), k = .2126 * t[0] + .7152 * t[1] + .0722 * t[2], mx = Math.max(...t);
+  return { c: new THREE.Color(t[0] / mx, t[1] / mx, t[2] / mx), k }; }
 const C = (r, g, b) => new THREE.Color(r, g, b), mixC = (a, b, t) => a.clone().lerp(b, Math.min(1, Math.max(0, t)));
-let T = 0, sk = null, cover = 0, rainy = 0, active = false;
-const sv = new THREE.Vector3(), mv = new THREE.Vector3();
+let T = 0, sk = null, cover = 0, rainy = 0, rainAny = false, active = false;
 function apply() {
   sk = skyAt(T); skyVec(sk.sAz, sk.sAlt, sv); skyVec(sk.mAz, sk.mAlt, mv);
   // pictures for this moment: the latest at or before it
-  const ts = before(sat, T), tr = before(rad, T);
-  if (ts !== null) cloudArr.set(satArr(sat.get(ts))); else cloudArr.fill(0); cloudT.needsUpdate = true;
-  if (tr !== null) rainArr.set(rad.get(tr).a); else rainArr.fill(0); rainT.needsUpdate = true;
+  const fk = T > Date.now() + 3e5 && fc.size ? before(fc, T) : null;
+  const hz = heightsAt(T); cloudH = hz.cloudH; baseM = hz.base;
+  if (fk !== null) { const f = fcFrame(fc.get(fk)); cloudArr.set(f.c); rainArr.set(f.r); hbArr.set(f.hb); hLo = f.lo; hHi = f.hi; }   // the forecast
+  else { const ts = before(sat, T), tr = before(rad, T); hbArr.set(hz.hb); hLo = hz.lo; hHi = hz.hi;   // what the satellite and radar saw
+    if (ts !== null) cloudArr.set(satArr(sat.get(ts), cloudH)); else cloudArr.fill(0);
+    if (tr !== null) rainArr.set(rad.get(tr).a); else rainArr.fill(0); }
+  cloudT.needsUpdate = rainT.needsUpdate = hbT.needsUpdate = true; rainAny = rainArr.some(v => v > 5);
   { let s = 0, n = 0, rr = 0; for (let r = Math.round(M / RES); r < TH - M / RES; r += 2) for (let c = Math.round(M / RES); c < TW - M / RES; c += 2) { s += cloudArr[r * TW + c]; rr += rainArr[r * TW + c] > 8 ? 1 : 0; n++; } cover = s / n / 255; rainy = rr / n; }
   const day = sm(-6, 6, sk.sAlt), sunUp = sm(-.8, 5, sk.sAlt), moonUp = sm(-.8, 5, sk.mAlt) * (1 - sm(-4, 2, sk.sAlt)); // moonlight counts once the sun is down
-  const warm = 1 - sm(2, 32, sk.sAlt);
-  const sunC = mixC(C(1, .96, .9), C(1, .52, .26), warm), sunI = 2.4 * sunUp * (.55 + .45 * sm(0, 30, sk.sAlt));
+  const warm = 1 - sm(2, 32, sk.sAlt), sl = sunLight(sk.sAlt);
+  const sunC = sl.c, sunI = 2.6 * sunUp * Math.pow(sl.k, .35) * (1.08 - .2 * cover);   // a little stronger under a clear sky, so its shadows are crisper
   const moonI = .9 * sk.frac * moonUp, useSun = sunI >= moonI * .5;
   const L = useSun ? sv : mv; wx.dir.value.copy(L); bakeLight(L);
   lights.sun.position.copy(L).multiplyScalar(40000); lights.sun.color.copy(useSun ? sunC : C(.72, .8, 1)); lights.sun.intensity = useSun ? sunI : moonI;
   // sky light: blue by day, warm in twilight, deep blue at night (a little more under a moon); greyer and softer under cloud
   const tw = sm(-14, 4, sk.sAlt), twc = 1 - Math.abs(sm(-12, 6, sk.sAlt) * 2 - 1);
-  let hc = mixC(C(.32, .4, .7), C(.88, .93, 1), tw).lerp(C(.95, .72, .62), twc * .45); hc.lerp(C(.85, .86, .88), cover * .7);
+  let hc = mixC(C(.32, .4, .7), C(.82, .9, 1), tw).lerp(sunC.clone().lerp(C(.95, .62, .7), .3), twc * .5); hc.lerp(C(.85, .86, .88), cover * .7);
   lights.hemi.color.copy(hc); lights.hemi.groundColor.copy(mixC(C(.05, .05, .07), C(.23, .2, .18), tw));
-  lights.hemi.intensity = .16 + .6 * tw ** 1.6 + .12 * sk.frac * moonUp + .15 * cover * tw; lights.fill.intensity = 0;
+  // under a clear sky most light comes straight from the sun and shadows are deep; under cloud the sky's light fills them in
+  lights.hemi.intensity = (.14 + .5 * tw ** 1.6) * (.7 + .65 * cover) + .12 * sk.frac * moonUp; lights.fill.intensity = 0;
   wx.k.value = .85; wx.h.value = cloudH;
-  cloudU.base.value = cloudH; cloudU.thick.value = obs && obs.fog ? 180 : 700;
+  cloudU.bmin.value.y = Math.max(0, hLo - 20); cloudU.bmax.value.y = hHi + 40; rainU.base.value = baseM;
   cloudU.lc.value.copy(useSun ? sunC : C(.72, .8, 1)).multiplyScalar(useSun ? Math.min(1, sunI / 1.6) : moonI * .5);
   cloudU.sc.value.copy(hc).multiplyScalar(lights.hemi.intensity * 1.1).lerp(C(.5, .52, .6), 1 - tw); // at night cloud and fog glow from town light cloudU.op.value = 1;
   rainU.col.value.copy(hc).multiplyScalar(.4 + lights.hemi.intensity * .8);
@@ -256,54 +399,66 @@ function apply() {
   const lev = Math.min(1, (lights.sun.intensity * Math.max(.3, L.y) + lights.hemi.intensity) / 1.3);
   wallU.wxK.value = .12 + .88 * lev; wallU.wxC.value.set(hc.r * .3 + .7, hc.g * .3 + .7, hc.b * .3 + .7);
   // the balls
-  sunBall.visible = sk.sAlt > -.3; sunBall.position.copy(sv).multiplyScalar(DIST); sunBall.material.color.copy(mixC(C(1, .97, .88), C(1, .6, .3), warm));
-  sunGlow.material.color.copy(mixC(C(1, .9, .7), C(1, .5, .25), warm)); sunGlow.material.opacity = .9 - .5 * cover;
-  moonBall.visible = sk.mAlt > -.3; moonBall.position.copy(mv).multiplyScalar(DIST); moonU.sun.value.copy(sv).sub(mv.clone().multiplyScalar(3.844e8 / 1.496e11)).normalize(); // from the moon toward the sun
-  orientMoon(mv.clone().negate(), sk.north, sk.lon, sk.lat); moonU.k.value = 1 - .35 * day; moonU.day.value = day; moonGlow.material.opacity = .5 * sk.frac * (1 - day);
-  // the page behind the county is the sky's colour
-  const top = mixC(C(.02, .03, .07), C(.30, .52, .78), tw).lerp(C(.36, .26, .42), twc * .5).lerp(C(.52, .55, .6), cover * .6 * tw);
-  const hor = mixC(C(.06, .08, .14), C(.70, .82, .92), tw).lerp(C(.98, .62, .42), twc * .7).lerp(C(.72, .74, .77), cover * .6 * tw);
-  document.body.style.background = `radial-gradient(ellipse at 50% 35%, ${hor.getStyle()} 0%, ${top.getStyle()} 75%)`;
-  document.documentElement.style.background = top.getStyle();
+  sunBall.visible = sk.sAlt > -.3; sunBall.material.color.copy(mixC(C(1, .97, .88), C(1, .6, .3), warm));
+  moonBall.visible = true; moonU.sun.value.copy(sv).sub(mv.clone().multiplyScalar(3.844e8 / 1.496e11)).normalize(); // from the moon toward the sun
+  orientMoon(mv.clone().negate(), sk.north, sk.lon, sk.lat); moonU.k.value = 1 - .35 * day; moonU.day.value = day;
   cc.kick(3); drawTrack(); }
 
-// ---- the dial: the last three hours to now; drag to go back
-let slotEl = null; const fmt = ms => new Date(ms).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
-const t1 = () => Math.max(Date.now(), latest(sat), latest(rad)), t0 = () => t1() - SPAN;
-function drawTrack() { if (!slotEl) return; const a = t0(), b = t1(), pos = t => (t - a) / (b - a) * 100; let h = '<div class="rail"></div>';
-  for (let t = Math.ceil(a / 36e5) * 36e5; t <= b; t += 36e5) { const p = pos(t); if (p > 4 && p < 90) h += `<div class="tk" style="left:${p}%"></div><div class="t" style="left:${p}%">${new Date(t).toLocaleTimeString([], { hour: 'numeric' })}</div>`; }
-  const now = b - T < 9e4; h += `<div class="hd" style="left:${pos(T)}%"><div class="lb">${now ? 'Now' : fmt(T)}</div></div>`; slotEl.innerHTML = h; }
+// ---- the dial: today from midnight to midnight; observed up to now, forecast after (dashed). Coloured by the sun: night, twilight
+// (civil: the sun up to 6 degrees below the horizon) and day, with lines at sunrise and sunset; drag to move through it
+let slotEl = null; const sameDay = (a, b) => new Date(a).toDateString() === new Date(b).toDateString();
+const fmt = ms => new Date(ms).toLocaleString([], sameDay(ms, Date.now()) ? { hour: 'numeric', minute: '2-digit' } : { weekday: 'short', hour: 'numeric', minute: '2-digit' });
+const t0 = dayStart, t1 = dayEnd;
+let sunDay = null;   // today's dawn, sunrise, sunset and dusk (astronomy-engine, for the county)
+function sunTimes() { const a = t0(); if (sunDay && sunDay.a === a) return sunDay; const f = (dir, alt, from) => { try { const r = A.SearchAltitude(A.Body.Sun, OBS, dir, new Date(from), 1, alt); return r ? r.date.getTime() : null; } catch (e) { return null; } };
+  const rise = f(+1, -.833, a), set = rise && f(-1, -.833, rise); return sunDay = { a, dawn: f(+1, -6, a), rise, set, dusk: set && f(-1, -6, set) }; }
+const isNow = t => Math.abs(t - Date.now()) < 9e4;
+function drawTrack() { if (!slotEl) return; const a = t0(), b = t1(), pos = t => (t - a) / (b - a) * 100, pn = pos(Date.now()), S = sunTimes();
+  const N = 'rgba(70,80,140,.45)', W = 'rgba(232,140,96,.6)', D = 'rgba(245,214,150,.5)', P = t => pos(t).toFixed(2) + '%';
+  const st = S.rise && S.set ? `${N} 0%, ${N} ${P(S.dawn || S.rise)}, ${W} ${P(S.rise)}, ${D} ${P(S.rise + 36e5)}, ${D} ${P(S.set - 36e5)}, ${W} ${P(S.set)}, ${N} ${P(S.dusk || S.set)}, ${N} 100%` : `${N} 0%, ${N} 100%`;
+  let h = `<div class="rail sun" style="background:linear-gradient(90deg, ${st})"></div>` + (b > Date.now() + 6e5 ? `<div class="rail fc" style="left:${pn}%"></div>` : '');
+  for (const [k, t] of [['dawn', S.dawn], ['sunrise', S.rise], ['sunset', S.set], ['dusk', S.dusk]]) if (t) h += `<div class="tk sl${k[0] === 's' ? ' sr' : ''}" style="left:${P(t)}" title="${k} ${fmt(t)}"></div>`;
+  h += `<div class="tk nw" style="left:${pn}%"></div>`;
+  const every = (slotEl.clientWidth || 600) < 520 ? 6 : 3;
+  for (let t = a + 36e5; t < b; t += 36e5) { const d = new Date(t), hr = d.getHours(); if (hr % every) continue; const p = pos(t); if (p < 3 || p > 97 || Math.abs(p - pn) < 4) continue;
+    h += `<div class="tk" style="left:${p}%"></div><div class="t" style="left:${p}%">${d.toLocaleTimeString([], { hour: 'numeric' })}</div>`; }
+  h += `<div class="hd" style="left:${pos(T)}%"><div class="lb">${isNow(T) ? 'Now' : fmt(T)}</div></div>`; slotEl.innerHTML = h; }
 function mountTrack(slot) { slotEl = document.createElement('div'); slotEl.id = 'wxtrack'; slot.append(slotEl);
-  let drag = false; const at = e => { const r = slotEl.getBoundingClientRect(), f = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)), a = t0(), b = t1(); let t = a + f * (b - a); if (b - t < 4e5) t = b; return t; };
+  let drag = false; const at = e => { const r = slotEl.getBoundingClientRect(), f = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)), a = t0(), b = t1(); let t = a + f * (b - a); if (Math.abs(t - Date.now()) < (b - a) * .012) t = Date.now(); return t; };
   const go = e => { const t = at(e); if (Math.abs(t - T) > 3e4) { T = t; apply(); } };
   slotEl.addEventListener('pointerdown', e => { drag = true; slotEl.setPointerCapture(e.pointerId); go(e); });
   slotEl.addEventListener('pointermove', e => drag && go(e)); slotEl.addEventListener('pointerup', () => { drag = false; });
   drawTrack(); }
 
 // rain moves; everything else only when something changes
-let lastF = 0; (function loop(t) { requestAnimationFrame(loop); if (!active) return;
-  if (rain.visible && rainy > 0) { rainU.time.value = t / 1000; rainU.len.value = Math.min(900, Math.max(15, camera.position.distanceTo(controls.target) * .012)); cc.kick(1); }
-  if (t - lastF > 3e4) { lastF = t; if (Date.now() - T < 9e5 && t1() - T < 9e5) { const was = T; T = Date.now(); if (Math.abs(T - was) > 3e4) apply(); } } })(0);
+let lastF = 0, lastR = 0; (function loop(t) { requestAnimationFrame(loop); if (!active) return;
+  if (clouds.visible && cover > .002) { cloudU.time.value = t / 1000; cc.kick(1); }
+  // the drops fall about three streak lengths a second at any zoom: at the real 9 m/s a streak seen from across the county would
+  // take minutes to move its own length and look frozen
+  if (rain.visible && rainAny) { const len = Math.min(900, Math.max(15, camera.position.distanceTo(controls.target) * .012)); rainU.len.value = len;
+    rainU.time.value = (rainU.time.value + Math.min(.1, (t - (lastR || t)) / 1000) * len * 3) % 1e7; lastR = t; cc.kick(1); } else lastR = 0;
+  if (t - lastF > 3e4) { lastF = t; if (Math.abs(Date.now() - T) < 9e5) { const was = T; T = Date.now(); if (Math.abs(T - was) > 3e4) apply(); } } })(0);
 
 // newest pictures every 10 minutes while the tab is open
 let refreshing = false;
 setInterval(async () => { if (!active || refreshing || document.hidden) return; refreshing = true;
-  try { await getObs(); const end = Math.floor(Date.now() / STEP) * STEP, want = []; for (let t = end - 3 * STEP; t <= end; t += STEP) if (!sat.has(t) || !rad.has(t)) want.push(t);
-    await getFrames(want); for (const m of [sat, rad]) for (const t of [...m.keys()]) if (t < Date.now() - SPAN - STEP) m.delete(t); if (Date.now() - T < 12e5) T = Date.now(); if (active) apply(); } catch (e) { } refreshing = false; }, STEP);
+  try { await getObs(); if (Date.now() - fcAt > 36e5) await getForecast(); const end = Math.floor(Date.now() / STEP) * STEP, want = []; for (let t = end - 3 * STEP; t <= end; t += STEP) if (!sat.has(t) || !rad.has(t)) want.push(t);
+    await getFrames(want); for (const m of [sat, rad]) for (const t of [...m.keys()]) if (t < dayStart() - STEP) m.delete(t); if (Math.abs(Date.now() - T) < 12e5) T = Date.now(); if (active) apply(); } catch (e) { } refreshing = false; }, STEP);
 
 // ---- prepared during the loading screen: data, pictures, light and shaders, so the tab opens ready
 let ready = null;
+// the downloads start as soon as this file loads (while the intro's other steps run); the intro then waits for them here
+const fetched = (() => { const end = Math.floor(Date.now() / STEP) * STEP, times = []; for (let t = end; t >= dayStart() - STEP; t -= STEP) times.push(t);
+  return Promise.all([getObs(), getFrames(times), getForecast()]); })();
 window.ccWxReady = () => ready || (ready = (async () => { prep(.02);
-  const end = Math.floor(Date.now() / STEP) * STEP, times = []; for (let t = end - SPAN; t <= end; t += STEP) times.push(t);
-  await Promise.all([getObs(), getFrames(times)]); T = Date.now();
+  await fetched; T = Date.now();
   // build everything once, hidden behind the coin, so the first click shows it at once
   const was = wx.on.value; wx.on.value = 1; apply(); for (const o of [sky, clouds, rain]) o.visible = true;
   try { renderer.compile(scene, camera); } catch (e) { }
   if (!active) { for (const o of [sky, clouds, rain]) o.visible = false; wx.on.value = was; restore(); } prep(1); })());
 
 function restore() { lights.hemi.intensity = keep.hemiI; lights.hemi.color.copy(keep.hemiC); lights.hemi.groundColor.copy(keep.hemiG); lights.sun.intensity = keep.sunI;
-  lights.sun.color.copy(keep.sunC); lights.sun.position.copy(keep.sunP); lights.fill.intensity = keep.fillI; wallU.wxK.value = 1; wallU.wxC.value.set(1, 1, 1);
-  document.body.style.background = ''; document.documentElement.style.background = ''; }
+  lights.sun.color.copy(keep.sunC); lights.sun.position.copy(keep.sunP); lights.fill.intensity = keep.fillI; wallU.wxK.value = 1; wallU.wxC.value.set(1, 1, 1); }
 
 // on opening, the camera swings round (same distance and tilt) to look toward the sun, or the moon at night, so its ball stands
 // in the sky beyond the county
@@ -317,7 +472,7 @@ function faceLight() { if (LIGHT || !sk) return; const L = sk.sAlt > -.3 ? sv : 
 addEventListener('pointerdown', () => { anim = null; }, true);
 (function spin() { requestAnimationFrame(spin); if (anim) anim(); })();
 const tab = { id: 'weather', label: 'Weather',
-  enter(slot) { active = true; document.body.classList.add('wxsky'); wx.on.value = 1; for (const o of [sky, clouds, rain]) o.visible = true; T = Date.now(); mountTrack(slot); apply(); faceLight(); },
-  leave() { active = false; wx.on.value = 0; for (const o of [sky, clouds, rain]) o.visible = false; slotEl = null; restore(); setTimeout(() => document.body.classList.remove('wxsky'), 1300); cc.kick(3); } };
+  enter(slot) { active = true; wx.on.value = 1; for (const o of [sky, clouds, rain]) o.visible = true; T = Date.now(); mountTrack(slot); apply(); faceLight(); },
+  leave() { active = false; wx.on.value = 0; for (const o of [sky, clouds, rain]) o.visible = false; slotEl = null; restore(); cc.kick(3); } };
 if (window.ccTabs) window.ccTabs.add(tab); else addEventListener('cctabs-ready', () => window.ccTabs.add(tab), { once: true });
 window.ccWx = { get T() { return T; }, set T(v) { T = v; apply(); }, sat, rad, get obs() { return obs; }, get cover() { return cover; }, get sky() { return sk; }, cloudU, rainU, apply }; // for testing

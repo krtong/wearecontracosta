@@ -405,7 +405,7 @@ let lastF = 0; (function loop(t) { requestAnimationFrame(loop); if (!active) ret
 let refreshing = false;
 setInterval(async () => { if (!active || refreshing || document.hidden) return; refreshing = true;
   try { await getObs(); if (Date.now() - fcAt > 36e5) await getForecast(); const end = Math.floor(Date.now() / STEP) * STEP, want = []; for (let t = end - 3 * STEP; t <= end; t += STEP) if (!sat.has(t) || !rad.has(t)) want.push(t);
-    await getFrames(want); for (const m of [sat, rad]) for (const t of [...m.keys()]) if (t < Date.now() - SPAN - STEP) m.delete(t); if (Date.now() - T < 12e5) T = Date.now(); if (active) apply(); } catch (e) { } refreshing = false; }, STEP);
+    await getFrames(want); for (const m of [sat, rad]) for (const t of [...m.keys()]) if (t < Date.now() - SPAN - STEP) m.delete(t); if (Math.abs(Date.now() - T) < 12e5) T = Date.now(); if (active) apply(); } catch (e) { } refreshing = false; }, STEP);
 
 // ---- prepared during the loading screen: data, pictures, light and shaders, so the tab opens ready
 let ready = null;

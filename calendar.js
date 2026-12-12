@@ -121,7 +121,7 @@ const meetH = p => `<div class="mt"><b class="pl" data-n="${E(p.n)}">${E(p.n)}</
 const consec = it => (new Date(it.last) - new Date(it.first)) / 864e5 === it.dates.length - 1;
 const span = it => it.dates.length > 1 ? (RUN(it) || it.dates.length > 2 && consec(it) ? fmtS(it.first) + ' – ' + fmtS(it.last) : it.dates.map(fmtS).join(', ')) : fmtD(it.first);
 const itemH = (it, also) => `<div class="it"><i style="background:${col(it)}"></i><b data-id="${E(it.id)}">${E(it.name)}</b>` +
-  `<div>${also ? 'through ' + fmtS(it.last) : [RUN(it) || !it.when && it.dates.length > 1 ? span(it) : it.when, it.where].filter(Boolean).map(E).join(' · ')}${it.city ? ' · ' + E(it.city) : ''}</div></div>`;
+  `<div>${also ? 'through ' + fmtS(it.last) : [RUN(it) || !it.when && it.dates.length > 1 ? span(it) : '', it.when, it.where].filter(Boolean).map(E).join(' · ')}${it.city ? ' · ' + E(it.city) : ''}</div></div>`;
 const allItems = () => day ? [...day.ev, ...day.runs] : [];
 function wire() { const c = $('#cp'), n = $('#cn'); if (c) c.onclick = () => step(-1); if (n) n.onclick = () => step(1);
   const x = $('#cx'); if (x) x.onclick = () => { card.classList.remove('show'); sel = null; lastKey = ''; };
@@ -132,7 +132,7 @@ function wire() { const c = $('#cp'), n = $('#cn'); if (c) c.onclick = () => ste
 function show() {
   if (!day) return; const D = day; card.classList.add('show'); const X = `<button id="cx" aria-label="Close">×</button>`, back = `<button id="cb">‹ ${fmtS(D.date)}</button>`;
   if (sel && sel.t === 'item') { const it = sel.it, k = KIND[it.kind];
-    card.innerHTML = X + `<div class="k" style="color:${col(it)}">${E(k ? k.label : '')}</div><h2>${E(it.name)}</h2><div class="m">${E(span(it))}${it.when && RUN(it) ? '' : it.when ? ' · ' + E(it.when) : ''}</div>` +
+    card.innerHTML = X + `<div class="k" style="color:${col(it)}">${E(k ? k.label : '')}</div><h2>${E(it.name)}</h2><div class="m">${E(span(it))}${it.when ? ' · ' + E(it.when) : ''}</div>` +
       `<div class="m">${[it.where, it.addr || it.city].filter(Boolean).map(E).join(' · ')}</div>` + (it.sum ? `<div class="m">${E(it.sum)}</div>` : '') +
       `<a href="${E(it.src)}" target="_blank" rel="noopener">${E(it.srcn || 'Source')}</a><br>` + back + navH(); }
   else if (sel && sel.t === 'hall') { const p = sel.p;
@@ -270,7 +270,7 @@ addEventListener('pointerup', e => { if (!down || !active || !day) return; const
 
 const tab = { id: 'calendar', label: 'Calendar',
   async enter(slot) { active = true; cv.style.display = ''; lastKey = ''; await load(); if (!active) return; mountTrack(slot);
-    if (!cat) cat = CATS.find(c => c.id === 'festivals'); DAYS = daysFor(cat); selectDay(DAYS.find(D => day && D.date === day.date) || DAYS[0]); flyHome(); openMenu(); },
+    if (!cat || !cat.n) cat = CATS.find(c => c.id === 'festivals' && c.n) || CATS.find(c => c.n); if (cat) { DAYS = daysFor(cat); const D = DAYS.find(D => day && D.date === day.date) || DAYS[0]; if (D) { selectDay(D); flyHome(); } } openMenu(); },
   leave() { active = false; cv.style.display = 'none'; card.classList.remove('show'); closeMenu(); slotEl = null; anim = null; } };
 // another click on the Calendar tab while it is open brings the menu back
 addEventListener('click', e => { if (active && e.target.closest && e.target.closest('#mode button[data-tab="calendar"]')) openMenu(); });

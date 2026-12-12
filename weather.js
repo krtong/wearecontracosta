@@ -245,6 +245,25 @@ async function getForecast() { try {
   P[0].hourly.time.forEach((ts, k) => { const g = n => Float32Array.from(P, p => +(p.hourly[n] && p.hourly[n][k]) || 0);
     fc.set(Date.parse(ts + 'Z'), { c: g('cloud_cover'), l: g('cloud_cover_low'), m: g('cloud_cover_mid'), h: g('cloud_cover_high'), r: g('precipitation'), x: null }); });
   fcAt = Date.now(); for (const t of [...fc.keys()]) if (t < Date.now() - 2 * 36e5) fc.delete(t); } catch (e) { } }
+// ---- temperature at each town (Kevin 2026-12-12: a coloured circle with the °F beside each town name, following the dial).
+// The same HRRR model at each town's centre: its hourly analyses for the hours already past today, its forecast after.
+let TP = null, tpAt = 0;
+async function getTemps() { try {
+  const pl = (await fetch('bounds/places.json').then(r => r.json())).places.filter(p => p.c), ll = pl.map(p => sceneLL(p.c[0], p.c[1]));
+  const hrs = Math.ceil((Date.now() - dayStart()) / 36e5) + 3;
+  const j = await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${ll.map(q => q[0].toFixed(4))}&longitude=${ll.map(q => q[1].toFixed(4))}&hourly=temperature_2m&temperature_unit=fahrenheit&models=gfs_hrrr&timezone=GMT&past_hours=${hrs}&forecast_hours=26`, { signal: AbortSignal.timeout(15000) }).then(r => r.json());
+  const P = Array.isArray(j) ? j : [j]; if (P.length !== pl.length || !P[0].hourly) return;
+  TP = { t: P[0].hourly.time.map(ts => Date.parse(ts + 'Z')), by: new Map(pl.map((p, i) => [p.n, P[i].hourly.temperature_2m])) }; tpAt = Date.now(); } catch (e) { } }
+// °F at a town at time T (straight line between the model's hours), or null
+function tempAt(name, t) { if (!TP) return null; const v = TP.by.get(name), ts = TP.t; if (!v) return null; let k = 0; while (k < ts.length - 2 && ts[k + 1] <= t) k++;
+  const a = v[k], b = v[k + 1]; if (a == null || b == null || t < ts[0] - 36e5 || t > ts[ts.length - 1] + 36e5) return a ?? b ?? null; const u = Math.max(0, Math.min(1, (t - ts[k]) / (ts[k + 1] - ts[k]))); return a + (b - a) * u; }
+// cold blue -> cool cyan -> mild green -> warm yellow -> hot orange -> red
+const TCOL = [[30, [70, 110, 235]], [45, [70, 180, 230]], [58, [90, 200, 140]], [70, [235, 205, 70]], [85, [245, 140, 50]], [100, [220, 50, 45]]];
+function tempCol(f) { let i = 0; while (i < TCOL.length - 2 && f > TCOL[i + 1][0]) i++; const [fa, ca] = TCOL[i], [fb, cb] = TCOL[i + 1], u = Math.max(0, Math.min(1, (f - fa) / (fb - fa)));
+  return `rgb(${ca.map((c, j) => Math.round(c + (cb[j] - c) * u))})`; }
+// bounds.js asks this for each town name it draws
+window.ccTownTemp = name => { if (!active) return null; const f = tempAt(name, T); return f == null ? null : { f: Math.round(f), col: tempCol(f) }; };
+
 // a forecast hour as texels: cloud (0-255), rain (same log scale as the radar) and per-texel base/top
 const grid = a => ({ w: FX, h: FY, a });
 function fcFrame(f) { if (f.x) return f.x; const N = TW * TH, c = new Uint8Array(N), r = new Uint8Array(N), l = new Uint8Array(N), m = new Uint8Array(N), h = new Uint8Array(N), hb = new Uint16Array(HN * 2), now = heightsAt(Date.now());
@@ -372,7 +391,7 @@ function sunLight(alt) { const h = Math.max(-.5, alt), m = 1 / (Math.sin(h * D2R
   return { c: new THREE.Color(t[0] / mx, t[1] / mx, t[2] / mx), k }; }
 const C = (r, g, b) => new THREE.Color(r, g, b), mixC = (a, b, t) => a.clone().lerp(b, Math.min(1, Math.max(0, t)));
 let T = 0, sk = null, cover = 0, rainy = 0, rainAny = false, active = false;
-function apply() {
+function apply() { window.ccTempSig = active + ':' + Math.round(T / 6e4) + ':' + tpAt;
   sk = skyAt(T); skyVec(sk.sAz, sk.sAlt, sv); skyVec(sk.mAz, sk.mAlt, mv);
   // pictures for this moment: the latest at or before it
   const fk = T > Date.now() + 3e5 && fc.size ? before(fc, T) : null;
@@ -447,14 +466,14 @@ let lastF = 0, lastR = 0; (function loop(t) { requestAnimationFrame(loop); if (!
 // newest pictures every 10 minutes while the tab is open
 let refreshing = false;
 setInterval(async () => { if (!active || refreshing || document.hidden) return; refreshing = true;
-  try { await getObs(); if (Date.now() - fcAt > 36e5) await getForecast(); const end = Math.floor(Date.now() / STEP) * STEP, want = []; for (let t = end - 3 * STEP; t <= end; t += STEP) if (!sat.has(t) || !rad.has(t)) want.push(t);
+  try { await getObs(); if (Date.now() - fcAt > 36e5) await getForecast(); if (Date.now() - tpAt > 36e5) await getTemps(); const end = Math.floor(Date.now() / STEP) * STEP, want = []; for (let t = end - 3 * STEP; t <= end; t += STEP) if (!sat.has(t) || !rad.has(t)) want.push(t);
     await getFrames(want); for (const m of [sat, rad]) for (const t of [...m.keys()]) if (t < dayStart() - STEP) m.delete(t); if (Math.abs(Date.now() - T) < 12e5) T = Date.now(); if (active) apply(); } catch (e) { } refreshing = false; }, STEP);
 
 // ---- prepared during the loading screen: data, pictures, light and shaders, so the tab opens ready
 let ready = null;
 // the downloads start as soon as this file loads (while the intro's other steps run); the intro then waits for them here
 const fetched = (() => { const end = Math.floor(Date.now() / STEP) * STEP, times = []; for (let t = end; t >= dayStart() - STEP; t -= STEP) times.push(t);
-  return Promise.all([getObs(), getFrames(times), getForecast()]); })();
+  return Promise.all([getObs(), getFrames(times), getForecast(), getTemps()]); })();
 window.ccWxReady = () => ready || (ready = (async () => { prep(.02);
   await fetched; T = Date.now();
   // build everything once, hidden behind the coin, so the first click shows it at once
@@ -478,6 +497,6 @@ addEventListener('pointerdown', () => { anim = null; }, true);
 (function spin() { requestAnimationFrame(spin); if (anim) anim(); })();
 const tab = { id: 'weather', label: 'Weather',
   enter(slot) { active = true; wx.on.value = 1; for (const o of [sky, clouds, rain]) o.visible = true; T = Date.now(); mountTrack(slot); apply(); faceLight(); },
-  leave() { active = false; wx.on.value = 0; for (const o of [sky, clouds, rain]) o.visible = false; slotEl = null; restore(); cc.kick(3); } };
+  leave() { active = false; window.ccTempSig = 'off'; wx.on.value = 0; for (const o of [sky, clouds, rain]) o.visible = false; slotEl = null; restore(); cc.kick(3); } };
 if (window.ccTabs) window.ccTabs.add(tab); else addEventListener('cctabs-ready', () => window.ccTabs.add(tab), { once: true });
 window.ccWx = { get T() { return T; }, set T(v) { T = v; apply(); }, sat, rad, get obs() { return obs; }, get cover() { return cover; }, get sky() { return sk; }, cloudU, rainU, apply }; // for testing

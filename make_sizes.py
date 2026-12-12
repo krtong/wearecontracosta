@@ -4,7 +4,7 @@
 a size that is out of date only makes the bar a little uneven (the page corrects it once the file has arrived)."""
 import json, os
 ROOT = os.path.dirname(os.path.abspath(__file__))
-EXT = ('.json', '.png', '.jpg', '.webp', '.js')
+EXT = ('.json', '.png', '.jpg', '.webp', '.js', '.bin')
 out = {}
 for d in ['', 'lite', 'tpk_naip', 'hist', 'bounds']:
     for f in sorted(os.listdir(os.path.join(ROOT, d) if d else ROOT)):

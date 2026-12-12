@@ -37,7 +37,7 @@ function draw() {
   const { camera, THREE } = cc, Y = year(), tab = window.ccTabs ? window.ccTabs.active : '';
   const ps = PL.map(p => [p, version(p, Y)]), pr = null; // precinct lines only in the Calendar tab (Kevin: the map was too busy)
   const state = ps.map(([p, v]) => v ? v.y : (p.inc && dy(p.inc) <= Y ? 'i' : '-')).join() + '|' + (pr ? pr.l.length : 0);
-  const key = state + camera.matrixWorld.elements.join() + camera.projectionMatrix.elements[0] + w + h + !!hgt + tab + window.ccLabels + JSON.stringify(window.ccLayers || 0) + window.ccPinSig;
+  const key = state + camera.matrixWorld.elements.join() + camera.projectionMatrix.elements[0] + w + h + !!hgt + tab + window.ccLabels + JSON.stringify(window.ccLayers || 0) + window.ccPinSig + window.ccTempSig;
   if (key === lastKey) return; lastKey = key;
   g2.setTransform(dpr, 0, 0, dpr, 0, 0); g2.clearRect(0, 0, w, h);
   pc = pc || camera.clone(); pc.copy(camera); pc.far = 1e7; pc.updateProjectionMatrix(); pc.updateMatrixWorld();
@@ -66,10 +66,12 @@ function draw() {
     const boxes = [...(window.ccPinBoxes || [])], nb = boxes.length; labels.sort((a, b) => (a[2].k === 'city' ? 0 : 1) - (b[2].k === 'city' ? 0 : 1));
     if (window.ccLabels !== false) for (let [x, y, p, early] of labels) { // map labels on/off (Key menu in news.js)
       if (x < 0 || x > w || y < 0 || y > h) continue; const city = p.k === 'city', fs = (city ? 11 : 9.5) * (PHONE ? .78 : 1);
-      g2.font = (city ? '600 ' : 'italic 500 ') + fs + 'px ' + F; const tw = g2.measureText(p.n).width, b = [x - tw / 2 - 2, y - fs, x + tw / 2 + 2, y + 3];
+      g2.font = (city ? '600 ' : 'italic 500 ') + fs + 'px ' + F; const tp = window.ccTownTemp && window.ccTownTemp(p.n), R = tp ? Math.round(fs * .95 + 2) : 0, tw = g2.measureText(p.n).width, b = [x - tw / 2 - 2, Math.min(y - fs, y - fs * .35 - R), x + tw / 2 + 2 + (tp ? 2 * R + 4 : 0), Math.max(y + 3, y - fs * .35 + R)]; // Weather tab: a °F circle right of the name
       const hit = d => boxes.some(o => b[0] < o[2] && b[2] > o[0] && b[1] + d < o[3] && b[3] + d > o[1]), lab = d => boxes.slice(nb).some(o => b[0] < o[2] && b[2] > o[0] && b[1] + d < o[3] && b[3] + d > o[1]), dy = [0, -(fs + 10), fs + 10].find(d => !hit(d) && !(d && lab(d))); // a pin on the town's spot: the name moves just above or below it (Kevin 2026-12-10)
       if (dy === undefined || lab(0)) continue; b[1] += dy; b[3] += dy; boxes.push(b); y += dy;
       g2.textAlign = 'center'; g2.lineWidth = 3; g2.strokeStyle = 'rgba(0,0,0,.65)'; g2.strokeText(p.n, x, y); g2.fillStyle = city ? (early ? 'rgba(255,236,190,.85)' : '#ffecbe') : 'rgba(255,255,255,.75)'; g2.fillText(p.n, x, y);
+      if (tp) { const cx2 = x + tw / 2 + 4 + R, cy2 = y - fs * .35; g2.beginPath(); g2.arc(cx2, cy2, R, 0, 7); g2.fillStyle = tp.col; g2.fill(); g2.lineWidth = 1.2; g2.strokeStyle = 'rgba(0,0,0,.55)'; g2.stroke();
+        g2.font = '700 ' + Math.round(R * .95) + 'px ' + F; g2.textBaseline = 'middle'; g2.fillStyle = '#111'; g2.fillText(tp.f + '°', cx2 + R * .06, cy2 + .5); g2.textBaseline = 'alphabetic'; }
       if (early && !dy) { g2.beginPath(); g2.arc(x, y + 5, 2.2 * LW + .6, 0, 7); g2.fillStyle = '#ffecbe'; g2.fill(); }
     }
     window.ccTownBoxes = boxes.slice(nb); // drawRegions keeps rancho names off the town names

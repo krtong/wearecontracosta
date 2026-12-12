@@ -299,19 +299,19 @@ const clouds = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.ShaderMa
     // long steps through empty air; once a step lands in cloud, the cloud's surface is found between it and the last step and the
     // march goes on in short steps (a twentieth of the cloud layer's depth), so thin layers seen edge-on are still sampled finely
     float jit = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453);
-    float dtc = max((tf - tn) / ${STEPS}.0, 25.0), dtf = clamp((bmax.y - bmin.y) / 20.0, 15.0, dtc), dt = dtc, t = tn + jit * dtc; int miss = 0;
+    float dtc = max((tf - tn) / ${STEPS}.0, 25.0), dtf = clamp((bmax.y - bmin.y) / 20.0, 15.0, dtc), dt = dtc, t = tn + jit * dtc; int miss = 0; bool fine = false;
     float T = 1.0; vec3 col = vec3(0.0); float sunUp = smoothstep(-0.05, 0.1, dir.y);
     for (int i = 0; i < ${STEPS * 3}; i++){ float ts = t; t += dt; if (ts > tf) break; vec3 p = ro + rd * ts;
       if (p.y < hAt(p.xz)) break;
-      vec2 u = (p.xz - box.xy) / box.zw; float c = texture2D(cT, u).r; if (c < 0.02) { if (dt < dtc && ++miss > 8) dt = dtc; continue; }
+      vec2 u = (p.xz - box.xy) / box.zw; float c = texture2D(cT, u).r; if (c < 0.02) { if (fine && ++miss > 8) { dt = dtc; fine = false; } continue; }
       // inside the county and 400 m from its edge, so no cloud hangs in front of the county's sides
       vec2 mu = muOf(p.xz); if (any(lessThan(mu, vec2(0.003))) || any(greaterThan(mu, vec2(0.997)))) continue; vec2 e = vec2(${(400 / W).toFixed(6)}, ${(400 / H).toFixed(6)});
       float m = 0.2 * (texture2D(mT, mu).r + texture2D(mT, mu + vec2(e.x, 0.0)).r + texture2D(mT, mu - vec2(e.x, 0.0)).r + texture2D(mT, mu + vec2(0.0, e.y)).r + texture2D(mT, mu - vec2(0.0, e.y)).r); if (m < 0.97) continue;
-      vec2 hb = texture2D(hbT, u).rg * 9000.0; float d = dens(p, c, hb); if (d < 0.004) { if (dt < dtc && ++miss > 8) dt = dtc; continue; }
+      vec2 hb = texture2D(hbT, u).rg * 9000.0; float d = dens(p, c, hb); if (d < 0.004) { if (fine && ++miss > 8) { dt = dtc; fine = false; } continue; }
       miss = 0;
-      if (dt > dtf) {   // a long step landed in cloud: find the surface between it and the last step (no rings), then go on in short steps
+      if (!fine) {   // a long step landed in cloud: find the surface between it and the last step (no rings), then go on in short steps
         float a0 = ts - dt, a1 = ts; for (int k = 0; k < 6; k++) { float am = 0.5 * (a0 + a1); if (densAt(ro + rd * am) > 0.004) a1 = am; else a0 = am; }
-        p = ro + rd * a1; u = (p.xz - box.xy) / box.zw; c = texture2D(cT, u).r; hb = texture2D(hbT, u).rg * 9000.0; d = max(dens(p, c, hb), 0.004); dt = dtf; t = a1 + dtf; }
+        p = ro + rd * a1; u = (p.xz - box.xy) / box.zw; c = texture2D(cT, u).r; hb = texture2D(hbT, u).rg * 9000.0; d = max(dens(p, c, hb), 0.004); dt = max(dtf, (tf - a1) / float(${STEPS * 3} - i)); t = a1 + dt; fine = true; }   // short steps, but never so short the ray can't reach its far end
       float ld = 0.0; for (int j = 1; j <= ${LSTEPS}; j++) ld += densAt(p + dir * (140.0 * float(j * j)));
       float Tl = exp(-ld * 3.0), h = clamp((p.y - hb.x) / max(hb.y - hb.x, 40.0), 0.0, 1.0);
       float pw = 1.0 - exp(-d * 4.0);   // 'powder': thin cloud edges catch less of the light scattered inside

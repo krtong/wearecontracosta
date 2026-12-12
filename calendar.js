@@ -1,4 +1,5 @@
-// Calendar tab: what is coming up in the county, one date at a time, on the 3D model.
+// Calendar tab: what is coming up in the county, one category at a time (Kevin 2026-12-12: don't mix council meetings with carnivals;
+// opening the tab shows a menu of categories), one date at a time, on the 3D model.
 // Events: festivals, parades, theater, concerts, exhibits and community events (the Culture tab's dated items from culture.json plus calendar.json "items"),
 // election days with polling places and precinct lines, and city council / Board of Supervisors meetings (one "meetings" event per date, pinned at each hall).
 // Data: calendar.json (cutout/vote/build_calendar.py, cutout/meetings/build_meetings.py, cutout/calendar_events/build_events.py) and culture.json.
@@ -8,6 +9,12 @@ const css = document.createElement('style'); css.textContent = `
   font: 13px/1.45 system-ui, -apple-system, Segoe UI, sans-serif; color: #eef0f2; background: rgba(14,16,20,.78); backdrop-filter: blur(10px);
   -webkit-backdrop-filter: blur(10px); border: 1px solid rgba(255,255,255,.14); border-radius: 14px; padding: 12px 15px 11px; }
 #calcard.show { display: block; }
+#calmenu { position: fixed; z-index: 21; display: none; min-width: 230px; font: 13px/1.4 system-ui, -apple-system, Segoe UI, sans-serif; color: #eef0f2; background: rgba(14,16,20,.9);
+  backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); border: 1px solid rgba(255,255,255,.14); border-radius: 12px; padding: 5px; }
+#calmenu.show { display: block; }
+#calmenu button { display: flex; align-items: center; gap: 8px; width: 100%; background: none; border: 0; color: inherit; font: inherit; text-align: left; padding: 6px 9px; border-radius: 8px; cursor: pointer; }
+#calmenu button:hover, #calmenu button.on { background: rgba(255,255,255,.1); } #calmenu i { width: 8px; height: 8px; border-radius: 50%; flex: none; } #calmenu span { margin-left: auto; color: #9aa3ad; font-size: 11.5px; padding-left: 12px; }
+#calcard .chip { border: 1px solid rgba(255,255,255,.18); border-radius: 999px; padding: 1px 9px; margin: 0 0 2px; font-size: 10.5px; letter-spacing: .05em; text-transform: uppercase; color: #c3c9cf; }
 #calcard .k { font-size: 10.5px; letter-spacing: .05em; text-transform: uppercase; color: #9aa3ad; }
 #calcard h2 { font-size: 16px; line-height: 1.3; margin: 4px 22px 4px 0; font-weight: 650; }
 #calcard .m { color: #c3c9cf; font-size: 12px; margin: 0 0 6px; }
@@ -50,25 +57,42 @@ const HALL = '#cfd8dc', ELEC = '#ffffff';
 // ---- data: one entry per date from today on. DAYS[i] = {date, ev: [items on that date], runs: [longer runs going on], meet, elec}
 // An item whose listed dates span more than 4 days (a show's run, an exhibit, a rink) is a "run": it is an event on its first date (or today, if it already started),
 // and is listed under "Also on" on other dates.
-let DAYS = [], KIND = {}, loading = null;
+let DAYS = [], KIND = {}, loading = null, CAL = null, ITEMS = [], BAY = new Set(), cat = null;
 const RUN = it => it.dates.length > 4;
+// the menu: council meetings on their own, then one entry per kind of event (concerts only by Bay Area artists); empty ones are left out
+const CATS = [{ id: 'meetings', label: 'Council meetings', col: HALL }, { id: 'elections', label: 'Elections', col: ELEC },
+  { id: 'festivals', label: 'Festivals and fairs', kinds: ['festivals', 'parades'] }, { id: 'arts', label: 'Fine art', kinds: ['arts'] },
+  { id: 'concerts', label: 'Concerts by Bay Area artists', kinds: ['music'], bay: true }, { id: 'theater', label: 'Theater and dance', kinds: ['theater'] },
+  { id: 'openings', label: 'Grand openings', kinds: ['openings'] }, { id: 'holiday', label: 'Holiday', kinds: ['holiday'] }, { id: 'native', label: 'Native and Indigenous', kinds: ['native'] },
+  { id: 'nature', label: 'Parks and nature', kinds: ['nature'] }, { id: 'family', label: 'Family', kinds: ['family'] }, { id: 'sports', label: 'Races and sports', kinds: ['sports'] },
+  { id: 'community', label: 'Community', kinds: ['community'] }];
+const inCat = (c, it) => c.kinds && c.kinds.includes(it.kind) && (!c.bay || BAY.has(it.id));
 function build(cal, cul) {
-  const t = today(), by = new Map(), day = d => by.get(d) || (by.set(d, { date: d, ev: [], runs: [], meet: null, elec: null }), by.get(d));
+  CAL = cal; BAY = new Set(cal.bay || []);
   for (const [id, label, col] of [...(cul.kinds || []), ...(cal.kinds || [])]) KIND[id] = { label, col };
-  const items = [...(cul.items || []).filter(i => i.dates && i.dates.length && i.xz), ...(cal.items || [])];
-  const seen = new Set();
+  const seen = new Set(), t = today(); ITEMS = [];
+  for (const it of [...(cul.items || []).filter(i => i.dates && i.dates.length && i.xz), ...(cal.items || [])]) {
+    const ds = it.dates.filter(d => d >= t); if (!ds.length) continue;
+    const key = it.name + '|' + it.city + '|' + ds[0]; if (seen.has(key)) continue; seen.add(key); ITEMS.push(it); }
+  for (const c of CATS) c.n = c.id === 'meetings' ? cal.events.filter(e => e.kind === 'meetings' && e.date >= t).reduce((n, e) => n + e.places.reduce((m, p) => m + p.m.length, 0), 0) : c.id === 'elections' ? cal.events.filter(e => e.kind !== 'meetings' && e.date >= t).length : ITEMS.filter(it => inCat(c, it)).length;
+  for (const c of CATS) if (!c.col) c.col = (KIND[c.kinds[0]] || { col: '#fff' }).col;
+}
+// the dates of one category from today on: DAYS[i] = {date, ev: [items on that date], runs: [longer runs going on], meet, elec}
+function daysFor(c) {
+  const t = today(), by = new Map(), day = d => by.get(d) || (by.set(d, { date: d, ev: [], runs: [], meet: null, elec: null }), by.get(d));
+  const items = ITEMS.filter(it => inCat(c, it));
   for (const it of items) {
-    const ds = it.dates.filter(d => d >= t).sort(); if (!ds.length) continue;
-    const key = it.name + '|' + it.city + '|' + ds[0]; if (seen.has(key)) continue; seen.add(key);
+    const ds = it.dates.filter(d => d >= t).sort();
     it.last = it.dates[it.dates.length - 1]; it.first = it.dates[0];
-    if (RUN(it)) { if (it.first >= t) day(ds[0]).ev.push(it); it.runAll = it.first >= t ? ds : ['', ...ds]; }
+    if (RUN(it)) { day(ds[0]).ev.push(it); it.runAll = ds; }
     else for (const d of ds) day(d).ev.push(it);
   }
-  for (const e of cal.events) if (e.date >= t) { if (e.kind === 'meetings') day(e.date).meet = e; else day(e.date).elec = e; }
-  // a run is listed under "Also on" on every later date that has something of its own (one that started before today on every date)
+  for (const e of CAL.events) if (e.date >= t) { if (e.kind === 'meetings') { if (c.id === 'meetings') day(e.date).meet = e; } else if (c.id === 'elections') day(e.date).elec = e; }
+  // a run is listed under "Also on" on every later date of its category that has something of its own
   for (const it of items) if (it.runAll) for (const d of it.runAll.slice(1)) { const D = by.get(d); if (D && !D.runs.includes(it) && !D.ev.includes(it)) D.runs.push(it); }
-  DAYS = [...by.values()].sort((a, b) => a.date < b.date ? -1 : 1);
-  for (const D of DAYS) D.ev.sort((a, b) => (RUN(a) - RUN(b)) || (a.name < b.name ? -1 : 1));
+  const out = [...by.values()].sort((a, b) => a.date < b.date ? -1 : 1);
+  for (const D of out) D.ev.sort((a, b) => (RUN(a) - RUN(b)) || (a.name < b.name ? -1 : 1));
+  return out;
 }
 const load = () => loading || (loading = Promise.all([fetch('calendar.json').then(r => r.json()), fetch('culture.json').then(r => r.json()).catch(() => ({}))])
   .then(([cal, cul]) => { build(cal, cul); hImg.src = 'lite/height.png'; }));
@@ -89,7 +113,7 @@ const card = document.createElement('div'); card.id = 'calcard'; document.body.a
 const cv = document.createElement('canvas'); Object.assign(cv.style, { position: 'fixed', inset: '0', width: '100%', height: '100%', pointerEvents: 'none', zIndex: 19, display: 'none' });
 document.body.append(cv); const g2 = cv.getContext('2d');
 // sel: null (the whole date), {t:'item', it}, {t:'hall', p}, {t:'poll', p}
-let active = false, day = null, sel = null, openMeet = false, lastKey = '', cc = null, pc = null, paths = [], dots = [], anim = null;
+let active = false, day = null, sel = null, lastKey = '', cc = null, pc = null, paths = [], dots = [], anim = null;
 
 const E = s => String(s).replace(/[&<>"]/g, c => '&#' + c.charCodeAt(0) + ';');
 const navH = () => `<div class="nav"><button id="cp" aria-label="Previous date">‹ Prev</button><button id="cn" aria-label="Next date">Next ›</button></div>`;
@@ -102,7 +126,7 @@ const allItems = () => day ? [...day.ev, ...day.runs] : [];
 function wire() { const c = $('#cp'), n = $('#cn'); if (c) c.onclick = () => step(-1); if (n) n.onclick = () => step(1);
   const x = $('#cx'); if (x) x.onclick = () => { card.classList.remove('show'); sel = null; lastKey = ''; };
   const bk = $('#cb'); if (bk) bk.onclick = () => { sel = null; show(); lastKey = ''; flyHome(); };
-  const tg = $('#tg'); if (tg) tg.onclick = () => { openMeet = !openMeet; show(); };
+  const ch = $('#chip'); if (ch) ch.onclick = e => { e.stopPropagation(); openMenu(ch); };
   for (const b of card.querySelectorAll('.it b')) b.onclick = () => { const it = allItems().find(i => i.id === b.dataset.id); if (it) pick({ t: 'item', it }); };
   for (const b of card.querySelectorAll('b.pl')) b.onclick = () => { const p = day.meet.places.find(p => p.n === b.dataset.n); if (p) pick({ t: 'hall', p }); }; }
 function show() {
@@ -117,14 +141,12 @@ function show() {
     card.innerHTML = X + `<div class="k">Polling place · ${fmtS(D.date)}</div><h2>${E(p.n)}</h2><div class="m">${E(p.a)}</div>` +
       (p.pc ? `<div class="m">${p.pc} precinct${p.pc > 1 ? 's' : ''} · ${p.reg.toLocaleString()} active registered voters</div>` : '') + `<div class="m">Polls ${e.hours}</div>` + back + navH(); }
   else {
-    let h = X + `<div class="k">${D.date === today() ? 'Today' : 'Coming up'}</div><h2>${fmtD(D.date)}</h2>`;
+    let h = X + `<button class="chip" id="chip" aria-label="Choose what to show">${E(cat.label)} ▾</button><h2>${D.date === today() ? 'Today · ' : ''}${fmtD(D.date)}</h2>`;
     if (D.elec) { const e = D.elec; h += `<div class="sec"><div class="it"><i style="background:${ELEC}"></i><b>${E(e.title)}</b><div>Polls ${e.hours} · ${e.places.length} polling places</div></div>` +
       `<a href="${e.src}" target="_blank" rel="noopener">Contra Costa County Elections</a><a href="${e.src2}" target="_blank" rel="noopener">Precinct map</a></div>`; }
     if (D.ev.length) h += `<div class="sec">` + D.ev.map(it => itemH(it)).join('') + '</div>';
     if (D.runs.length) h += `<div class="sec"><div class="k">Also on</div>` + D.runs.map(it => itemH(it, true)).join('') + '</div>';
-    if (D.meet) { const n = D.meet.places.reduce((s, p) => s + p.m.length, 0);
-      h += `<div class="sec"><div class="tg" id="tg"><i style="display:inline-block;width:7px;height:7px;border-radius:50%;background:${HALL};margin-right:6px"></i>${openMeet ? '▾' : '▸'} ${n} public meeting${n > 1 ? 's' : ''}: ${E(D.meet.places.map(p => p.n).join(', '))}</div>` +
-        (openMeet ? D.meet.places.map(meetH).join('') : '') + '</div>'; }
+    if (D.meet) h += `<div class="sec">` + D.meet.places.map(meetH).join('') + '</div>';
     card.innerHTML = h + navH();
   }
   wire();
@@ -140,12 +162,22 @@ let slotEl = null;
 const t0 = () => { const t = new Date(); return new Date(t.getFullYear(), t.getMonth(), 1); }, t1 = () => { const a = t0(); return new Date(a.getFullYear() + 1, a.getMonth(), 1); };
 const fx = s => (new Date(s + 'T12:00:00') - t0()) / (t1() - t0());
 const dotCol = D => D.elec ? ELEC : D.ev.length ? col(D.ev[0]) : HALL;
+
+// ---- the category menu: opens with the tab, and from the chip on the card or another click on the tab
+const menu = document.createElement('div'); menu.id = 'calmenu'; document.body.append(menu);
+function openMenu(anchor) { const b = anchor || document.querySelector('#mode button[data-tab="calendar"]'); if (!b || !CAL) return;
+  menu.innerHTML = CATS.filter(c => c.n).map(c => `<button data-c="${c.id}" class="${c === cat ? 'on' : ''}"><i style="background:${c.col}"></i>${E(c.label)}<span>${c.n}</span></button>`).join('');
+  for (const x of menu.querySelectorAll('button')) x.onclick = e => { e.stopPropagation(); pickCat(CATS.find(c => c.id === x.dataset.c)); };
+  menu.classList.add('show'); const r = b.getBoundingClientRect(); menu.style.left = Math.max(6, Math.min(r.left, innerWidth - menu.offsetWidth - 6)) + 'px'; menu.style.top = (r.bottom + 6) + 'px'; }
+const closeMenu = () => menu.classList.remove('show');
+addEventListener('pointerdown', e => { if (menu.classList.contains('show') && !menu.contains(e.target) && e.target.id !== 'chip') closeMenu(); }, true);
+function pickCat(c) { cat = c; closeMenu(); DAYS = daysFor(c); if (!DAYS.length) return; selectDay(DAYS[0]); flyHome(); }
 function drawTrack() {
   if (!slotEl) return; const a = t0(), narrow = slotEl.clientWidth < 330;
   let h = '<div class="rail"></div>';
   for (let m = 0; m < 12; m++) { if (narrow && m % 2) continue; const d = new Date(a.getFullYear(), a.getMonth() + m, 16), y = d.getMonth() === 0 || m === 0;
     h += `<div class="t" style="left:${(d - a) / (t1() - a) * 100}%">${MON[d.getMonth()]}${y ? ' ’' + String(d.getFullYear()).slice(2) : ''}</div>`; }
-  for (const D of DAYS) { const f = fx(D.date); if (f > 1) break; const only = !D.ev.length && !D.elec;
+  for (const D of DAYS) { const f = fx(D.date); if (f > 1) break; const only = !D.ev.length && !D.elec && cat.id !== 'meetings';
     h += `<div class="ev${only ? ' mt' : ''}${D === day ? ' on' : ''}" style="left:${f * 100}%;background:${dotCol(D)}"></div>`; }
   if (day) h += `<div class="hd" style="left:${fx(day.date) * 100}%"><div class="lb">${fmtS(day.date)}</div></div>`;
   slotEl.innerHTML = h;
@@ -237,8 +269,11 @@ addEventListener('pointerup', e => { if (!down || !active || !day) return; const
   if (anim) anim(); cc.camera.updateMatrixWorld(); draw(); })();
 
 const tab = { id: 'calendar', label: 'Calendar',
-  async enter(slot) { active = true; cv.style.display = ''; lastKey = ''; await load(); if (!active) return; mountTrack(slot); selectDay(day || DAYS[0]); flyHome(); },
-  leave() { active = false; cv.style.display = 'none'; card.classList.remove('show'); slotEl = null; anim = null; } };
+  async enter(slot) { active = true; cv.style.display = ''; lastKey = ''; await load(); if (!active) return; mountTrack(slot);
+    if (!cat) cat = CATS.find(c => c.id === 'festivals'); DAYS = daysFor(cat); selectDay(DAYS.find(D => day && D.date === day.date) || DAYS[0]); flyHome(); openMenu(); },
+  leave() { active = false; cv.style.display = 'none'; card.classList.remove('show'); closeMenu(); slotEl = null; anim = null; } };
+// another click on the Calendar tab while it is open brings the menu back
+addEventListener('click', e => { if (active && e.target.closest && e.target.closest('#mode button[data-tab="calendar"]')) openMenu(); });
 if (window.ccTabs) window.ccTabs.add(tab); else addEventListener('cctabs-ready', () => window.ccTabs.add(tab), { once: true });
 addEventListener('resize', () => { drawTrack(); lastKey = ''; });
 import('./bounds.js');

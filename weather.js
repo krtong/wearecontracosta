@@ -447,7 +447,11 @@ const keep = { hemiI: lights.hemi.intensity, hemiC: lights.hemi.color.clone(), h
 const TAU = [.0400 + .060, .0973 + .080, .2371 + .107];   // optical depth at sea level for red 680, green 550, blue 440 nm
 function sunLight(alt) { const h = Math.max(-.5, alt), m = 1 / (Math.sin(h * D2R) + .50572 * Math.pow(h + 6.07995, -1.6364));
   const t = TAU.map(x => Math.exp(-x * m) / Math.exp(-x)), k = .2126 * t[0] + .7152 * t[1] + .0722 * t[2], mx = Math.max(...t);
-  return { c: new THREE.Color(t[0] / mx, t[1] / mx, t[2] / mx), k }; }
+  // Kevin 2026-12-12: the low sun here is a strong orange; the air-mass colour alone looked washed out, so near the horizon the
+  // colour is pushed further from grey (up to 1.6x saturation at the horizon, back to the plain physics by 25 degrees up)
+  const c = t.map(x => x / mx), L = .2126 * c[0] + .7152 * c[1] + .0722 * c[2], sat = 1 + .6 * (1 - sm(3, 25, alt));
+  const o = c.map(x => Math.max(0, L + (x - L) * sat)), om = Math.max(...o);
+  return { c: new THREE.Color(o[0] / om, o[1] / om, o[2] / om), k }; }
 const C = (r, g, b) => new THREE.Color(r, g, b), mixC = (a, b, t) => a.clone().lerp(b, Math.min(1, Math.max(0, t)));
 let rw = false, T = 0, sk = null, cover = 0, rainy = 0, rainAny = false, active = false;
 function apply() { window.ccTempSig = active + ':' + Math.round(T / 6e4) + ':' + tpAt;
@@ -464,13 +468,13 @@ function apply() { window.ccTempSig = active + ':' + Math.round(T / 6e4) + ':' +
   { let s = 0, n = 0, rr = 0; for (let r = Math.round(M / RES); r < TH - M / RES; r += 2) for (let c = Math.round(M / RES); c < TW - M / RES; c += 2) { s += cloudArr[r * TW + c]; rr += rainArr[r * TW + c] > 8 ? 1 : 0; n++; } cover = s / n / 255; rainy = rr / n; }
   const day = sm(-6, 6, sk.sAlt), sunUp = sm(-.8, 5, sk.sAlt), moonUp = sm(-.8, 5, sk.mAlt) * (1 - sm(-4, 2, sk.sAlt)); // moonlight counts once the sun is down
   const warm = 1 - sm(2, 32, sk.sAlt), sl = sunLight(sk.sAlt);
-  const sunC = sl.c, sunI = 2.6 * sunUp * Math.pow(sl.k, .35) * (1.08 - .2 * cover);   // a little stronger under a clear sky, so its shadows are crisper
+  const sunC = sl.c, sunI = 2.6 * sunUp * Math.pow(sl.k, .35) * (1.08 - .2 * cover) * (1 + .6 * (1 - sm(2, 15, sk.sAlt)));   // golden hour: the low sun's light reads stronger on the land (Kevin wanted sunsets more vivid)   // a little stronger under a clear sky, so its shadows are crisper
   const moonI = .9 * sk.frac * moonUp, useSun = sunI >= moonI * .5;
   const L = useSun ? sv : mv; wx.dir.value.copy(L); bakeLight(L);
   lights.sun.position.copy(L).multiplyScalar(40000); lights.sun.color.copy(useSun ? sunC : C(.72, .8, 1)); lights.sun.intensity = useSun ? sunI : moonI;
   // sky light: blue by day, warm in twilight, deep blue at night (a little more under a moon); greyer and softer under cloud
   const tw = sm(-14, 4, sk.sAlt), twc = 1 - Math.abs(sm(-12, 6, sk.sAlt) * 2 - 1);
-  let hc = mixC(C(.32, .4, .7), C(.82, .9, 1), tw).lerp(sunC.clone().lerp(C(.95, .62, .7), .3), twc * .5); hc.lerp(C(.85, .86, .88), cover * .7);
+  let hc = mixC(C(.32, .4, .7), C(.82, .9, 1), tw).lerp(sunC.clone().lerp(C(.95, .62, .7), .3), twc * .7); hc.lerp(C(.85, .86, .88), cover * .7);
   lights.hemi.color.copy(hc); lights.hemi.groundColor.copy(mixC(C(.05, .05, .07), C(.23, .2, .18), tw));
   // under a clear sky most light comes straight from the sun and shadows are deep; under cloud the sky's light fills them in
   lights.hemi.intensity = (.14 + .5 * tw ** 1.6) * (.7 + .65 * cover) + .12 * sk.frac * moonUp; lights.fill.intensity = 0;
@@ -545,12 +549,21 @@ window.ccWxReady = () => ready || (ready = (async () => { prep(.02);
 // ---- History's opening (Kevin 2026-12-12): time runs backward. The real sun, moon and stars wheel back across the sky (rising in
 // the west, setting in the east) and the land goes through its days and nights in reverse: the first day slowly, then faster and
 // faster, about six days in all, while the History map gets ready. The background stays as it is.
-const RW_MS = 3400, RW_DAYS = 6;
+// Kevin 2026-12-12 (v2): nights skipped (the land just went black). Each day is only its daylight, run backward from sunset to
+// sunrise, so the sun swings west to east and the shadows sweep back; then the previous day's sunset. The first day takes 1.1 s,
+// each earlier one about 30% less (six days, about 3.3 s).
+const RW_SEG = 1100, RW_K = .72, RW_DAYS = 6, RW_PAD = -18 * 6e4;   // each sweep stops while the sun is still ~3 degrees up, in its orange light
+function rwSegments(T0) { const f = (dir, from) => { try { const r = A.SearchAltitude(A.Body.Sun, OBS, dir, new Date(from), 1, -.833); return r ? r.date.getTime() : null; } catch (e) { return null; } };
+  const out = []; for (let k = 0; out.length < RW_DAYS && k < RW_DAYS + 2; k++) { const a = dayStart() - k * 864e5, rise = f(+1, a), set = rise && f(-1, rise); if (!rise || !set) continue;
+    const from = Math.min(T0, set + RW_PAD), to = rise - RW_PAD; if (from > to + 36e5) out.push([from, to]); }
+  return out; }
 function rewind() { if (LIGHT || active || rw || !sk) return; rw = true; const T0 = Date.now(), t0 = performance.now(), was = wx.on.value;
   unfade(); wx.on.value = 1; sky.visible = true; clouds.visible = rain.visible = false;
-  const step = () => { if (active) return; /* Weather opened mid-rewind: its enter() already cleared rw and applied the real weather */ const u = Math.min(1, (performance.now() - t0) / RW_MS);
-    T = T0 - RW_DAYS * 864e5 * Math.pow(u, 2.3); apply();
-    if (u < 1) return requestAnimationFrame(step);
+  const segs = rwSegments(T0), dur = segs.map((_, i) => RW_SEG * Math.pow(RW_K, i)), total = dur.reduce((a, b) => a + b, 0);
+  const step = () => { if (active) return; /* Weather opened mid-rewind: its enter() already cleared rw and applied the real weather */ let e = performance.now() - t0, i = 0;
+    while (i < segs.length - 1 && e > dur[i]) { e -= dur[i]; i++; }
+    if (segs.length) { const [a, b] = segs[i], u = Math.min(1, e / dur[i]); T = a + (b - a) * (u - .6 * Math.sin(2 * Math.PI * u) / (2 * Math.PI)); apply(); }   // slower near sunset and sunrise, so the orange light lingers
+    if (performance.now() - t0 < total) return requestAnimationFrame(step);
     rw = false; fadeOut(() => { T = Date.now(); }); };
   requestAnimationFrame(step); }
 document.addEventListener('click', e => { const b = e.target.closest && e.target.closest('#mode button[data-m="hist"]'); if (b && !b.classList.contains('on')) rewind(); }, true);

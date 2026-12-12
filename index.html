@@ -56,15 +56,18 @@ html body #era b { font-size: 10.5px } html body #era span { font-size: 11px } h
 // 'reduced' = the phone path (smaller pictures, tab data on demand), 'light' = weakest devices: the same, plus a flat top-down map with no coin, no rock walls and no turning,
 // 'full' = everything. Signals: phone-sized touch screen, memory and CPU cores the browser reports, the GPU's largest texture and
 // whether it is a software renderer, the visitor's data-saver / slow-connection setting, and how fast this device drew the map on
-// its last visit (cc-fms, saved below). ?q=light|reduced|full overrides it for testing.
+// its last visits (cc-fms2, saved below). ?q=light|reduced|full overrides it for testing.
 window.ccTier = (() => { const N = navigator, C = N.connection || {}, mem = N.deviceMemory || 0, cores = N.hardwareConcurrency || 0;
   const small = matchMedia('(pointer: coarse)').matches && Math.min(screen.width, screen.height) < 900;
   let gpu = '', maxt = 16384; try { const g = document.createElement('canvas').getContext('webgl2') || document.createElement('canvas').getContext('webgl');
     if (!g) return 'light'; maxt = g.getParameter(g.MAX_TEXTURE_SIZE); const d = g.getExtension('WEBGL_debug_renderer_info'); gpu = String(g.getParameter(d ? d.UNMASKED_RENDERER_WEBGL : g.RENDERER) || '');
     const l = g.getExtension('WEBGL_lose_context'); if (l) l.loseContext(); } catch (e) { }
-  const soft = /swiftshader|llvmpipe|software|basic render/i.test(gpu), fms = (() => { try { return +(localStorage.getItem('cc-fms') || 0); } catch (e) { return 0; } })(), slowNet = C.saveData || /(^|-)2g|3g/.test(C.effectiveType || '');
+  const soft = /swiftshader|llvmpipe|software|basic render/i.test(gpu), fms = (() => { try { const L = JSON.parse(localStorage.getItem('cc-fms2') || '[]').filter(x => x > 0); return L.length < 2 ? 0 : L.slice().sort((a, b) => a - b)[L.length >> 1]; } catch (e) { return 0; } })(), slowNet = C.saveData || /(^|-)2g|3g/.test(C.effectiveType || '');
   const forced = new URLSearchParams(location.search).get('q') || (location.hash.match(/[#&]q=(\w+)/) || [])[1]; if (/^(light|reduced|full)$/.test(forced || '')) return forced;
-  if (soft || (mem && mem <= 2) || (cores && cores <= 2) || fms > 45) return 'light';
+  // frame time counts only once at least two visits measured it (median of the last three), and a capable computer
+  // (8+ cores or 8+ GB, not a phone) is never put on the flat map by it: at most the reduced level (Kevin's M3 Max got 'light', 2026-12-11)
+  const strong = !small && (cores >= 8 || mem >= 8);
+  if (soft || (mem && mem <= 2) || (cores && cores <= 2) || (fms > 45 && !strong)) return 'light';
   if (small || (mem && mem <= 4) || maxt < 8192 || slowNet || fms > 28) return 'reduced';
   return 'full'; })();
 document.documentElement.dataset.tier = window.ccTier;
@@ -583,6 +586,10 @@ const PRMAX = Math.min(devicePixelRatio, 3), PRMIN = PHONE ? Math.min(PRMAX, 1.5
 const lastCam = new THREE.Matrix4(); let lastMove = 0, wasMoving = false, hold = false; // hold: the intro's zoom draws the tiles it has, unchanged
 for (const ev of ['pointerdown', 'pointermove', 'wheel', 'keydown', 'click', 'resize', 'touchmove']) addEventListener(ev, () => { dirty = Math.max(dirty, 60); lastIn = performance.now(); if (pr > PRMOVE) { pr = PRMOVE; renderer.setPixelRatio(pr); size(); } }, { passive: true });
 // under the coin the county is drawn only every 2.5 s (each draw shares the phone's GPU with the turning coin)
+// frame-time samples: this visit keeps up to 9, and its median is stored as one visit in cc-fms2 (the last 3 visits)
+let gapMax = 0; const fmsVisit = []; const fmsNote = ms => { fmsVisit.push(ms); if (fmsVisit.length > 9) fmsVisit.shift(); const m = fmsVisit.slice().sort((a, b) => a - b)[fmsVisit.length >> 1];
+  try { const L = JSON.parse(localStorage.getItem('cc-fms2') || '[]'); if (fmsVisit.length === 1) L.push(m); else L[L.length - 1] = m; localStorage.setItem('cc-fms2', JSON.stringify(L.slice(-3).map(x => +(+x).toFixed(1)))); localStorage.removeItem('cc-fms'); } catch (e) { } };
+document.addEventListener('visibilitychange', () => { lastT = 0; acc = cnt = 0; gapMax = 0; });
 renderer.setAnimationLoop(t => { if (covered && t - lastDraw < 2500) { lastT = 0; return; } controls.update(); keepAbove();
   camera.updateMatrixWorld(); if (!lastCam.equals(camera.matrixWorld)) { lastCam.copy(camera.matrixWorld); dirty = Math.max(dirty, 30); lastMove = t; }
   const zb = !hold && zoom && zoom.busy && zoom.busy(); if (zKick) { zKick = false; dirty = Math.max(dirty, 3); }
@@ -593,7 +600,7 @@ renderer.setAnimationLoop(t => { if (covered && t - lastDraw < 2500) { lastT = 0
   if (pr > top || (PHONE && wasMoving && !moving && pr < PRMAX)) { pr = top; renderer.setPixelRatio(pr); size(); dirty = Math.max(dirty, 2); } wasMoving = moving;
   if (!(dirty > 0 || zb || t - lastDraw > 500)) { lastT = 0; return; }
   if (dirty > 0) dirty--;
-  if (lastT) { acc += t - lastT; if (++cnt === 20) { const ms = acc / cnt; acc = cnt = 0; if (!covered) try { localStorage.setItem('cc-fms', ms.toFixed(1)); } catch (e) { } /* this device's frame time while moving, for the next visit's quality level */
+  if (lastT) { const dt = t - lastT; acc += dt; gapMax = Math.max(gapMax, dt); if (++cnt === 20) { const ms = acc / cnt; acc = cnt = 0; if (!covered && moving && gapMax < 250 && document.visibilityState === 'visible') fmsNote(ms); gapMax = 0; /* this device's frame time while moving and on screen (no stall or hidden-tab gap in the sample), for later visits' quality level */
     const np = ms > 25 ? Math.max(PRMIN, pr - 0.25) : ms < 14 ? Math.min(top, pr + 0.25) : pr; if (np !== pr) { pr = np; renderer.setPixelRatio(pr); size(); } } }
   lastT = t; lastDraw = t; fitDepth(); if (zoom && !hold) zoom.update(); renderer.render(scene, camera); });
 // the loading screen stays until the map's own pictures are in and the coin has started

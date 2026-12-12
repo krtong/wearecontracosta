@@ -133,7 +133,7 @@ async function build() {
   // tiles are drawn for the year it opens at (news.js: 1700)
   const setYear = y => { if (y === null || y === undefined) { if (Y !== -1e5) return; y = 1700; } const v = +y; if (v === Y) return; Y = v; if (state(Y) === shown) return;
     const w = 120 - (performance.now() - rt); if (w <= 0) kick(); else if (!rq) { rq = true; setTimeout(kick, w); } };
-  addEventListener('cclayers', () => kick()); // the Towns switch turns the tribe borders on and off, the Ranchos switch the grants
+  addEventListener('cclayers', () => { if (state(Y) !== shown) kick(); }); // the Towns switch turns the tribe borders on and off, the Ranchos switch the grants; other layer switches (and news.js announcing its layers) leave the ground as it is
   addEventListener('ccranchos', () => { publish(); kick(); });
   shown = state(Y); setYear(window.ccHistYear); addEventListener('histyear', e => setYear(e.detail));
   // for the loading screen: one year at a time, at once (no dial throttle), and the years at which the ground changes
@@ -156,7 +156,7 @@ const preload = async () => { const z = hs; z.setActive(true); z.group.visible =
   if (want) z.group.visible = true; else z.setActive(false); };
 async function set(on) { want = on; if (on && !hs) { loading = loading || build(); hs = await loading; }
   if (!window.cc || !window.cc.override) return;
-  if (want && hs) { pre = pre || preload(); await pre; if (want) { live = true; window.cc.override(hs); } }
+  if (want && hs) { if (!pre && hs.prune) hs.prune(); pre = pre || preload(); await pre; if (want) { live = true; window.cc.override(hs); } }
   else { pre = null; live = false; window.cc.override(null); } }
 window.ccHistGround = set;
 // the loading screen (index.html) calls this behind the coin, with the camera at the view the intro lands on: the History tile
@@ -166,12 +166,18 @@ window.ccHistReady = async ms => { const t0 = performance.now();
   if (!hs && !loading && window.cc && window.cc.topSet) loading = build().then(r => (hs = r));
   if (loading) await Promise.race([loading, new Promise(r => setTimeout(r, ms))]);
   const z = hs; if (!z || want) return !!z; z.setActive(true); z.group.visible = false;
+  // the tribe borders are painted into the ground: wait for news.js's lines so the opening year is drawn with them (else they were
+  // added by a second repaint after the first History click, Kevin 2026-12-12)
+  { const t2 = performance.now(); while (!window.ccTribeLines && performance.now() - t2 < 8000) await new Promise(r => setTimeout(r, 50)); }
   // every era the dial can show, drawn for this view (each era's pictures downloaded and painted), then back to the opening year
   const ys = z.stops ? z.stops() : [1700], all = [...ys.slice(1), ys[0]];
   const t1 = performance.now(); /* one time budget for all the eras together */
   let last = null; for (let i = 0; i < all.length && performance.now() - t1 < ms; i++) { if (z.yearNow) z.yearNow(last = all[i]);
     while (performance.now() - t1 < ms) { window.cc.camera.updateMatrixWorld(); z.update(); if (window.ccLoadPrep) window.ccLoadPrep('h', (i + z.prog()) / all.length); if (!z.busy()) break; await new Promise(r => setTimeout(r, 4)); } } // hidden behind the coin, so it may run flat out
   if (z.yearNow && last !== ys[0]) z.yearNow(ys[0]); /* back to the year History opens at when the budget ran out mid-way (setting it again would repaint every tile) */
+  // the opening year always finishes for this view, outside the eras' budget, and tiles still holding another era are dropped
+  { const t3 = performance.now(); while (performance.now() - t3 < 10000) { window.cc.camera.updateMatrixWorld(); z.update(); if (!z.busy()) break; await new Promise(r => setTimeout(r, 4)); } }
+  if (z.prune) z.prune();
   // its drawing program (the History ground's own shader, with the water) is compiled now too, behind the coin: done on the
   // first History frame instead, it held that frame up for a long moment after the click (Kevin 2026-12-11)
   { const r = window.cc.renderer, g = z.group, v = g.visible, mv = g.children.map(m => m.visible); g.visible = true; for (const m of g.children) m.visible = true;

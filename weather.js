@@ -94,15 +94,15 @@ function skyAt(ms) { const d = new Date(ms), s = horiz(A.Body.Sun, d), m = horiz
 // the camera, just inside the far edge of what's drawn, so the county is always in front of them
 const SUN_R = Math.tan(0.533 / 2 * D2R), MOON_R = Math.tan(0.518 / 2 * D2R), sv = new THREE.Vector3(), mv = new THREE.Vector3();
 const sky = new THREE.Group(); sky.visible = false; scene.add(sky);
-const sunBall = new THREE.Mesh(new THREE.SphereGeometry(1, 48, 24), new THREE.MeshBasicMaterial({ color: 0xfff4dc, fog: false }));
+const sunBall = new THREE.Mesh(new THREE.SphereGeometry(1, 48, 24), new THREE.MeshBasicMaterial({ color: 0xfff4dc, fog: false, transparent: true }));
 const moonMap = await new Promise(r => new THREE.TextureLoader().load('moon.jpg', t => { t.colorSpace = THREE.SRGBColorSpace; r(t); }, undefined, () => r(null)));
-const moonU = { map: { value: moonMap }, sun: { value: new THREE.Vector3(1, 0, 0) }, k: { value: 1 }, day: { value: 0 } };
+const moonU = { map: { value: moonMap }, sun: { value: new THREE.Vector3(1, 0, 0) }, k: { value: 1 }, day: { value: 0 }, fa: { value: 1 } };
 const moonBall = new THREE.Mesh(new THREE.SphereGeometry(1, 64, 32), new THREE.ShaderMaterial({ uniforms: moonU, transparent: true,
   vertexShader: `varying vec2 vUv; varying vec3 vN; void main(){ vUv = uv; vN = normalize(mat3(modelMatrix) * normal); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
-  fragmentShader: `uniform sampler2D map; uniform vec3 sun; uniform float k, day; varying vec2 vUv; varying vec3 vN;
+  fragmentShader: `uniform sampler2D map; uniform vec3 sun; uniform float k, day, fa; varying vec2 vUv; varying vec3 vN;
   void main(){ vec3 a = texture2D(map, vUv).rgb; a = a * a; float l = max(dot(normalize(vN), sun), 0.0);
     vec3 c = a * (vec3(1.0, 0.98, 0.94) * l * 1.6 + vec3(0.04, 0.05, 0.07) * (1.0 - day)) * k;
-    gl_FragColor = mix(vec4(sqrt(c), 1.0), vec4(min(vec3(1.0), 0.72 + 0.6 * sqrt(a)), clamp(l * 2.5, 0.0, 1.0) * 0.85), day); }` })); // by day the unlit part is the sky's own colour
+    gl_FragColor = mix(vec4(sqrt(c), 1.0), vec4(min(vec3(1.0), 0.72 + 0.6 * sqrt(a)), clamp(l * 2.5, 0.0, 1.0) * 0.85), day); gl_FragColor.a *= fa; }` })); // by day the unlit part is the sky's own colour
 sky.add(sunBall, moonBall);
 // they don't count toward the scene's size (index.html sets the far plane from it), or they would push it out every frame
 for (const o of [sunBall, moonBall]) { o.geometry = o.geometry.clone(); o.geometry.boundingBox = new THREE.Box3(); o.frustumCulled = false; }
@@ -409,7 +409,7 @@ const NR = LIGHT ? 3000 : PHONE ? 8000 : 24000;
 const rp = new Float32Array(NR * 2 * 3), rs = new Float32Array(NR * 2 * 4);
 for (let i = 0; i < NR; i++) { const a = Math.random(), b = Math.random(), c = Math.random(), d = Math.random(); for (let e = 0; e < 2; e++) { rs.set([a, b, c, d], (i * 2 + e) * 4); rp[(i * 2 + e) * 3 + 1] = e; } }
 const rgeo = new THREE.BufferGeometry(); rgeo.setAttribute('position', new THREE.BufferAttribute(rp, 3)); rgeo.setAttribute('seed', new THREE.BufferAttribute(rs, 4));
-const rainU = { rT: { value: rainT }, mT: { value: maskT }, hT: { value: hT }, hN: { value: new THREE.Vector2(HC, HR) }, box: wx.box, base: { value: 1500 }, time: { value: 0 }, len: { value: 60 }, wind: { value: new THREE.Vector2() }, col: { value: new THREE.Color(.7, .75, .82) } };
+const rainU = { rT: { value: rainT }, mT: { value: maskT }, hT: { value: hT }, hN: { value: new THREE.Vector2(HC, HR) }, box: wx.box, base: { value: 1500 }, time: { value: 0 }, len: { value: 60 }, wind: { value: new THREE.Vector2() }, col: { value: new THREE.Color(.7, .75, .82) }, op: { value: 1 } };
 const rain = new THREE.LineSegments(rgeo, new THREE.ShaderMaterial({ uniforms: rainU, transparent: true, depthWrite: false,
   vertexShader: `${HGL} uniform sampler2D rT; uniform vec4 box; uniform float base, time, len; uniform vec2 wind; attribute vec4 seed; varying float vA; varying vec2 vMu;
   void main(){ vec2 xz = vec2(-${cx.toFixed(1)} + seed.x * ${W.toFixed(1)}, -${cy.toFixed(1)} + seed.y * ${H.toFixed(1)}); float r = texture2D(rT, (xz - box.xy) / box.zw).r;
@@ -418,7 +418,7 @@ const rain = new THREE.LineSegments(rgeo, new THREE.ShaderMaterial({ uniforms: r
     vec3 p = vec3(xz.x, mix(base, g, f), xz.y); p.xz -= wind * (1.0 - f) * (base - g) * 0.15; p += vec3(wind.x * 0.15, 1.0, wind.y * 0.15) * len * position.y;   // the streak hangs down (y is up)
     p.y = max(p.y, g);   // both ends of a streak are kept or dropped together, so none is pulled across the screen
     if (vA < 0.5) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; } gl_Position = projectionMatrix * viewMatrix * vec4(p, 1.0); }`,
-  fragmentShader: `uniform sampler2D mT; uniform vec3 col; varying float vA; varying vec2 vMu; void main(){ if (texture2D(mT, vMu).r < 0.5) discard; gl_FragColor = vec4(col, 0.45); }` }));
+  fragmentShader: `uniform sampler2D mT; uniform vec3 col; uniform float op; varying float vA; varying vec2 vMu; void main(){ if (texture2D(mT, vMu).r < 0.5) discard; gl_FragColor = vec4(col, 0.45 * op); }` }));
 rain.frustumCulled = false; rain.renderOrder = 4; rain.visible = false; scene.add(rain);
 
 // ---- the light for a moment: sun by day, moon by night, the sky's own light in between
@@ -528,13 +528,31 @@ window.ccWxReady = () => ready || (ready = (async () => { prep(.02);
 // faster, about six days in all, while the History map gets ready. The background stays as it is.
 const RW_MS = 3400, RW_DAYS = 6;
 function rewind() { if (LIGHT || active || rw || !sk) return; rw = true; const T0 = Date.now(), t0 = performance.now(), was = wx.on.value;
-  wx.on.value = 1; sky.visible = true; clouds.visible = rain.visible = false;
+  unfade(); wx.on.value = 1; sky.visible = true; clouds.visible = rain.visible = false;
   const step = () => { if (active) return; /* Weather opened mid-rewind: its enter() already cleared rw and applied the real weather */ const u = Math.min(1, (performance.now() - t0) / RW_MS);
     T = T0 - RW_DAYS * 864e5 * Math.pow(u, 2.3); apply();
     if (u < 1) return requestAnimationFrame(step);
-    rw = false; sky.visible = false; wx.on.value = was; restore(); T = Date.now(); cc.kick(3); };
+    rw = false; fadeOut(() => { T = Date.now(); }); };
   requestAnimationFrame(step); }
 document.addEventListener('click', e => { const b = e.target.closest && e.target.closest('#mode button[data-m="hist"]'); if (b && !b.classList.contains('on')) rewind(); }, true);
+
+// ---- leaving Weather (Kevin 2026-12-12): the light eases back to the map's usual light, the clouds and rain thin away and the sun,
+// moon and stars fade, over about a second and a half, instead of switching off at once
+let fading = null;
+function fadeOut(done) { if (fading) fading.stop(); const t0 = performance.now(), MS = 1500, C0 = (c) => c.clone();
+  const s = { hI: lights.hemi.intensity, hC: C0(lights.hemi.color), hG: C0(lights.hemi.groundColor), sI: lights.sun.intensity, sC: C0(lights.sun.color), sP: lights.sun.position.clone(),
+    fI: lights.fill.intensity, wK: wallU.wxK.value, wC: wallU.wxC.value.clone(), k: starU.k.value };
+  let alive = true; const stop = () => { alive = false; fading = null; }; fading = { stop };
+  const step = () => { if (!alive) return; let u = Math.min(1, (performance.now() - t0) / MS); const e = u * u * (3 - 2 * u), f = 1 - e;
+    lights.hemi.intensity = s.hI + (keep.hemiI - s.hI) * e; lights.hemi.color.copy(s.hC).lerp(keep.hemiC, e); lights.hemi.groundColor.copy(s.hG).lerp(keep.hemiG, e);
+    lights.sun.intensity = s.sI + (keep.sunI - s.sI) * e; lights.sun.color.copy(s.sC).lerp(keep.sunC, e); lights.sun.position.copy(s.sP).lerp(keep.sunP, e);
+    lights.fill.intensity = s.fI + (keep.fillI - s.fI) * e; wallU.wxK.value = s.wK + (1 - s.wK) * e; wallU.wxC.value.copy(s.wC).lerp(new THREE.Vector3(1, 1, 1), e);
+    wx.on.value = f; cloudU.op.value = f; rainU.op.value = f; starU.k.value = s.k * f; moonU.fa.value = f; sunBall.material.opacity = f; cc.kick(2);
+    if (u < 1) return requestAnimationFrame(step);
+    stop(); for (const o of [sky, clouds, rain]) o.visible = false; unfade(); wx.on.value = 0; restore(); cc.kick(3); if (done) done(); };
+  requestAnimationFrame(step); }
+// back to full strength (opening Weather again during a fade)
+function unfade() { if (fading) fading.stop(); cloudU.op.value = rainU.op.value = moonU.fa.value = sunBall.material.opacity = 1; }
 
 function restore() { lights.hemi.intensity = keep.hemiI; lights.hemi.color.copy(keep.hemiC); lights.hemi.groundColor.copy(keep.hemiG); lights.sun.intensity = keep.sunI;
   lights.sun.color.copy(keep.sunC); lights.sun.position.copy(keep.sunP); lights.fill.intensity = keep.fillI; wallU.wxK.value = 1; wallU.wxC.value.set(1, 1, 1); }
@@ -551,7 +569,7 @@ function faceLight() { if (LIGHT || !sk) return; const L = sk.sAlt > -.3 ? sv : 
 addEventListener('pointerdown', () => { anim = null; }, true);
 (function spin() { requestAnimationFrame(spin); if (anim) anim(); })();
 const tab = { id: 'weather', label: 'Weather',
-  enter(slot) { active = true; rw = false; wx.on.value = 1; for (const o of [sky, clouds, rain]) o.visible = true; T = Date.now(); mountTrack(slot); apply(); faceLight(); },
-  leave() { active = false; window.ccTempSig = 'off'; wx.on.value = 0; for (const o of [sky, clouds, rain]) o.visible = false; slotEl = null; restore(); cc.kick(3); } };
+  enter(slot) { unfade(); active = true; rw = false; wx.on.value = 1; for (const o of [sky, clouds, rain]) o.visible = true; T = Date.now(); mountTrack(slot); apply(); faceLight(); },
+  leave() { active = false; window.ccTempSig = 'off'; slotEl = null; fadeOut(); } };
 if (window.ccTabs) window.ccTabs.add(tab); else addEventListener('cctabs-ready', () => window.ccTabs.add(tab), { once: true });
 window.ccWx = { get T() { return T; }, set T(v) { T = v; apply(); }, sat, rad, get obs() { return obs; }, get cover() { return cover; }, get sky() { return sk; }, cloudU, rainU, apply }; // for testing

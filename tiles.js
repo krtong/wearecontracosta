@@ -57,7 +57,7 @@ export async function setupTiles({ THREE, model, camera, renderer, maskT, shadeT
         .replace('#include <begin_vertex>', `#include <begin_vertex>\nvWxP = (modelMatrix * vec4(position, 1.0)).xyz; vMaskUv = vec2((position.x + ${cx.toFixed(1)}) / ${W.toFixed(1)}, 1.0 - (position.z + ${cy.toFixed(1)}) / ${H.toFixed(1)});`);
       sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform sampler2D cMask; uniform sampler2D cShade; uniform sampler2D cPic, cPic2; uniform float cUse, cMix; varying vec2 vMaskUv;\nuniform float cWxOn, cWxH, cWxK; uniform sampler2D cWxLit, cWxCloud; uniform vec4 cWxBox; uniform vec3 cWxSun; varying vec3 vWxP;')
         .replace('#include <clipping_planes_fragment>', '#include <clipping_planes_fragment>\nif (texture2D(cMask, vMaskUv).r < 0.5) discard;')
-        .replace('#include <map_fragment>', '#include <map_fragment>\nbool pk = cUse > 0.5; if (pk) { diffuseColor.rgb = texture2D(cPic, vMaskUv).rgb; if (cMix > 0.0) diffuseColor.rgb = mix(diffuseColor.rgb, texture2D(cPic2, vMaskUv).rgb, cMix); }\n' + 'if (cWxOn < 0.5) ' + (man.shaded ? 'if (pk) ' : '') + 'diffuseColor.rgb *= texture2D(cShade, vMaskUv).r * 1.4;' + (water ?
+        .replace('#include <map_fragment>', '#include <map_fragment>\nbool pk = cUse > 0.5; if (pk) { diffuseColor.rgb = texture2D(cPic, vMaskUv).rgb; if (cMix > 0.0) diffuseColor.rgb = mix(diffuseColor.rgb, texture2D(cPic2, vMaskUv).rgb, cMix); }\n' + (man.shaded ? 'if (pk) ' : '') + 'diffuseColor.rgb *= mix(texture2D(cShade, vMaskUv).r * 1.4, 1.0, cWxOn);' + (water ?
           // picture alpha = water code: bay < 0.75, creek ~0.784, land 1 (glossy water with the sky reflected, as hist_ground.js had it)
           '\nfloat bay = clamp((0.75 - sampledDiffuseColor.a) * 4.0, 0.0, 1.0); float river = clamp(1.0 - abs(sampledDiffuseColor.a - 0.784) * 8.0, 0.0, 1.0) * (1.0 - bay); diffuseColor.a = 1.0;' : ''))
         .replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\n' + WXFS)
@@ -71,10 +71,10 @@ export async function setupTiles({ THREE, model, camera, renderer, maskT, shadeT
   // Weather: lit = this view's light picture in county uv (r = sun/moon not hidden by the hills, g = open sky), cloud = cloud
   // cover from the satellite over box (x, z, width, depth in scene metres), dir = toward the light, h = cloud layer height.
   // The light reaching the ground passes the cloud layer where the ray toward the sun crosses it, so cloud shadows move with the sun.
-  const WXFS = `if (cWxOn > 0.5) { vec4 wl = texture2D(cWxLit, vMaskUv); float dh = max(cWxH - vWxP.y, 0.0);
+  const WXFS = `if (cWxOn > 0.0) { vec4 wl = texture2D(cWxLit, vMaskUv); float dh = max(cWxH - vWxP.y, 0.0);
   vec2 q = vWxP.xz + cWxSun.xz / max(cWxSun.y, 0.06) * dh; vec2 cu = (q - cWxBox.xy) / cWxBox.zw;
   float cd = (cu.x > 0.0 && cu.y > 0.0 && cu.x < 1.0 && cu.y < 1.0) ? texture2D(cWxCloud, cu).r : 0.0;
-  float sv = wl.r * (1.0 - cWxK * cd); reflectedLight.directDiffuse *= sv; reflectedLight.directSpecular *= sv; reflectedLight.indirectDiffuse *= wl.g; }`;
+  float sv = mix(1.0, wl.r * (1.0 - cWxK * cd), cWxOn); reflectedLight.directDiffuse *= sv; reflectedLight.directSpecular *= sv; reflectedLight.indirectDiffuse *= mix(1.0, wl.g, cWxOn); }`;
   const box = (z, x, y) => { const S = S0 / 2 ** z, w = X0 + x * S, n = Y1 - y * S; return { S, x0: w - meta.x0 - cx, z0: (meta.y1 - n) - cy }; };
 
   const pixels = im => { const c = document.createElement('canvas'); c.width = im.width; c.height = im.height; const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(im, 0, 0); return g.getImageData(0, 0, im.width, im.height).data; };

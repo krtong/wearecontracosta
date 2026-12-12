@@ -240,11 +240,11 @@ function clutterMask() { if (clut && clutN === rad.size + sat.size) return clut;
     for (let r = 0; r < TH; r++) for (let x = 0; x < TW; x++) { const i = r * TW + x; if (a[i] <= 5 || q[i] === 255) continue; let cl = 0;
       for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) { const yy = r + dy, xx = x + dx; if (yy >= 0 && yy < TH && xx >= 0 && xx < TW) cl = Math.max(cl, cw[yy * TW + xx]); }
       if (cl < 40) q[i]++; } }
-  for (let i = 0; i < c.length; i++) clut[i] = q[i] >= 3 || (N >= 24 && c[i] >= N * .7) ? 1 : 0; return clut; }
-function unclutter() { const m = clutterMask();
+  for (let i = 0; i < c.length; i++) clut[i] = q[i] >= 3 || (N >= 24 && c[i] >= N * .7 && q[i] >= 1) ? 1 : 0; return clut; }   // there all day AND seen at least once under clear sky (an all-day storm stays)
+function unclutter(cloudSeen) { const m = clutterMask();   // cloudSeen false: no satellite picture near this time, so the cloud test is skipped
   for (let r = 0; r < TH; r++) for (let x = 0; x < TW; x++) { const i = r * TW + x; if (!rainArr[i]) continue; if (m[i]) { rainArr[i] = 0; continue; }
     let cl = 0, n = 0; for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) { const yy = r + dy, xx = x + dx; if (yy >= 0 && yy < TH && xx >= 0 && xx < TW) { cl += cloudArr[yy * TW + xx]; n++; } }
-    if (cl / n < 115) rainArr[i] = 0; } }   // under 45% cloud around it (5 x 5 texels): no rain
+    if (cloudSeen && cl / n < 115) rainArr[i] = 0; } }   // under 45% cloud around it (5 x 5 texels): no rain
 const sat = new Map(), rad = new Map(); let obs = null, cloudH = 1500;
 const GIBS = t => `https://gibs.earthdata.nasa.gov/wms/epsg4326/best/wms.cgi?SERVICE=WMS&REQUEST=GetMap&VERSION=1.3.0&LAYERS=GOES-West_ABI_GeoColor&CRS=EPSG:4326&BBOX=${bbox}&WIDTH=${PW}&HEIGHT=${PH}&FORMAT=image/png&TIME=${iso(t)}`;
 const IEM = t => `https://mesonet.agron.iastate.edu/cgi-bin/wms/nexrad/n0q-t.cgi?SERVICE=WMS&REQUEST=GetMap&VERSION=1.1.1&LAYERS=nexrad-n0q-wmst&SRS=EPSG:4326&BBOX=${LL.w.toFixed(4)},${LL.s.toFixed(4)},${LL.e.toFixed(4)},${LL.n.toFixed(4)}&WIDTH=${PW}&HEIGHT=${PH}&FORMAT=image/png&TRANSPARENT=true&TIME=${iso(t)}`;
@@ -459,7 +459,7 @@ function apply() { window.ccTempSig = active + ':' + Math.round(T / 6e4) + ':' +
   else if (fk !== null) { const f = fcFrame(fc.get(fk)); cloudArr.set(f.c); rainArr.set(f.r); hbArr.set(f.hb); hLo = f.lo; hHi = f.hi; }   // the forecast
   else { const ts = before(sat, T), tr = before(rad, T); hbArr.set(hz.hb); hLo = hz.lo; hHi = hz.hi;   // what the satellite and radar saw
     if (ts !== null) cloudArr.set(satArr(sat.get(ts), cloudH)); else cloudArr.fill(0);
-    if (tr !== null) { rainArr.set(rad.get(tr).a); unclutter(); } else rainArr.fill(0); }
+    if (tr !== null) { rainArr.set(rad.get(tr).a); unclutter(ts !== null && T - ts < 2 * 36e5); } else rainArr.fill(0); }
   cloudT.needsUpdate = rainT.needsUpdate = hbT.needsUpdate = true; rainAny = rainArr.some(v => v > 5);
   { let s = 0, n = 0, rr = 0; for (let r = Math.round(M / RES); r < TH - M / RES; r += 2) for (let c = Math.round(M / RES); c < TW - M / RES; c += 2) { s += cloudArr[r * TW + c]; rr += rainArr[r * TW + c] > 8 ? 1 : 0; n++; } cover = s / n / 255; rainy = rr / n; }
   const day = sm(-6, 6, sk.sAlt), sunUp = sm(-.8, 5, sk.sAlt), moonUp = sm(-.8, 5, sk.mAlt) * (1 - sm(-4, 2, sk.sAlt)); // moonlight counts once the sun is down

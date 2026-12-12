@@ -84,12 +84,7 @@ function skyAt(ms) { const d = new Date(ms), s = horiz(A.Body.Sun, d), m = horiz
 // the camera, just inside the far edge of what's drawn, so the county is always in front of them
 const SUN_R = Math.tan(0.533 / 2 * D2R), MOON_R = Math.tan(0.518 / 2 * D2R), sv = new THREE.Vector3(), mv = new THREE.Vector3();
 const sky = new THREE.Group(); sky.visible = false; scene.add(sky);
-const glowTex = (() => { const c = document.createElement('canvas'); c.width = c.height = 128; const g = c.getContext('2d'), gr = g.createRadialGradient(64, 64, 0, 64, 64, 64);
-  gr.addColorStop(0, 'rgba(255,255,255,1)'); gr.addColorStop(.18, 'rgba(255,255,255,.55)'); gr.addColorStop(.45, 'rgba(255,255,255,.12)'); gr.addColorStop(1, 'rgba(255,255,255,0)');
-  g.fillStyle = gr; g.fillRect(0, 0, 128, 128); return new THREE.CanvasTexture(c); })();
 const sunBall = new THREE.Mesh(new THREE.SphereGeometry(1, 48, 24), new THREE.MeshBasicMaterial({ color: 0xfff4dc, fog: false }));
-const sunGlow = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color: 0xffd9a0, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true }));
-sunGlow.scale.setScalar(10); sunBall.add(sunGlow);
 const moonMap = await new Promise(r => new THREE.TextureLoader().load('moon.jpg', t => { t.colorSpace = THREE.SRGBColorSpace; r(t); }, undefined, () => r(null)));
 const moonU = { map: { value: moonMap }, sun: { value: new THREE.Vector3(1, 0, 0) }, k: { value: 1 }, day: { value: 0 } };
 const moonBall = new THREE.Mesh(new THREE.SphereGeometry(1, 64, 32), new THREE.ShaderMaterial({ uniforms: moonU, transparent: true,
@@ -98,11 +93,9 @@ const moonBall = new THREE.Mesh(new THREE.SphereGeometry(1, 64, 32), new THREE.S
   void main(){ vec3 a = texture2D(map, vUv).rgb; a = a * a; float l = max(dot(normalize(vN), sun), 0.0);
     vec3 c = a * (vec3(1.0, 0.98, 0.94) * l * 1.6 + vec3(0.04, 0.05, 0.07) * (1.0 - day)) * k;
     gl_FragColor = mix(vec4(sqrt(c), 1.0), vec4(min(vec3(1.0), 0.72 + 0.6 * sqrt(a)), clamp(l * 2.5, 0.0, 1.0) * 0.85), day); }` })); // by day the unlit part is the sky's own colour
-const moonGlow = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color: 0x9fb4d8, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, opacity: .5 }));
-moonGlow.scale.setScalar(7); moonBall.add(moonGlow);
 sky.add(sunBall, moonBall);
 // they don't count toward the scene's size (index.html sets the far plane from it), or they would push it out every frame
-for (const o of [sunBall, moonBall, sunGlow, moonGlow]) { o.geometry = o.geometry.clone(); o.geometry.boundingBox = new THREE.Box3(); o.frustumCulled = false; }
+for (const o of [sunBall, moonBall]) { o.geometry = o.geometry.clone(); o.geometry.boundingBox = new THREE.Box3(); o.frustumCulled = false; }
 const placeSky = () => { const D = camera.far * .8, p = camera.position;
   sunBall.position.copy(sv).multiplyScalar(D).add(p); sunBall.scale.setScalar(D * SUN_R);
   moonBall.position.copy(mv).multiplyScalar(D).add(p); moonBall.scale.setScalar(D * MOON_R); sky.updateMatrixWorld(true); };
@@ -372,9 +365,8 @@ function apply() {
   wallU.wxK.value = .12 + .88 * lev; wallU.wxC.value.set(hc.r * .3 + .7, hc.g * .3 + .7, hc.b * .3 + .7);
   // the balls
   sunBall.visible = sk.sAlt > -.3; sunBall.material.color.copy(mixC(C(1, .97, .88), C(1, .6, .3), warm));
-  sunGlow.material.color.copy(mixC(C(1, .9, .7), C(1, .5, .25), warm)); sunGlow.material.opacity = .9 - .5 * cover;
   moonBall.visible = true; moonU.sun.value.copy(sv).sub(mv.clone().multiplyScalar(3.844e8 / 1.496e11)).normalize(); // from the moon toward the sun
-  orientMoon(mv.clone().negate(), sk.north, sk.lon, sk.lat); moonU.k.value = 1 - .35 * day; moonU.day.value = day; moonGlow.material.opacity = .5 * sk.frac * (1 - day);
+  orientMoon(mv.clone().negate(), sk.north, sk.lon, sk.lat); moonU.k.value = 1 - .35 * day; moonU.day.value = day;
   cc.kick(3); drawTrack(); }
 
 // ---- the dial: the last 24 hours, now, and the next 24 hours of forecast (the rail is dashed there); drag to move through it

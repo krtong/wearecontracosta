@@ -529,7 +529,7 @@ window.ccWxReady = () => ready || (ready = (async () => { prep(.02);
 const RW_MS = 3400, RW_DAYS = 6;
 function rewind() { if (LIGHT || active || rw || !sk) return; rw = true; const T0 = Date.now(), t0 = performance.now(), was = wx.on.value;
   wx.on.value = 1; sky.visible = true; clouds.visible = rain.visible = false;
-  const step = () => { if (active) return;   // Weather opened mid-rewind: its enter() already cleared rw and applied the real weather const u = Math.min(1, (performance.now() - t0) / RW_MS);
+  const step = () => { if (active) return; /* Weather opened mid-rewind: its enter() already cleared rw and applied the real weather */ const u = Math.min(1, (performance.now() - t0) / RW_MS);
     T = T0 - RW_DAYS * 864e5 * Math.pow(u, 2.3); apply();
     if (u < 1) return requestAnimationFrame(step);
     rw = false; sky.visible = false; wx.on.value = was; restore(); T = Date.now(); cc.kick(3); };

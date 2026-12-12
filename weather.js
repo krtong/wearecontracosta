@@ -19,7 +19,12 @@ const TIER = window.ccTier || 'full', PHONE = TIER !== 'full', LIGHT = TIER === 
 const W = meta.x1 - meta.x0, H = meta.y1 - meta.y0, cx = W / 2, cy = H / 2;
 const STEP = PHONE ? 12e5 : 6e5;   // pictures every 10 minutes (20 on phones)
 // the dial is today, midnight to midnight (local time): what the satellite and radar saw up to now, the forecast after
-const dayStart = () => { const d = new Date(); d.setHours(0, 0, 0, 0); return d.getTime(); }, dayEnd = () => { const d = new Date(dayStart()); d.setDate(d.getDate() + 1); return d.getTime(); };
+// The dial is the COUNTY's day (Pacific time), whatever the visitor's own time zone.
+const TZ = 'America/Los_Angeles', tzF = new Intl.DateTimeFormat('en-US', { timeZone: TZ, hourCycle: 'h23', year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric', second: 'numeric' });
+const tzOff = t => { const o = {}; for (const x of tzF.formatToParts(new Date(t))) o[x.type] = +x.value; return Date.UTC(o.year, o.month - 1, o.day, o.hour % 24, o.minute, o.second) - Math.floor(t / 1000) * 1000; };
+const tzMid = (wall) => { let s = wall - tzOff(wall); s = wall - tzOff(s); return s; };   // UTC ms of a Pacific wall-clock time
+const tzHour = t => new Date(t + tzOff(t)).getUTCHours();
+const dayStart = () => { const n = Date.now(); return tzMid(Math.floor((n + tzOff(n)) / 864e5) * 864e5); }, dayEnd = () => { const n = Date.now(); return tzMid(Math.floor((n + tzOff(n)) / 864e5) * 864e5 + 864e5); };
 const HMAX = 9000;   // cloud heights are kept as fractions of this (metres)
 const prep = (f) => window.ccLoadPrep && window.ccLoadPrep('wx', f);
 
@@ -406,8 +411,8 @@ function apply() {
 
 // ---- the dial: today from midnight to midnight; observed up to now, forecast after (dashed). Coloured by the sun: night, twilight
 // (civil: the sun up to 6 degrees below the horizon) and day, with lines at sunrise and sunset; drag to move through it
-let slotEl = null; const sameDay = (a, b) => new Date(a).toDateString() === new Date(b).toDateString();
-const fmt = ms => new Date(ms).toLocaleString([], sameDay(ms, Date.now()) ? { hour: 'numeric', minute: '2-digit' } : { weekday: 'short', hour: 'numeric', minute: '2-digit' });
+let slotEl = null; const sameDay = (a, b) => Math.floor((a + tzOff(a)) / 864e5) === Math.floor((b + tzOff(b)) / 864e5);
+const fmt = ms => new Date(ms).toLocaleString([], sameDay(ms, Date.now()) ? { timeZone: TZ, hour: 'numeric', minute: '2-digit' } : { timeZone: TZ, weekday: 'short', hour: 'numeric', minute: '2-digit' });
 const t0 = dayStart, t1 = dayEnd;
 let sunDay = null;   // today's dawn, sunrise, sunset and dusk (astronomy-engine, for the county)
 function sunTimes() { const a = t0(); if (sunDay && sunDay.a === a) return sunDay; const f = (dir, alt, from) => { try { const r = A.SearchAltitude(A.Body.Sun, OBS, dir, new Date(from), 1, alt); return r ? r.date.getTime() : null; } catch (e) { return null; } };
@@ -420,8 +425,8 @@ function drawTrack() { if (!slotEl) return; const a = t0(), b = t1(), pos = t =>
   for (const [k, t] of [['dawn', S.dawn], ['sunrise', S.rise], ['sunset', S.set], ['dusk', S.dusk]]) if (t) h += `<div class="tk sl${k[0] === 's' ? ' sr' : ''}" style="left:${P(t)}" title="${k} ${fmt(t)}"></div>`;
   h += `<div class="tk nw" style="left:${pn}%"></div>`;
   const every = (slotEl.clientWidth || 600) < 520 ? 6 : 3;
-  for (let t = a + 36e5; t < b; t += 36e5) { const d = new Date(t), hr = d.getHours(); if (hr % every) continue; const p = pos(t); if (p < 3 || p > 97 || Math.abs(p - pn) < 4) continue;
-    h += `<div class="tk" style="left:${p}%"></div><div class="t" style="left:${p}%">${d.toLocaleTimeString([], { hour: 'numeric' })}</div>`; }
+  for (let t = a + 36e5; t < b; t += 36e5) { const d = new Date(t), hr = tzHour(t); if (hr % every) continue; const p = pos(t); if (p < 3 || p > 97 || Math.abs(p - pn) < 4) continue;
+    h += `<div class="tk" style="left:${p}%"></div><div class="t" style="left:${p}%">${d.toLocaleTimeString([], { timeZone: TZ, hour: 'numeric' })}</div>`; }
   h += `<div class="hd" style="left:${pos(T)}%"><div class="lb">${isNow(T) ? 'Now' : fmt(T)}</div></div>`; slotEl.innerHTML = h; }
 function mountTrack(slot) { slotEl = document.createElement('div'); slotEl.id = 'wxtrack'; slot.append(slotEl);
   let drag = false; const at = e => { const r = slotEl.getBoundingClientRect(), f = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)), a = t0(), b = t1(); let t = a + f * (b - a); if (Math.abs(t - Date.now()) < (b - a) * .012) t = Date.now(); return t; };

@@ -223,9 +223,28 @@ const geoCloud = (day) => img => { const n = img.w * img.h, d = img.d, o = new F
 const PAL = 'ffffff,85718f,85728f,86738d,87758b,87768b,887789,897987,897a87,8a7b85,8b7d84,8b7e84,8c7f82,8d8180,8d8280,8e837e,8f847c,8f857c,90877b,918879,918979,928b77,938d75,969153,989457,9b975b,9d9a60,a09d64,a3a068,a5a36d,a8a671,aaa976,adac7a,b0af7e,b2b283,b7b88c,babb90,bdbe94,bfc199,c2c49d,c4c7a2,c7caa6,cacdaa,ccd0af,d2d4b4,cfd2b4,c9ccb4,c6c9b4,c3c7b4,c0c4b4,bdc1b4,b9beb4,b6bbb4,b3b9b4,b0b6b4,adb3b4,aab0b4,a4abb4,a0a8b4,9da5b4,9aa2b4,97a0b4,949db4,919ab4,949bb5,9098b4,8c95b3,8892b2,808cb0,7c89af,7886ae,7483ac,7080ab,6c7daa,6779a9,6376a8,5f73a7,5b70a6,576da4,4f67a2,4b64a1,4761a0,435e9f,415b9e,4361a2,4568a6,486faa,4a76ae,4d7db2,4f84b6,518bbb,5699c3,599fc7,5ba6cb,5eadcf,60b4d4,62bbd8,65c2dc,67c9e0,6ad0e4,6fd6e8,68d6d7,59d6b3,52d6a2,4bd690,43d67e,3cd66d,35d65b,11d518,11d117,10cd17,10c816,10c416,0fbc15,0fb714,0eb314,0eaf13,0eab13,0da612,0da212,0d9e11,0c9911,0c9510,0c9110,0b880f,0b840e,0a800e,0a7c0d,0a770d,09730c,096f0c,096b0b,08660b,08620a,095e09,327308,467d08,5b8807,6f9207,849d06,98a806,adb205,c1bd05,d6c704,ead204,ffe200,ffd800,ffd300,ffce00,ffc900,ffc400,ffc000,ffbb00,ffb600,ffb100,ffac00,ffa700,ffa200,ff9900,ff9400,ff8f00,ff8a00,ff8500,ff8000,ff0000,f80000,f10000,ea0000,e30000,d50000,cd0000,c60000,bf0000,b80000,b10000,aa0000,a30000,9b0000,940000,8d0000,7f0000,780000,710000,ffffff,fff5ff,ffeaff,ffdfff,ffd4ff,ffc9ff,ffbeff,ffb3ff,ff9dff,ff92ff,ff75ff,fc6bfd,f960fa,f656f7,f34bf4,f040f1,ed36ef,ea2bec,e720e9,e10be3,b200ff,ac00fc,a400f7,9b00f4,9300ef,8800ea,8300e8,7900e2,7200dd,6900db'.split(',');
 const DBZ = new Map(); PAL.forEach((h, i) => { if (i) DBZ.set(parseInt(h, 16), -32.5 + i / 2); });
 const rainOf = img => { const n = img.w * img.h, d = img.d, o = new Float32Array(n);
-  for (let i = 0; i < n; i++) { if (d[i * 4 + 3] < 128) continue; const z = DBZ.get(d[i * 4] << 16 | d[i * 4 + 1] << 8 | d[i * 4 + 2]); if (z === undefined || z < 12) continue;
+  for (let i = 0; i < n; i++) { if (d[i * 4 + 3] < 128) continue; const z = DBZ.get(d[i * 4] << 16 | d[i * 4 + 1] << 8 | d[i * 4 + 2]); if (z === undefined || z < 20) continue;   // below 20 dBZ is clear-air return (insects, dust, inversions) or virga, not rain reaching the ground
     const mmh = Math.pow(Math.pow(10, z / 10) / 200, 1 / 1.6); o[i] = Math.min(255, 255 * Math.log2(1 + mmh) / 7); } return o; }; // 127 mm/h = 255
 
+// Radar clutter (Kevin 2026-12-12: rain shown where nothing was falling). The radar sees things that aren't rain: the wind farms in the
+// Montezuma Hills (across the river from Antioch) and Altamont Pass return 30-60 dBZ every scan, and on calm nights a temperature
+// inversion bends the beam into the ground. So radar rain is kept only (1) where the satellite sees cloud over that spot (rain falls
+// from cloud; echoes under a clear sky are clutter) and (2) where the echo is not there in nearly every scan of the day (rain moves,
+// turbines don't), nor seen under a clear sky in three or more scans today (the wind farms often sit under night fog).
+let clut = null, clutN = 0;
+function clutterMask() { if (clut && clutN === rad.size + sat.size) return clut; const N = rad.size, c = new Uint16Array(TW * TH), q = new Uint8Array(TW * TH); clutN = N + sat.size; clut = new Uint8Array(TW * TH);
+  for (const [t, f] of rad) { const a = f.a; for (let i = 0; i < a.length; i++) if (a[i] > 5) c[i]++;
+    // an echo under a clear sky (satellite) can't be rain: a spot that does that in 3 or more scans today is clutter
+    // (the satellite picture from the same 10 minutes, and no cloud anywhere within 2 texels, so a storm's edge never counts)
+    const ts = before(sat, t); if (ts === null || t - ts > 9e5) continue; const cw = satArr(sat.get(ts), cloudH);
+    for (let r = 0; r < TH; r++) for (let x = 0; x < TW; x++) { const i = r * TW + x; if (a[i] <= 5 || q[i] === 255) continue; let cl = 0;
+      for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) { const yy = r + dy, xx = x + dx; if (yy >= 0 && yy < TH && xx >= 0 && xx < TW) cl = Math.max(cl, cw[yy * TW + xx]); }
+      if (cl < 40) q[i]++; } }
+  for (let i = 0; i < c.length; i++) clut[i] = q[i] >= 3 || (N >= 24 && c[i] >= N * .7) ? 1 : 0; return clut; }
+function unclutter() { const m = clutterMask();
+  for (let r = 0; r < TH; r++) for (let x = 0; x < TW; x++) { const i = r * TW + x; if (!rainArr[i]) continue; if (m[i]) { rainArr[i] = 0; continue; }
+    let cl = 0, n = 0; for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) { const yy = r + dy, xx = x + dx; if (yy >= 0 && yy < TH && xx >= 0 && xx < TW) { cl += cloudArr[yy * TW + xx]; n++; } }
+    if (cl / n < 115) rainArr[i] = 0; } }   // under 45% cloud around it (5 x 5 texels): no rain
 const sat = new Map(), rad = new Map(); let obs = null, cloudH = 1500;
 const GIBS = t => `https://gibs.earthdata.nasa.gov/wms/epsg4326/best/wms.cgi?SERVICE=WMS&REQUEST=GetMap&VERSION=1.3.0&LAYERS=GOES-West_ABI_GeoColor&CRS=EPSG:4326&BBOX=${bbox}&WIDTH=${PW}&HEIGHT=${PH}&FORMAT=image/png&TIME=${iso(t)}`;
 const IEM = t => `https://mesonet.agron.iastate.edu/cgi-bin/wms/nexrad/n0q-t.cgi?SERVICE=WMS&REQUEST=GetMap&VERSION=1.1.1&LAYERS=nexrad-n0q-wmst&SRS=EPSG:4326&BBOX=${LL.w.toFixed(4)},${LL.s.toFixed(4)},${LL.e.toFixed(4)},${LL.n.toFixed(4)}&WIDTH=${PW}&HEIGHT=${PH}&FORMAT=image/png&TRANSPARENT=true&TIME=${iso(t)}`;
@@ -440,7 +459,7 @@ function apply() { window.ccTempSig = active + ':' + Math.round(T / 6e4) + ':' +
   else if (fk !== null) { const f = fcFrame(fc.get(fk)); cloudArr.set(f.c); rainArr.set(f.r); hbArr.set(f.hb); hLo = f.lo; hHi = f.hi; }   // the forecast
   else { const ts = before(sat, T), tr = before(rad, T); hbArr.set(hz.hb); hLo = hz.lo; hHi = hz.hi;   // what the satellite and radar saw
     if (ts !== null) cloudArr.set(satArr(sat.get(ts), cloudH)); else cloudArr.fill(0);
-    if (tr !== null) rainArr.set(rad.get(tr).a); else rainArr.fill(0); }
+    if (tr !== null) { rainArr.set(rad.get(tr).a); unclutter(); } else rainArr.fill(0); }
   cloudT.needsUpdate = rainT.needsUpdate = hbT.needsUpdate = true; rainAny = rainArr.some(v => v > 5);
   { let s = 0, n = 0, rr = 0; for (let r = Math.round(M / RES); r < TH - M / RES; r += 2) for (let c = Math.round(M / RES); c < TW - M / RES; c += 2) { s += cloudArr[r * TW + c]; rr += rainArr[r * TW + c] > 8 ? 1 : 0; n++; } cover = s / n / 255; rainy = rr / n; }
   const day = sm(-6, 6, sk.sAlt), sunUp = sm(-.8, 5, sk.sAlt), moonUp = sm(-.8, 5, sk.mAlt) * (1 - sm(-4, 2, sk.sAlt)); // moonlight counts once the sun is down

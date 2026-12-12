@@ -281,30 +281,37 @@ const clouds = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.ShaderMa
   fragmentShader: `precision highp sampler3D; ${HGL} uniform sampler2D cT, rT, mT, hbT; uniform sampler3D nT; uniform vec4 box; uniform vec3 bmin, bmax, lc, sc, dir; uniform float time, op; varying vec3 vW;
   vec2 muOf(vec2 xz){ return vec2((xz.x + ${cx.toFixed(1)}) / ${W.toFixed(1)}, 1.0 - (xz.y + ${cy.toFixed(1)}) / ${H.toFixed(1)}); }
   float dens(vec3 p, float c, vec2 hb){ float h = (p.y - hb.x) / max(hb.y - hb.x, 40.0); if (h <= 0.0 || h >= 1.0) return 0.0;
-    float nb = texture(nT, vec3(p.xz / 16000.0, 0.37 + time * 0.0015)).r;   // tops heap up unevenly: some parts reach the balloon's top, some stay lower
-    float ht = h / mix(0.45, 1.0, smoothstep(0.3, 0.7, nb) * (0.5 + 0.5 * c)); if (ht >= 1.0) return 0.0;
-    float prof = smoothstep(0.0, 0.1, h) * smoothstep(1.0, 0.55, ht);
+    // tops heap up unevenly at two sizes (mounds a few km across, lumps under a km), so the layer has hills and hollows on top;
+    // only the densest parts reach the measured top
+    float nb = 0.65 * texture(nT, vec3(p.xz / 16000.0, 0.37 + time * 0.0015)).r + 0.35 * texture(nT, vec3(vec2(0.8 * p.x - 0.6 * p.z, 0.6 * p.x + 0.8 * p.z) / 4200.0, 0.71 + time * 0.003)).r;
+    float ht = h / mix(0.22, 1.0, smoothstep(0.28, 0.72, nb) * (0.35 + 0.65 * c)); if (ht >= 1.0) return 0.0;
+    float prof = smoothstep(0.0, 0.08, h) * smoothstep(1.0, 0.6, ht);
     vec3 q = p / vec3(10500.0, 2600.0, 10500.0), q2 = vec3(0.8 * p.x + 0.6 * p.z, p.y * 1.9, -0.6 * p.x + 0.8 * p.z) / 3300.0;   // turned, so no tile lines up
     float n = 0.55 * texture(nT, q + vec3(0.0, time * 0.004, 0.0)).r + 0.33 * texture(nT, q2 + vec3(time * 0.009, 0.0, -time * 0.006)).r + 0.12 * texture(nT, q2 * 3.7 + vec3(0.31, time * 0.015, 0.77)).r;
-    float d = c * prof; return clamp((d - n * 0.5) / (1.0 - n * 0.5), 0.0, 1.0); }
+    float er = mix(0.35, 0.7, ht);   // eaten away more toward the top, so tops are lumpy and bases flatter
+    float d = c * prof; return clamp((d - n * er) / (1.0 - n * er), 0.0, 1.0); }
   float densAt(vec3 p){ vec2 u = (p.xz - box.xy) / box.zw; return dens(p, texture2D(cT, u).r, texture2D(hbT, u).rg * 9000.0); }
   void main(){ vec3 ro = cameraPosition, rd = normalize(vW - ro);
     { vec3 fw = max(fwidth(vW) * 6.0, vec3(1.0)), lo = vW - bmin, hi = bmax - vW; bvec3 on = lessThan(min(lo, hi), fw); if (int(on.x) + int(on.y) + int(on.z) >= 2) discard; }   // the box's own edges, seen edge-on
     vec3 ia = 1.0 / rd, t0 = (bmin - ro) * ia, t1 = (bmax - ro) * ia, tmn = min(t0, t1), tmx = max(t0, t1);
     float tn = max(max(max(tmn.x, tmn.y), tmn.z), 0.0), tf = min(min(tmx.x, tmx.y), tmx.z); tf = min(tf, length(vW - ro)); if (!(tf > tn + 1.0)) discard;
     { vec3 pe = ro + rd * (tn + 1.0); if (texture2D(mT, muOf(pe.xz)).r > 0.5 && pe.y < hAt(pe.xz)) discard; }   // the ray meets a hill or the county's side first
-    float dt = max((tf - tn) / ${STEPS}.0, 25.0), jit = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453);
+    // long steps through empty air; once a step lands in cloud, the cloud's surface is found between it and the last step and the
+    // march goes on in short steps (a twentieth of the cloud layer's depth), so thin layers seen edge-on are still sampled finely
+    float jit = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453);
+    float dtc = max((tf - tn) / ${STEPS}.0, 25.0), dtf = clamp((bmax.y - bmin.y) / 20.0, 15.0, dtc), dt = dtc, t = tn + jit * dtc; int miss = 0;
     float T = 1.0; vec3 col = vec3(0.0); float sunUp = smoothstep(-0.05, 0.1, dir.y);
-    for (int i = 0; i < ${STEPS}; i++){ float t = tn + (float(i) + jit) * dt; if (t > tf) break; vec3 p = ro + rd * t;
+    for (int i = 0; i < ${STEPS * 3}; i++){ float ts = t; t += dt; if (ts > tf) break; vec3 p = ro + rd * ts;
       if (p.y < hAt(p.xz)) break;
-      vec2 u = (p.xz - box.xy) / box.zw; float c = texture2D(cT, u).r; if (c < 0.02) continue;
+      vec2 u = (p.xz - box.xy) / box.zw; float c = texture2D(cT, u).r; if (c < 0.02) { if (dt < dtc && ++miss > 8) dt = dtc; continue; }
       // inside the county and 400 m from its edge, so no cloud hangs in front of the county's sides
       vec2 mu = muOf(p.xz); if (any(lessThan(mu, vec2(0.003))) || any(greaterThan(mu, vec2(0.997)))) continue; vec2 e = vec2(${(400 / W).toFixed(6)}, ${(400 / H).toFixed(6)});
       float m = 0.2 * (texture2D(mT, mu).r + texture2D(mT, mu + vec2(e.x, 0.0)).r + texture2D(mT, mu - vec2(e.x, 0.0)).r + texture2D(mT, mu + vec2(0.0, e.y)).r + texture2D(mT, mu - vec2(0.0, e.y)).r); if (m < 0.97) continue;
-      vec2 hb = texture2D(hbT, u).rg * 9000.0; float d = dens(p, c, hb); if (d < 0.004) continue;
-      if (T > 0.999) {   // the cloud's surface: found between this step and the last, so it doesn't show the steps as rings
-        float a0 = t - dt, a1 = t; for (int k = 0; k < 5; k++) { float am = 0.5 * (a0 + a1); if (densAt(ro + rd * am) > 0.004) a1 = am; else a0 = am; }
-        p = ro + rd * a1; u = (p.xz - box.xy) / box.zw; c = texture2D(cT, u).r; hb = texture2D(hbT, u).rg * 9000.0; d = max(dens(p, c, hb), 0.004); }
+      vec2 hb = texture2D(hbT, u).rg * 9000.0; float d = dens(p, c, hb); if (d < 0.004) { if (dt < dtc && ++miss > 8) dt = dtc; continue; }
+      miss = 0;
+      if (dt > dtf) {   // a long step landed in cloud: find the surface between it and the last step (no rings), then go on in short steps
+        float a0 = ts - dt, a1 = ts; for (int k = 0; k < 6; k++) { float am = 0.5 * (a0 + a1); if (densAt(ro + rd * am) > 0.004) a1 = am; else a0 = am; }
+        p = ro + rd * a1; u = (p.xz - box.xy) / box.zw; c = texture2D(cT, u).r; hb = texture2D(hbT, u).rg * 9000.0; d = max(dens(p, c, hb), 0.004); dt = dtf; t = a1 + dtf; }
       float ld = 0.0; for (int j = 1; j <= ${LSTEPS}; j++) ld += densAt(p + dir * (140.0 * float(j * j)));
       float Tl = exp(-ld * 3.0), h = clamp((p.y - hb.x) / max(hb.y - hb.x, 40.0), 0.0, 1.0);
       float pw = 1.0 - exp(-d * 4.0);   // 'powder': thin cloud edges catch less of the light scattered inside
@@ -323,7 +330,7 @@ const rain = new THREE.LineSegments(rgeo, new THREE.ShaderMaterial({ uniforms: r
   vertexShader: `${HGL} uniform sampler2D rT; uniform vec4 box; uniform float base, time, len; uniform vec2 wind; attribute vec4 seed; varying float vA; varying vec2 vMu;
   void main(){ vec2 xz = vec2(-${cx.toFixed(1)} + seed.x * ${W.toFixed(1)}, -${cy.toFixed(1)} + seed.y * ${H.toFixed(1)}); float r = texture2D(rT, (xz - box.xy) / box.zw).r;
     vA = step(seed.w, r * 1.6) * step(0.02, r); vMu = vec2(seed.x, 1.0 - seed.y);
-    float g = hAt(xz), f = fract(seed.z + time * (9.0 / max(base - g, 50.0)));
+    float g = hAt(xz), f = fract(seed.z + time / max(base - g, 50.0));   // time = metres fallen so far (see the loop below)
     vec3 p = vec3(xz.x, mix(base, g, f), xz.y); p.xz -= wind * (1.0 - f) * (base - g) * 0.15; p += vec3(wind.x * 0.15, 1.0, wind.y * 0.15) * len * position.y;   // the streak hangs down (y is up)
     p.y = max(p.y, g);   // both ends of a streak are kept or dropped together, so none is pulled across the screen
     if (vA < 0.5) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; } gl_Position = projectionMatrix * viewMatrix * vec4(p, 1.0); }`,
@@ -388,9 +395,12 @@ function mountTrack(slot) { slotEl = document.createElement('div'); slotEl.id = 
   drawTrack(); }
 
 // rain moves; everything else only when something changes
-let lastF = 0; (function loop(t) { requestAnimationFrame(loop); if (!active) return;
+let lastF = 0, lastR = 0; (function loop(t) { requestAnimationFrame(loop); if (!active) return;
   if (clouds.visible && cover > .002) { cloudU.time.value = t / 1000; cc.kick(1); }
-  if (rain.visible && rainAny) { rainU.time.value = t / 1000; rainU.len.value = Math.min(900, Math.max(15, camera.position.distanceTo(controls.target) * .012)); cc.kick(1); }
+  // the drops fall about three streak lengths a second at any zoom: at the real 9 m/s a streak seen from across the county would
+  // take minutes to move its own length and look frozen
+  if (rain.visible && rainAny) { const len = Math.min(900, Math.max(15, camera.position.distanceTo(controls.target) * .012)); rainU.len.value = len;
+    rainU.time.value = (rainU.time.value + Math.min(.1, (t - (lastR || t)) / 1000) * len * 3) % 1e7; lastR = t; cc.kick(1); } else lastR = 0;
   if (t - lastF > 3e4) { lastF = t; if (Math.abs(Date.now() - T) < 9e5) { const was = T; T = Date.now(); if (Math.abs(T - was) > 3e4) apply(); } } })(0);
 
 // newest pictures every 10 minutes while the tab is open

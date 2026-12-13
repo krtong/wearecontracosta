@@ -42,6 +42,9 @@ export async function setupTiles({ THREE, model, camera, renderer, maskT, shadeT
   const SKIRT = true; // the tiles are the whole top surface: skirts hide cracks between levels
   const cache = new Map(); // key -> { mesh, state: 'loading'|'ready'|'failed', used }
   let drawE = [], frame = 0, active = false, inflight = 0, fresh = 0, gen = 0, stale = 0;
+  // fadeNext (ms): the next full repaint fades in over the old pictures instead of switching at once (the History rewind's ending:
+  // the tribe borders fade in with their names, Kevin 2026-12-13). The old tiles are drawn on top, thinning out, then thrown away
+  let fadeNext = 0, outgoing = [];
   const MAXQ = lite ? 4 : 16, SHARP = 1.0, KEEP = lite ? 180 : 1400; // phones: about 60 MB of tile pictures at most // phones: fewer parallel loads and a smaller cache, same sharpness
   const queue = [], PR = Math.min(devicePixelRatio, 2);
 
@@ -113,6 +116,8 @@ export async function setupTiles({ THREE, model, camera, renderer, maskT, shadeT
     const mesh = new THREE.Mesh(g, makeMat(tex)); mesh.visible = false;  mesh.matrixAutoUpdate = false; group.add(mesh); return mesh;
   };
 
+  const fadeOld = (m, ms) => { const t = m.material; t.transparent = true; t.depthWrite = false; t.polygonOffset = true; t.polygonOffsetFactor = -1; t.polygonOffsetUnits = -4; t.needsUpdate = true;
+    outgoing.push({ m, t0: performance.now(), ms }); };
   const kill = m => { m.visible = false; group.remove(m); m.geometry.dispose(); m.material.map.dispose(); m.material.dispose(); };
   const load = (key, pre = false) => {
     if (cache.has(key)) return; cache.set(key, { state: 'queued', used: frame, pre }); queue.push(key);
@@ -170,12 +175,14 @@ export async function setupTiles({ THREE, model, camera, renderer, maskT, shadeT
     pm.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse); frustum.setFromProjectionMatrix(pm);
     let draw = [], ok; drawE = []; ok = visit(0, 0, 0, draw); viewOk = ok && draw.length > 0;
     if (gen && !drawE.some(c => c.gen !== gen && !(c.next && c.next.gen === gen))) { let sw = false; stale = 0;
-      for (const c of cache.values()) if (c.next && c.next.gen === gen) { kill(c.mesh); c.mesh = c.next.mesh; c.gen = gen; c.next = null; sw = true; }
-      if (sw) { draw = drawE.map(c => c.mesh); fresh++; } }
-    else if (stale && performance.now() - stale > 200) { let sw = false; // still changing (dial being dragged): each tile shows its newest picture as soon as it has one
-      for (const c of drawE) if (c.next && c.next.gen > c.gen) { kill(c.mesh); c.mesh = c.next.mesh; c.gen = c.next.gen; c.next = null; sw = true; }
+      for (const c of cache.values()) if (c.next && c.next.gen === gen) { if (fadeNext && c.mesh.visible) fadeOld(c.mesh, fadeNext); else kill(c.mesh); /* only tiles on screen fade out */ c.mesh = c.next.mesh; c.gen = gen; c.next = null; sw = true; }
+      if (sw) { draw = drawE.map(c => c.mesh); fresh++; fadeNext = 0; } }
+    else if (stale && performance.now() - stale > (fadeNext ? 4000 : 200)) { let sw = false; /* a fading repaint waits for the whole view (up to 4 s) */ // still changing (dial being dragged): each tile shows its newest picture as soon as it has one
+      for (const c of drawE) if (c.next && c.next.gen > c.gen) { if (fadeNext && c.mesh.visible) fadeOld(c.mesh, fadeNext); else kill(c.mesh); /* only tiles on screen fade out */ c.mesh = c.next.mesh; c.gen = c.next.gen; c.next = null; sw = true; }
       if (sw) { draw = drawE.map(c => c.mesh); fresh++; } }
     for (const m of shown) m.visible = false; for (const m of draw) m.visible = true; shown = draw;
+    if (outgoing.length) { const now = performance.now(); outgoing = outgoing.filter(o => { const u = (now - o.t0) / o.ms; if (u >= 1) { kill(o.m); return false; }
+      o.m.visible = true; o.m.material.opacity = 1 - u * u * (3 - 2 * u); return true; }); if (outgoing.length) fresh++; }
     pump();
     if (cache.size > KEEP) for (const [key, c] of cache) if (frame - c.used > 120 && c.state !== 'loading') {
       if (c.mesh) kill(c.mesh); if (c.next) kill(c.next.mesh);
@@ -189,5 +196,5 @@ export async function setupTiles({ THREE, model, camera, renderer, maskT, shadeT
   // another era's preparation, or out of view when the dial moved). Kept, they showed the wrong map for a moment when they came
   // back into view (Kevin 2026-12-12: a 1900s map before the ancient one); without them the coarser, current tile is drawn
   const prune = () => { for (const [key, c] of cache) { if (c.state === 'loading' || c.gen === gen || (c.next && c.next.gen === gen)) continue; if (c.mesh) kill(c.mesh); if (c.next) kill(c.next.mesh); cache.delete(key); } };
-  return { prune, refresh: () => { gen++; if (!stale) stale = performance.now(); }, drop: () => { for (const c of cache.values()) { if (c.mesh) kill(c.mesh); if (c.next) kill(c.next.mesh); } cache.clear(); queue.length = 0; }, warm, group, label: man.imagery, texel: S0 / 2 ** LMAX / (man.px || 256), ready: () => active && viewOk, busy: () => active && (inflight > 0 || queue.length > 0 || fresh > 0), prog: () => { let n = 0, r = 0; for (const c of cache.values()) if (c.used === frame) { n++; if (c.state === 'ready' || c.state === 'failed') r++; } return n ? r / n : 0; }, /* share of the tiles the view needs that are built (loading bar) */ setActive: v => { active = v; group.visible = v; if (!v) for (const m of shown) m.visible = false; }, update };
+  return { prune, refresh: ms => { gen++; if (!stale) stale = performance.now(); fadeNext = ms > 0 ? ms : 0; }, drop: () => { for (const c of cache.values()) { if (c.mesh) kill(c.mesh); if (c.next) kill(c.next.mesh); } cache.clear(); queue.length = 0; }, warm, group, label: man.imagery, texel: S0 / 2 ** LMAX / (man.px || 256), ready: () => active && viewOk, busy: () => active && (inflight > 0 || queue.length > 0 || fresh > 0), prog: () => { let n = 0, r = 0; for (const c of cache.values()) if (c.used === frame) { n++; if (c.state === 'ready' || c.state === 'failed') r++; } return n ? r / n : 0; }, /* share of the tiles the view needs that are built (loading bar) */ setActive: v => { active = v; group.visible = v; if (!v) for (const m of shown) m.visible = false; }, update };
 }

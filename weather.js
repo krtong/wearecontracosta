@@ -127,11 +127,11 @@ function orientMoon(toUs, north, lon, lat) { const L = lon * D2R, B = lat * D2R;
 // clouds are in front. Brightness sets each point's size and strength (planets by astronomy-engine's magnitudes). Stars come out
 // through twilight as the sun sinks (brightest first), a bright moon hides the faintest, and cloud cover dims them.
 const starsBuf = await fetch('stars.bin').then(r => r.ok ? r.arrayBuffer() : null).catch(() => null);
-const starU = { rot: { value: new THREE.Matrix3() }, D: { value: 1e6 }, lim: { value: 6.5 }, k: { value: 0 }, px: { value: Math.min(2, devicePixelRatio || 1) } };
+const starU = { rot: { value: new THREE.Matrix3() }, D: { value: 1e6 }, lim: { value: 6.5 }, k: { value: 0 }, px: { value: Math.min(2, devicePixelRatio || 1) }, hb: { value: 1 } };
 // Kevin 2026-12-13: stars also show below the horizon line (fading out toward straight down), so looking down at the county still shows them around it
-const starVS = `attribute float mag; attribute vec3 col; uniform mat3 rot; uniform float D, lim, k, px; varying vec3 vC; varying float vA;
+const starVS = `attribute float mag; attribute vec3 col; uniform mat3 rot; uniform float D, lim, k, px, hb; varying vec3 vC; varying float vA;
   void main(){ vec3 d = normalize(rot * position); vec4 w = vec4(cameraPosition + d * D, 1.0); gl_Position = projectionMatrix * viewMatrix * w;
-    float m = mag; vA = k * smoothstep(lim + 0.4, lim - 0.6, m) * (d.y > 0.0 ? mix(0.6, 1.0, smoothstep(0.0, 0.05, d.y)) : 0.6 * (1.0 - smoothstep(0.0, 0.8, -d.y))) * clamp(pow(10.0, -0.4 * (m - 2.5)), 0.42, 1.0);
+    float m = mag; vA = k * smoothstep(lim + 0.4, lim - 0.6, m) * (d.y > 0.0 ? mix(0.6, 1.0, smoothstep(0.0, 0.05, d.y)) : 0.6 * (1.0 - smoothstep(0.0, 0.8, -d.y))) * clamp(pow(10.0, -0.4 * (m - 2.5)), 0.42, 1.0); vA = min(1.0, vA * hb); /* hb: brighter, never bigger (Kevin 2026-12-13: bigger points looked blurry) */
     gl_PointSize = px * (1.8 + 1.1 * pow(max(0.0, 4.6 - m), 0.85)); vC = col; if (vA < 0.01) gl_Position = vec4(2.0, 2.0, 2.0, 1.0); }`;
 const starFS = `varying vec3 vC; varying float vA; void main(){ vec2 q = gl_PointCoord * 2.0 - 1.0; float r = dot(q, q); if (r > 1.0) discard;
   gl_FragColor = vec4(mix(vec3(1.0), vC, 0.55), vA * exp(-r * 2.6)); }`;
@@ -620,7 +620,7 @@ function tileLook(g, a, force) { if (!g) return; const on = force || a < 1; /* w
     if (t.transparent !== on) { t.transparent = on; t.needsUpdate = true; }
     t.opacity = a; t.depthWrite = !on; t.polygonOffset = on; t.polygonOffsetFactor = -1; t.polygonOffsetUnits = -4; } }
 function rwOverlay() { const ov0 = cc.override, base = cc.zoomNow ? cc.zoomNow() : null, x = { z: null, at: 0, a: 0, left: false };
-  document.body.classList.add('ccrw');
+  document.body.classList.add('ccrw'); window.ccRwNoTribes = true; dispatchEvent(new CustomEvent('ccrwtribes', { detail: 0 })); /* hist_ground.js: no tribe borders while it runs */
   cc.override = z => { if (z && base && z !== base) { x.z = z; x.at = performance.now(); if (z.group) z.group.visible = false; return; }
     if (x.z) { x.z.setActive(false); x.z = null; } x.left = true; ov0(z); };
   x.set = u => { window.ccRwYear = RW_Y0 - (RW_Y0 - RW_Y1) * sm(.04, .86, u);
@@ -630,7 +630,8 @@ function rwOverlay() { const ov0 = cc.override, base = cc.zoomNow ? cc.zoomNow()
     // move to the whole county, and the History map stays hidden until the circles start
     if (base && base.update && base !== x.z) base.update(); if (x.z && x.z.group) x.z.group.visible = u >= .3;
     if (x.z) { x.z.update(); x.a = sm(.3, 1, u); wx.rwOn.value = 1; wx.rwR.value = RW_RMAX * Math.pow(1 - x.a, 1.4); tileLook(base && base.group, 1 - sm(.45, 1, u), true); /* Kevin 2026-12-13: the circles fade out while they shrink */ } nightFade = 1 - x.a; };
-  x.show = () => { const b = document.body; b.classList.add('ccrwin'); window.ccRwYear = undefined; cc.kick(3); /* labels, pins and town lines come back, fading in (Kevin 2026-12-13: not blinking in) */
+  x.show = () => { const b = document.body; b.classList.add('ccrwin'); window.ccRwYear = undefined; cc.kick(3);
+    window.ccRwNoTribes = false; dispatchEvent(new CustomEvent('ccrwtribes', { detail: 1800 })); /* Kevin 2026-12-13: the tribe borders come with the tribe names, fading in alongside them */ /* labels, pins and town lines come back, fading in (Kevin 2026-12-13: not blinking in) */
     requestAnimationFrame(() => requestAnimationFrame(() => { b.classList.remove('ccrw'); setTimeout(() => b.classList.remove('ccrwin'), 2200); })); };
   x.end = hold => { if (x.z && x.z.group) x.z.group.visible = true; cc.override = ov0; nightFade = 1; wx.rwOn.value = 0; tileLook(base && base.group, 1); if (!hold) x.show();
     if (x.z && !x.left) ov0(x.z); x.z = null; cc.kick(3); };
@@ -651,34 +652,37 @@ function rewind() { if (LIGHT || active || rw || !sk) return; rw = true; const T
   let N0 = 0; while (N0 < NS && sunAltQ(T0 - (N0 + .5) * STP) < 2) N0++; rwNightMs = N0 * STP;
   for (let i = 1; i <= NS; i++) { const al = sunAltQ(T0 - (i - .5) * STP); W[i] = W[i - 1] + (i <= N0 ? 1 : al > 6 ? 1 : al < 2 ? 0 : (al - 2) / 4); /* only the sun well up counts, so each jump joins two similar low-sun lights */ }
   const back = u => { const w = W[NS] * (1 - Math.cos(Math.PI * u)) / 2; /* ease in and out: peak pace = pi/2 * days / 16 s = about 2.4 days a second */ let lo = 0, hi = NS; while (hi - lo > 1) { const m = (lo + hi) >> 1; if (W[m] < w) lo = m; else hi = m; } const f = W[hi] > W[lo] ? (w - W[lo]) / (W[hi] - W[lo]) : 0; return Math.min(span, (lo + f) * STP); }, sd = spinDir(); if (trails) trails.visible = true;
-  const ov = rwOverlay(); let el = 0, lastP = performance.now();
+  const ov = rwOverlay(); let el = 0, lastP = performance.now(), k0 = null, l0 = null;
   const step = () => { if (active) { ov.end(); return; } /* Weather opened mid-rewind: its enter() already cleared rw and applied the real weather */
     const nowP = performance.now(); el += Math.min(nowP - lastP, 50); lastP = nowP; const u = Math.min(1, el / RW_MS); /* the clock counts drawn frames (at most 50 ms each), so a slow first frame after the click can't skip the start */
     if (ov.left) { ov.end(); if (trails) trails.visible = false; rw = false; fadeOut(() => { T = Date.now(); }); return; } /* left History mid-rewind */
     { const du = Math.min(u, .01), rate = du > 0 ? (back(u) - back(u - du)) / 864e5 / (du * RW_MS / 1000) : 0; rwSoft = .7 * sm(.8, 2.2, rate); }
     T = T0 - back(u); apply(); ov.set(u);
+    // Kevin 2026-12-13: the stars stay out the whole way and streak as the sky spins back (day or night, same strength, so nothing flickers)
+    if (k0 === null) { k0 = starU.k.value; l0 = starU.lim.value; } { const e = sm(0, .08, u); starU.k.value = k0 + (.9 - k0) * e; starU.lim.value = l0 + (5.5 - l0) * e; if (stars) stars.visible = planets.visible = starU.k.value > 0; }
     // the trail: the sky crossed in the last 1/12 s of the animation (at most 2 hours of turn)
     const tr = Math.min(2 * 36e5, back(u) - back(Math.max(0, u - 1 / (12 * RW_MS / 1000)))); trailU.spin.value = sd * SIDEREAL * tr;
     if (u < 1) return requestAnimationFrame(step);
     if (trails) trails.visible = false; ov.end(true);
-    rw = false; fadeOut(() => { T = Date.now(); ov.show(); histStars(true); }); };
+    rw = false; fadeOut(() => { T = Date.now(); ov.show(); histStars(true, true); }, true); }; /* the streaks have shrunk back to points as it slowed; those stars stay and brighten */
   requestAnimationFrame(step); }
 // from any tab (Kevin 2026-12-13): from Weather it starts once Weather has handed back (news.js runs leave() after this capture handler)
 document.addEventListener('click', e => { const b = e.target.closest && e.target.closest('#mode button[data-m="hist"]'); if (b && !b.classList.contains('on')) { if (active) setTimeout(rewind, 0); else rewind(); setTimeout(() => { if (!rw && !hs) histStars(true); }, 60); } }, true);
 document.addEventListener('click', e => { const b = e.target.closest && e.target.closest('#mode button'); if (b && b.dataset.m !== 'hist') histStars(false); }, true);
 // Kevin 2026-12-13: the History map has the night sky's stars over it, bright, at their real places for now (after the rewind, fading in
 // with the labels). Only the stars and planets: the map keeps its usual light and the background stays as it is
-let hs = null; const PX0 = starU.px.value;
-function histStars(on) { if (hs && hs.raf) cancelAnimationFrame(hs.raf);
-  if (!on) { if (hs) { hs = null; starU.px.value = PX0; if (!active && !rw && !gl) sky.visible = false; } return; }
-  if (LIGHT || active || !stars) return; nightSky(Date.now(), -30, -30, 0, 0); sunBall.visible = moonBall.visible = false; if (trails) trails.visible = false;
-  sky.visible = true; stars.visible = planets.visible = true; starU.lim.value = 6.5; starU.px.value = PX0 * 1.7; hs = {};
-  const t0 = performance.now(), step = () => { if (!hs) return; const u = Math.min(1, (performance.now() - t0) / 1800); starU.k.value = u; cc.kick(1); if (u < 1) hs.raf = requestAnimationFrame(step); }; step(); }
+let hs = null;
+function histStars(on, cont) { if (hs && hs.raf) cancelAnimationFrame(hs.raf);
+  if (!on) { if (hs) { hs = null; starU.hb.value = 1; if (!active && !rw && !gl) sky.visible = false; } return; }
+  if (LIGHT || active || !stars) return; const k0 = cont ? starU.k.value : 0, l0 = cont ? starU.lim.value : 6.5, h0 = starU.hb.value; /* cont: straight on from the rewind's last sky, no jump */
+  if (!cont) nightSky(Date.now(), -30, -30, 0, 0); sunBall.visible = moonBall.visible = false; if (trails) trails.visible = false;
+  sky.visible = true; stars.visible = planets.visible = true; hs = {};
+  const t0 = performance.now(), step = () => { if (!hs) return; const u = Math.min(1, (performance.now() - t0) / 1800); starU.k.value = k0 + (1 - k0) * u; starU.lim.value = l0 + (6.5 - l0) * u; starU.hb.value = h0 + (1.8 - h0) * u; cc.kick(1); if (u < 1) hs.raf = requestAnimationFrame(step); }; step(); }
 
 // ---- leaving Weather (Kevin 2026-12-12): the light eases back to the map's usual light, the clouds and rain thin away and the sun,
 // moon and stars fade, over about a second and a half, instead of switching off at once
 let fading = null;
-function fadeOut(done) { if (fading) fading.stop(); if (ramp) ramp.stop(true); /* leaving mid-opening: carry on from what's on screen */ const t0 = performance.now(), MS = 2000, C0 = (c) => c.clone(), a0 = sunAltOv !== null ? sunAltOv : sk && sunBall.visible ? sk.sAlt : null, w0 = wx.on.value, o0 = cloudU.op.value, m0 = moonU.fa.value;
+function fadeOut(done, keepStars) { if (fading) fading.stop(); if (ramp) ramp.stop(true); /* leaving mid-opening: carry on from what's on screen */ const t0 = performance.now(), MS = 2000, C0 = (c) => c.clone(), a0 = sunAltOv !== null ? sunAltOv : sk && sunBall.visible ? sk.sAlt : null, w0 = wx.on.value, o0 = cloudU.op.value, m0 = moonU.fa.value;
   const s = { hI: lights.hemi.intensity, hC: C0(lights.hemi.color), hG: C0(lights.hemi.groundColor), sI: lights.sun.intensity, sC: C0(lights.sun.color), sP: lights.sun.position.clone(),
     fI: lights.fill.intensity, wK: wallU.wxK.value, wC: wallU.wxC.value.clone(), k: starU.k.value };
   let alive = true; const stop = () => { alive = false; fading = null; }; fading = { stop };
@@ -686,9 +690,9 @@ function fadeOut(done) { if (fading) fading.stop(); if (ramp) ramp.stop(true); /
     lights.hemi.intensity = s.hI + (keep.hemiI - s.hI) * e; lights.hemi.color.copy(s.hC).lerp(keep.hemiC, e); lights.hemi.groundColor.copy(s.hG).lerp(keep.hemiG, e);
     lights.sun.intensity = s.sI + (keep.sunI - s.sI) * e; lights.sun.color.copy(s.sC).lerp(keep.sunC, e); lights.sun.position.copy(s.sP).lerp(keep.sunP, e);
     lights.fill.intensity = s.fI + (keep.fillI - s.fI) * e; wallU.wxK.value = s.wK + (1 - s.wK) * e; wallU.wxC.value.copy(s.wC).lerp(new THREE.Vector3(1, 1, 1), e);
-    wx.on.value = w0 * f; cloudU.op.value = rainU.op.value = o0 * f; starU.k.value = s.k * f; moonU.fa.value = m0 * f; if (a0 !== null) sunAltOv = a0 + (-1.2 - a0) * u * u; else sunBall.material.opacity = f; cc.kick(2); /* the sun sets, faster and faster */
+    wx.on.value = w0 * f; cloudU.op.value = rainU.op.value = o0 * f; if (!keepStars) starU.k.value = s.k * f; moonU.fa.value = m0 * f; if (a0 !== null) sunAltOv = a0 + (-1.2 - a0) * u * u; else sunBall.material.opacity = f; cc.kick(2); /* the sun sets, faster and faster */
     if (u < 1) return requestAnimationFrame(step);
-    stop(); sunAltOv = null; for (const o of [sky, clouds, rain]) o.visible = false; unfade(); wx.on.value = 0; restore(); cc.kick(3); if (done) done(); };
+    stop(); sunAltOv = null; for (const o of keepStars ? [clouds, rain] : [sky, clouds, rain]) o.visible = false; unfade(); wx.on.value = 0; restore(); cc.kick(3); if (done) done(); };
   requestAnimationFrame(step); }
 // opening Weather (Kevin 2026-12-13: don't snap): the light eases from the map's usual light to this moment's over 2 s, clouds and
 // stars come up and the sun rises from behind the invisible horizon to where it really is. apply() re-reads its targets (ramp.cap)

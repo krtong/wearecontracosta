@@ -613,7 +613,7 @@ document.addEventListener('click', e => { const b = e.target.closest && e.target
 // ---- leaving Weather (Kevin 2026-12-12): the light eases back to the map's usual light, the clouds and rain thin away and the sun,
 // moon and stars fade, over about a second and a half, instead of switching off at once
 let fading = null;
-function fadeOut(done) { if (fading) fading.stop(); if (ramp) ramp.stop(); const t0 = performance.now(), MS = 2000, C0 = (c) => c.clone(), a0 = sk && sunBall.visible ? sk.sAlt : null;
+function fadeOut(done) { if (fading) fading.stop(); if (ramp) ramp.stop(true); /* leaving mid-opening: carry on from what's on screen */ const t0 = performance.now(), MS = 2000, C0 = (c) => c.clone(), a0 = sunAltOv !== null ? sunAltOv : sk && sunBall.visible ? sk.sAlt : null, w0 = wx.on.value, o0 = cloudU.op.value, m0 = moonU.fa.value;
   const s = { hI: lights.hemi.intensity, hC: C0(lights.hemi.color), hG: C0(lights.hemi.groundColor), sI: lights.sun.intensity, sC: C0(lights.sun.color), sP: lights.sun.position.clone(),
     fI: lights.fill.intensity, wK: wallU.wxK.value, wC: wallU.wxC.value.clone(), k: starU.k.value };
   let alive = true; const stop = () => { alive = false; fading = null; }; fading = { stop };
@@ -621,7 +621,7 @@ function fadeOut(done) { if (fading) fading.stop(); if (ramp) ramp.stop(); const
     lights.hemi.intensity = s.hI + (keep.hemiI - s.hI) * e; lights.hemi.color.copy(s.hC).lerp(keep.hemiC, e); lights.hemi.groundColor.copy(s.hG).lerp(keep.hemiG, e);
     lights.sun.intensity = s.sI + (keep.sunI - s.sI) * e; lights.sun.color.copy(s.sC).lerp(keep.sunC, e); lights.sun.position.copy(s.sP).lerp(keep.sunP, e);
     lights.fill.intensity = s.fI + (keep.fillI - s.fI) * e; wallU.wxK.value = s.wK + (1 - s.wK) * e; wallU.wxC.value.copy(s.wC).lerp(new THREE.Vector3(1, 1, 1), e);
-    wx.on.value = f; cloudU.op.value = f; rainU.op.value = f; starU.k.value = s.k * f; moonU.fa.value = f; if (a0 !== null) sunAltOv = a0 + (-1.2 - a0) * u * u; else sunBall.material.opacity = f; cc.kick(2); /* the sun sets, faster and faster */
+    wx.on.value = w0 * f; cloudU.op.value = rainU.op.value = o0 * f; starU.k.value = s.k * f; moonU.fa.value = m0 * f; if (a0 !== null) sunAltOv = a0 + (-1.2 - a0) * u * u; else sunBall.material.opacity = f; cc.kick(2); /* the sun sets, faster and faster */
     if (u < 1) return requestAnimationFrame(step);
     stop(); sunAltOv = null; for (const o of [sky, clouds, rain]) o.visible = false; unfade(); wx.on.value = 0; restore(); cc.kick(3); if (done) done(); };
   requestAnimationFrame(step); }
@@ -636,7 +636,7 @@ function fadeIn() { if (ramp) ramp.stop(); const t0 = performance.now(), MS = 20
     sunAltOv = sk && sk.sAlt > -1.2 ? -1.2 + (sk.sAlt + 1.2) * (1 - (1 - e) * (1 - e)) : null; };
   const cap = () => { tg.hI = lights.hemi.intensity; tg.hC = lights.hemi.color.clone(); tg.hG = lights.hemi.groundColor.clone(); tg.sI = lights.sun.intensity; tg.sC = lights.sun.color.clone();
     tg.sP = lights.sun.position.clone(); tg.wK = wallU.wxK.value; tg.wC = wallU.wxC.value.clone(); tg.k = starU.k.value; mix(); };
-  const stop = () => { if (!alive) return; alive = false; ramp = null; sunAltOv = null; wx.on.value = 1; cloudU.op.value = rainU.op.value = moonU.fa.value = 1; starU.k.value = tg.k; };
+  const stop = soft => { if (!alive) return; alive = false; ramp = null; if (soft) return; sunAltOv = null; wx.on.value = 1; cloudU.op.value = rainU.op.value = moonU.fa.value = 1; starU.k.value = tg.k; };
   ramp = { cap, stop }; cap();
   const step = () => { if (!alive) return; const u = Math.min(1, (performance.now() - t0) / MS); e = u * u * (3 - 2 * u); mix(); cc.kick(2);
     if (u < 1) return requestAnimationFrame(step); apply(); stop(); };

@@ -6,7 +6,7 @@ import json, os
 ROOT = os.path.dirname(os.path.abspath(__file__))
 EXT = ('.json', '.png', '.jpg', '.webp', '.js', '.bin')
 out = {}
-for d in ['', 'lite', 'tpk_naip', 'hist', 'bounds']:
+for d in ['', 'lite', 'tpk_naip', 'hist', 'bounds', 'lights']:
     for f in sorted(os.listdir(os.path.join(ROOT, d) if d else ROOT)):
         p = os.path.join(d, f) if d else f
         if f.endswith(EXT) and os.path.isfile(os.path.join(ROOT, p)) and f != 'sizes.json':

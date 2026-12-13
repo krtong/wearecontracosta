@@ -224,6 +224,13 @@ nightT.magFilter = nightT.minFilter = THREE.LinearFilter; nightT.needsUpdate = t
 let nightFade = 1; // the History rewind turns the lights down as today's map dissolves into the old one
 const BM = l => `https://gibs.earthdata.nasa.gov/wms/epsg4326/best/wms.cgi?SERVICE=WMS&REQUEST=GetMap&VERSION=1.3.0&LAYERS=${l}&CRS=EPSG:4326&BBOX=${bbox}&WIDTH=${PW}&HEIGHT=${PH}&FORMAT=image/png`;
 const nightVal = im => { const n = im.w * im.h, o = new Float32Array(n), d = im.d; for (let i = 0; i < n; i++) { const L = .3 * d[i * 4] + .59 * d[i * 4 + 1] + .11 * d[i * 4 + 2]; o[i] = Math.min(1, Math.max(0, (L - 40) / 215)) * 255; } return o; };
+// where the photo may glow at night (Kevin 2026-12-13): roads only, roofs cut out; 8 m (16 m on phones); lights/mask.py made it
+wx.sbox.value.set(-cx, -cy, W, H);
+async function getMask() { try { const bm = await createImageBitmap(await (await fetch(PHONE || cc.renderer.capabilities.maxTextureSize < 10000 ? 'lights/mask_16m.webp' : 'lights/mask_8m.webp')).blob());
+  const c = document.createElement('canvas'); c.width = bm.width; c.height = bm.height; const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(bm, 0, 0);
+  const d = g.getImageData(0, 0, c.width, c.height).data, a = new Uint8Array(c.width * c.height); for (let i = 0; i < a.length; i++) a[i] = d[i * 4];
+  const t = new THREE.DataTexture(a, c.width, c.height, THREE.RedFormat, THREE.UnsignedByteType); t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearMipmapLinearFilter;
+  t.generateMipmaps = true; t.anisotropy = 4; t.needsUpdate = true; wx.streets.value = t; } catch (e) { } }
 async function getNight() { for (const l of ['VIIRS_Black_Marble', 'VIIRS_CityLights_2012']) { try { const im = await pixelsOf(BM(l)); if (!im) continue;
   resample(im, nightVal, nightArr); nightT.needsUpdate = true; return; } catch (e) { } } }
 // sample a lat/lon picture (north-up, the request's box) at a texel's place, moved by dE/dN metres
@@ -566,7 +573,7 @@ setInterval(async () => { if (!active || refreshing || document.hidden) return; 
 let ready = null;
 // the downloads start as soon as this file loads (while the intro's other steps run); the intro then waits for them here
 const fetched = (() => { const end = Math.floor(Date.now() / STEP) * STEP, times = []; for (let t = end; t >= dayStart() - STEP; t -= STEP) times.push(t);
-  return Promise.all([getObs(), getFrames(times), getForecast(), getTemps(), getNight()]); })();
+  return Promise.all([getObs(), getFrames(times), getForecast(), getTemps(), getNight(), getMask()]); })();
 window.ccWxReady = () => ready || (ready = (async () => { prep(.02);
   await fetched; T = Date.now();
   // build everything once, hidden behind the coin, so the first click shows it at once

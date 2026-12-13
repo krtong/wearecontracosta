@@ -61,7 +61,7 @@ async function build() {
   const frame = (z, x, y) => { const S = S0 / 2 ** z; return { e0: X0 + x * S - meta.x0 - W / 2, n0: meta.y1 - (Y1 - y * S) - H / 2, S, k: 256 / S }; }; // tile corner in scene x/z
   const near = (pts, f, pad) => { let a = 1e9, b = -1e9, c = 1e9, d = -1e9; for (const [p, q] of pts) { if (p < a) a = p; if (p > b) b = p; if (q < c) c = q; if (q > d) d = q; }
     return !(b < f.e0 - pad || a > f.e0 + f.S + pad || d < f.n0 - pad || c > f.n0 + f.S + pad); };
-  const tribesOn = y0 => !!window.ccTribeLines && y0 >= -5000 && y0 <= 1811 && !(window.ccLayers && window.ccLayers.towns === false);
+  const tribesOn = y0 => !!window.ccTribeLines && !window.ccRwNoTribes && y0 >= -5000 && y0 <= 1811 && !(window.ccLayers && window.ccLayers.towns === false);
   // tribe borders (Milliken et al. 2009, from news.js), on with the Towns layer switch (Kevin 2026-12-10: plain line, no glow)
   const tribeMask = (z, x, y, y0) => { if (!tribesOn(y0)) return null; const f = frame(z, x, y), pad = 4 / f.k;
     mg.setTransform(1, 0, 0, 1, 0, 0); mg.clearRect(0, 0, 256, 256); mg.beginPath(); let any = false;
@@ -128,12 +128,14 @@ async function build() {
   // repaint only when what the ground shows changes: the era map, the ranchos granted by then, the tribe lines, today's tile.
   // At most one repaint round per 120 ms while the dial is dragged, and always one for where it stops
   const state = y0 => [y0 >= 2024 ? 'now' : (eraAt(y0) || {}).id, ranchosAt(y0).length, tribesOn(y0), y0 < 1940].join('|');
-  let rt = 0, rq = false, shown = null; const kick = () => { rt = performance.now(); rq = false; shown = state(Y); set.refresh(); };
+  let rt = 0, rq = false, shown = null; const kick = ms => { rt = performance.now(); rq = false; shown = state(Y); set.refresh(ms); };
   // leaving History (null) keeps the last year's tiles, so coming back needs no repaint; before History is first opened the
   // tiles are drawn for the year it opens at (news.js: 1700)
   const setYear = y => { if (y === null || y === undefined) { if (Y !== -1e5) return; y = 1700; } const v = +y; if (v === Y) return; Y = v; if (state(Y) === shown) return;
     const w = 120 - (performance.now() - rt); if (w <= 0) kick(); else if (!rq) { rq = true; setTimeout(kick, w); } };
   addEventListener('cclayers', () => { if (state(Y) !== shown) kick(); }); // the Towns switch turns the tribe borders on and off, the Ranchos switch the grants; other layer switches (and news.js announcing its layers) leave the ground as it is
+  // the History rewind (weather.js) has no tribe borders while it runs; at its end they fade in with the tribe names (Kevin 2026-12-13)
+  addEventListener('ccrwtribes', e => { if (state(Y) !== shown) kick(e.detail || 0); });
   addEventListener('ccranchos', () => { publish(); kick(); });
   shown = state(Y); setYear(window.ccHistYear); addEventListener('histyear', e => setYear(e.detail));
   // for the loading screen: one year at a time, at once (no dial throttle), and the years at which the ground changes

@@ -588,7 +588,7 @@ window.ccWxReady = () => ready || (ready = (async () => { prep(.02);
 // Kevin 2026-12-12 (v3): "like rewinding a clock really quickly". Time runs backward continuously, nights included: the real sun,
 // moon and stars wheel west to east, each night lit by that night's moon (phase and height), and the stars streak into trails.
 // The first day takes about a second, then faster and faster: six days in 3.6 s.
-const RW_MS = 8000, RW_DAYS = 6, RW_EXP = 2.6, SIDEREAL = 2 * Math.PI / 86164.1e3;
+const RW_MS = 16000, RW_DAYS = 12, RW_EXP = 2.4, /* Kevin 2026-12-13: more days and nights, slower, the shrinking later */ SIDEREAL = 2 * Math.PI / 86164.1e3;
 let spinSign = 0;   // which way the equatorial frame turns as time runs forward, worked out once from the ephemeris
 function spinDir() { if (spinSign) return spinSign; const d = new Date(), R0 = A.Rotation_EQJ_HOR(d, OBS), R1 = A.Rotation_EQJ_HOR(new Date(d.getTime() + 36e5), OBS), a = SIDEREAL * 36e5;
   const v = new A.Vector(1, 0, 0, d), want = A.RotateVector(R1, v), try_ = sg => A.RotateVector(R0, new A.Vector(Math.cos(sg * a), Math.sin(sg * a), 0, d));
@@ -612,7 +612,7 @@ function rwOverlay() { const ov0 = cc.override, base = cc.zoomNow ? cc.zoomNow()
   x.set = u => { window.ccRwYear = RW_Y0 - (RW_Y0 - RW_Y1) * sm(.04, .86, u);
     // Kevin 2026-12-13: today's map stays while the days start spinning back, then over the cycles it shrinks back into circles
     // around the town centres (tiles.js cRw*), so the old map comes up from the open country inwards; the centres go last
-    if (x.z) { x.z.update(); x.a = sm(.2, .92, u); wx.rwOn.value = 1; wx.rwR.value = RW_RMAX * Math.pow(1 - x.a, 1.4); tileLook(base && base.group, 1 - sm(.88, 1, u), true); } nightFade = 1 - x.a; };
+    if (x.z) { x.z.update(); x.a = sm(.42, .95, u); wx.rwOn.value = 1; wx.rwR.value = RW_RMAX * Math.pow(1 - x.a, 1.4); tileLook(base && base.group, 1 - sm(.94, 1, u), true); } nightFade = 1 - x.a; };
   x.show = () => { document.body.classList.remove('ccrw'); window.ccRwYear = undefined; cc.kick(3); }; /* labels, pins and town lines come back */
   x.end = hold => { cc.override = ov0; nightFade = 1; wx.rwOn.value = 0; tileLook(base && base.group, 1); if (!hold) x.show();
     if (x.z && !x.left) ov0(x.z); x.z = null; cc.kick(3); };

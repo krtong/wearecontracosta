@@ -591,7 +591,7 @@ window.ccWxReady = () => ready || (ready = (async () => { prep(.02);
 // Kevin 2026-12-12 (v3): "like rewinding a clock really quickly". Time runs backward continuously, nights included: the real sun,
 // moon and stars wheel west to east, each night lit by that night's moon (phase and height), and the stars streak into trails.
 // The first day takes about a second, then faster and faster: six days in 3.6 s.
-const RW_MS = 20000, RW_DAYS = 12, RW_EXP = 2.4, /* Kevin 2026-12-13: more days and nights, slower, the shrinking later and lasting to the last turn */ SIDEREAL = 2 * Math.PI / 86164.1e3;
+const RW_MS = 16000, RW_DAYS = 365, RW_EXP = 3.6, /* Kevin 2026-12-13: nights skipped (sunrise to sunset and straight back, rewind()); it should feel like going back thousands of years: the first days slowly, then faster and faster until the days blur, a year in 16 s */ SIDEREAL = 2 * Math.PI / 86164.1e3;
 let spinSign = 0;   // which way the equatorial frame turns as time runs forward, worked out once from the ephemeris
 function spinDir() { if (spinSign) return spinSign; const d = new Date(), R0 = A.Rotation_EQJ_HOR(d, OBS), R1 = A.Rotation_EQJ_HOR(new Date(d.getTime() + 36e5), OBS), a = SIDEREAL * 36e5;
   const v = new A.Vector(1, 0, 0, d), want = A.RotateVector(R1, v), try_ = sg => A.RotateVector(R0, new A.Vector(Math.cos(sg * a), Math.sin(sg * a), 0, d));
@@ -615,7 +615,7 @@ function rwOverlay() { const ov0 = cc.override, base = cc.zoomNow ? cc.zoomNow()
   x.set = u => { window.ccRwYear = RW_Y0 - (RW_Y0 - RW_Y1) * sm(.04, .86, u);
     // Kevin 2026-12-13: today's map stays while the days start spinning back, then over the cycles it shrinks back into circles
     // around the town centres (tiles.js cRw*), so the old map comes up from the open country inwards; the centres go last
-    if (x.z) { x.z.update(); x.a = sm(.4, 1, u); wx.rwOn.value = 1; wx.rwR.value = RW_RMAX * Math.pow(1 - x.a, 1.4); tileLook(base && base.group, 1 - sm(.5, 1, u), true); /* Kevin 2026-12-13: the circles fade out while they shrink */ } nightFade = 1 - x.a; };
+    if (x.z) { x.z.update(); x.a = sm(.3, 1, u); wx.rwOn.value = 1; wx.rwR.value = RW_RMAX * Math.pow(1 - x.a, 1.4); tileLook(base && base.group, 1 - sm(.45, 1, u), true); /* Kevin 2026-12-13: the circles fade out while they shrink */ } nightFade = 1 - x.a; };
   x.show = () => { const b = document.body; b.classList.add('ccrwin'); window.ccRwYear = undefined; cc.kick(3); /* labels, pins and town lines come back, fading in (Kevin 2026-12-13: not blinking in) */
     requestAnimationFrame(() => requestAnimationFrame(() => { b.classList.remove('ccrw'); setTimeout(() => b.classList.remove('ccrwin'), 2200); })); };
   x.end = hold => { cc.override = ov0; nightFade = 1; wx.rwOn.value = 0; tileLook(base && base.group, 1); if (!hold) x.show();
@@ -623,10 +623,18 @@ function rwOverlay() { const ov0 = cc.override, base = cc.zoomNow ? cc.zoomNow()
   return x; }
 { const s = document.createElement('style'); s.textContent = 'body.ccrw #pins, body.ccrw #shapes, body.ccrw #era, body.ccrw #bounds { opacity: 0 !important; } body.ccrw:not(.ccrwin) #pins { visibility: hidden; } body.ccrwin #pins, body.ccrwin #shapes, body.ccrwin #era, body.ccrwin #bounds { transition: opacity 1.8s ease; }'; document.head.append(s); }
 
+// the sun's height, the quick way (low-precision solar formulas, a tenth of a degree or so): enough to tell day from night for a year's rewind
+function sunAltQ(ms) { const n = ms / 864e5 - 10957.5, g = (357.529 + .98560028 * n) * D2R, q = 280.459 + .98564736 * n, L = (q + 1.915 * Math.sin(g) + .02 * Math.sin(2 * g)) * D2R, e = (23.439 - 3.6e-7 * n) * D2R;
+  const ra = Math.atan2(Math.cos(e) * Math.sin(L), Math.cos(L)), dec = Math.asin(Math.sin(e) * Math.sin(L)), gmst = (18.697374558 + 24.06570982441908 * n) * 15, H = (gmst + LON) * D2R - ra, la = LAT * D2R;
+  return Math.asin(Math.sin(la) * Math.sin(dec) + Math.cos(la) * Math.cos(dec) * Math.cos(H)) / D2R; }
 function rewind() { if (LIGHT || active || rw || !sk) return; rw = true; const T0 = Date.now(), t0 = performance.now(), was = wx.on.value;
   unfade(); wx.on.value = 1; sky.visible = true; clouds.visible = rain.visible = false;
   const span = RW_DAYS * 864e5 + ((T0 - Date.UTC(2000, 0, 1, 21)) % 864e5 + 864e5) % 864e5; /* Kevin 2026-12-13: ends on a bright early afternoon (about 1 PM in the county), so the light never finishes dark */
-  const back = u => span * Math.pow(u, RW_EXP), sd = spinDir(); if (trails) trails.visible = true;
+  // Kevin 2026-12-13: no nights, sunrise to sunset and back to sunrise at once. Time is weighted by the sun's height: full weight with the
+  // sun up, fading to none 3 degrees below the horizon, so the dark hours take no time at all
+  const STP = 6e5, NS = Math.ceil(span / STP), W = new Float32Array(NS + 1);
+  for (let i = 1; i <= NS; i++) { const al = sunAltQ(T0 - (i - .5) * STP); W[i] = W[i - 1] + (al > 0 ? 1 : al < -3 ? 0 : 1 + al / 3); }
+  const back = u => { const w = W[NS] * Math.pow(u, RW_EXP); let lo = 0, hi = NS; while (hi - lo > 1) { const m = (lo + hi) >> 1; if (W[m] < w) lo = m; else hi = m; } const f = W[hi] > W[lo] ? (w - W[lo]) / (W[hi] - W[lo]) : 0; return Math.min(span, (lo + f) * STP); }, sd = spinDir(); if (trails) trails.visible = true;
   const ov = rwOverlay(); let el = 0, lastP = performance.now();
   const step = () => { if (active) { ov.end(); return; } /* Weather opened mid-rewind: its enter() already cleared rw and applied the real weather */
     const nowP = performance.now(); el += Math.min(nowP - lastP, 50); lastP = nowP; const u = Math.min(1, el / RW_MS); /* the clock counts drawn frames (at most 50 ms each), so a slow first frame after the click can't skip the start */

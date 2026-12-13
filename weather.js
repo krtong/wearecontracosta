@@ -689,8 +689,17 @@ function faceLight() { if (LIGHT || !sk) return; const L = sk.sAlt > -.3 ? sv : 
     camera.position.set(t.x + r * Math.sin(ph) * Math.sin(a), t.y + r * Math.cos(ph), t.z + r * Math.sin(ph) * Math.cos(a)); camera.lookAt(t); cc.kick(2); if (u >= 1) anim = null; }; }
 addEventListener('pointerdown', () => { anim = null; }, true);
 (function spin() { requestAnimationFrame(spin); if (anim) anim(); })();
+// Labels on/off on the Weather tab (Kevin 2026-12-13): one button left of the bar's arrows turns the town names, their temperature
+// circles and the town lines off together, for a clean view of the sky and the land; remembered between visits, Weather only
+let wxLabels = (() => { try { return localStorage.getItem('cc-wxlabels') !== 'off'; } catch (e) { return true; } })(), labBtn = null;
+{ const s = document.createElement('style'); s.textContent = '#wxlab { flex: none; align-self: center; margin-right: 6px; background: rgba(255,255,255,.06); color: #eef0f2; border: 1px solid rgba(255,255,255,.14); border-radius: 9px; padding: 5px 9px; font: inherit; font-size: 12.5px; cursor: pointer; white-space: nowrap; } #wxlab:hover { background: rgba(255,255,255,.14); } #wxlab.off { color: #9aa3ad; } #wxlab.off { text-decoration: line-through; } @media (max-width: 700px) { #wxlab { padding: 3px 7px; font-size: 10px; border-radius: 7px; } }'; document.head.append(s); }
+const showLabels = () => { window.ccLabels = active && !wxLabels ? false : !window.ccLayers || window.ccLayers.towns !== false; window.ccWxBare = active && !wxLabels;
+  if (labBtn) { labBtn.classList.toggle('off', !wxLabels); labBtn.setAttribute('aria-pressed', wxLabels); labBtn.title = wxLabels ? 'Hide town names, temperatures and town lines' : 'Show town names, temperatures and town lines'; } cc.kick(3); cc.controls.dispatchEvent({ type: 'change' }); };
 const tab = { id: 'weather', label: 'Weather',
-  enter(slot) { unfade(); if (trails) trails.visible = false; active = true; rw = false; wx.on.value = 1; for (const o of [sky, clouds, rain]) o.visible = true; T = Date.now(); mountTrack(slot); apply(); faceLight(); fadeIn(); },
-  leave() { active = false; window.ccTempSig = 'off'; slotEl = null; fadeOut(); } };
+  enter(slot) { unfade(); if (trails) trails.visible = false; active = true; rw = false; wx.on.value = 1; for (const o of [sky, clouds, rain]) o.visible = true; T = Date.now(); mountTrack(slot); apply(); faceLight(); fadeIn();
+    const left = document.getElementById('stl'); labBtn = document.createElement('button'); labBtn.id = 'wxlab'; labBtn.textContent = 'Labels';
+    labBtn.onclick = e => { e.stopPropagation(); wxLabels = !wxLabels; try { localStorage.setItem('cc-wxlabels', wxLabels ? 'on' : 'off'); } catch (er) { } showLabels(); };
+    if (left) left.before(labBtn); else slot.before(labBtn); showLabels(); },
+  leave() { active = false; window.ccTempSig = 'off'; slotEl = null; if (labBtn) { labBtn.remove(); labBtn = null; } showLabels(); fadeOut(); } };
 if (window.ccTabs) window.ccTabs.add(tab); else addEventListener('cctabs-ready', () => window.ccTabs.add(tab), { once: true });
 window.ccWx = { get T() { return T; }, set T(v) { T = v; apply(); }, sat, rad, get obs() { return obs; }, get cover() { return cover; }, get sky() { return sk; }, cloudU, rainU, apply }; // for testing

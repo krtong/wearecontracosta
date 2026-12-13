@@ -34,7 +34,7 @@ export async function setupTiles({ THREE, model, camera, renderer, maskT, shadeT
     await turn(); // cutting a tile out of its atlas is part of the per-frame share too
     return [cut(h, x - ox, y - oy, man.nv), cut(p, x - ox, y - oy, man.px)];
   };
-  if (!WXOFF) WXOFF = { on: { value: 0 }, lit: { value: null }, cloud: { value: null }, box: { value: new THREE.Vector4(0, 0, 1, 1) }, dir: { value: new THREE.Vector3(0, 1, 0) }, h: { value: 0 }, k: { value: 0 } };
+  if (!WXOFF) WXOFF = { on: { value: 0 }, lit: { value: null }, cloud: { value: null }, night: { value: null }, nk: { value: 0 }, box: { value: new THREE.Vector4(0, 0, 1, 1) }, dir: { value: new THREE.Vector3(0, 1, 0) }, h: { value: 0 }, k: { value: 0 } };
   const { s0: S0, nv: NV, x0: X0, y1: Y1 } = man, LMAX = Math.min(man.levels, maxLevel);
   const W = meta.x1 - meta.x0, H = meta.y1 - meta.y0;
   const group = new THREE.Group(); group.visible = false; model.add(group);
@@ -52,10 +52,10 @@ export async function setupTiles({ THREE, model, camera, renderer, maskT, shadeT
       sh.uniforms.cMask = { value: maskT }; sh.uniforms.cShade = { value: shadeT };
       const P0 = pic || { tex: { value: null }, use: { value: 0 }, tex2: { value: null }, mix: { value: 0 } }; sh.uniforms.cPic = P0.tex; sh.uniforms.cUse = P0.use; sh.uniforms.cPic2 = P0.tex2; sh.uniforms.cMix = P0.mix;
       // Weather tab (weather.js): real sun or moon light, cast shadows of the hills and the clouds' shadows; off elsewhere
-      const X0w = wx || WXOFF; sh.uniforms.cWxOn = X0w.on; sh.uniforms.cWxLit = X0w.lit; sh.uniforms.cWxCloud = X0w.cloud; sh.uniforms.cWxBox = X0w.box; sh.uniforms.cWxSun = X0w.dir; sh.uniforms.cWxH = X0w.h; sh.uniforms.cWxK = X0w.k;
+      const X0w = wx || WXOFF; sh.uniforms.cWxOn = X0w.on; sh.uniforms.cWxLit = X0w.lit; sh.uniforms.cWxCloud = X0w.cloud; sh.uniforms.cWxBox = X0w.box; sh.uniforms.cWxSun = X0w.dir; sh.uniforms.cWxH = X0w.h; sh.uniforms.cWxK = X0w.k; sh.uniforms.cWxN = X0w.night || WXOFF.night; sh.uniforms.cWxNk = X0w.nk || WXOFF.nk;
       sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec2 vMaskUv; varying vec3 vWxP;')
         .replace('#include <begin_vertex>', `#include <begin_vertex>\nvWxP = (modelMatrix * vec4(position, 1.0)).xyz; vMaskUv = vec2((position.x + ${cx.toFixed(1)}) / ${W.toFixed(1)}, 1.0 - (position.z + ${cy.toFixed(1)}) / ${H.toFixed(1)});`);
-      sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform sampler2D cMask; uniform sampler2D cShade; uniform sampler2D cPic, cPic2; uniform float cUse, cMix; varying vec2 vMaskUv;\nuniform float cWxOn, cWxH, cWxK; uniform sampler2D cWxLit, cWxCloud; uniform vec4 cWxBox; uniform vec3 cWxSun; varying vec3 vWxP;')
+      sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform sampler2D cMask; uniform sampler2D cShade; uniform sampler2D cPic, cPic2; uniform float cUse, cMix; varying vec2 vMaskUv;\nuniform float cWxOn, cWxH, cWxK, cWxNk; uniform sampler2D cWxLit, cWxCloud, cWxN; uniform vec4 cWxBox; uniform vec3 cWxSun; varying vec3 vWxP;')
         .replace('#include <clipping_planes_fragment>', '#include <clipping_planes_fragment>\nif (texture2D(cMask, vMaskUv).r < 0.5) discard;')
         .replace('#include <map_fragment>', '#include <map_fragment>\nbool pk = cUse > 0.5; if (pk) { diffuseColor.rgb = texture2D(cPic, vMaskUv).rgb; if (cMix > 0.0) diffuseColor.rgb = mix(diffuseColor.rgb, texture2D(cPic2, vMaskUv).rgb, cMix); }\n' + (man.shaded ? 'if (pk) ' : '') + 'diffuseColor.rgb *= mix(texture2D(cShade, vMaskUv).r * 1.4, 1.0, cWxOn);' + (water ?
           // picture alpha = water code: bay < 0.75, creek ~0.784, land 1 (glossy water with the sky reflected, as hist_ground.js had it)
@@ -74,7 +74,9 @@ export async function setupTiles({ THREE, model, camera, renderer, maskT, shadeT
   const WXFS = `if (cWxOn > 0.0) { vec4 wl = texture2D(cWxLit, vMaskUv); float dh = max(cWxH - vWxP.y, 0.0);
   vec2 q = vWxP.xz + cWxSun.xz / max(cWxSun.y, 0.06) * dh; vec2 cu = (q - cWxBox.xy) / cWxBox.zw;
   float cd = (cu.x > 0.0 && cu.y > 0.0 && cu.x < 1.0 && cu.y < 1.0) ? texture2D(cWxCloud, cu).r : 0.0;
-  float sv = mix(1.0, wl.r * (1.0 - cWxK * cd), cWxOn); reflectedLight.directDiffuse *= sv; reflectedLight.directSpecular *= sv; reflectedLight.indirectDiffuse *= mix(1.0, wl.g, cWxOn); }`;
+  float sv = mix(1.0, wl.r * (1.0 - cWxK * cd), cWxOn); reflectedLight.directDiffuse *= sv; reflectedLight.directSpecular *= sv; reflectedLight.indirectDiffuse *= mix(1.0, wl.g, cWxOn);
+  if (cWxNk > 0.0) { vec2 nu = (vWxP.xz - cWxBox.xy) / cWxBox.zw; float nl = texture2D(cWxN, nu).r; totalEmissiveRadiance += vec3(1.0, 0.7, 0.36) * nl * nl * 0.9 * cWxNk * cWxOn; } }`;
+  // night: the towns' lights from space (NASA Black Marble, weather.js), switched on from sunset to sunrise
   const box = (z, x, y) => { const S = S0 / 2 ** z, w = X0 + x * S, n = Y1 - y * S; return { S, x0: w - meta.x0 - cx, z0: (meta.y1 - n) - cy }; };
 
   const pixels = im => { const c = document.createElement('canvas'); c.width = im.width; c.height = im.height; const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(im, 0, 0); return g.getImageData(0, 0, im.width, im.height).data; };

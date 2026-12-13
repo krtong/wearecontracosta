@@ -13,3 +13,24 @@ for d in ['', 'lite', 'tpk_naip', 'hist', 'bounds', 'lights']:
             out[p] = os.path.getsize(os.path.join(ROOT, p))
 json.dump(out, open(os.path.join(ROOT, 'sizes.json'), 'w'), separators=(',', ':'))
 print(len(out), 'files', sum(out.values()) // 1e6, 'MB')
+
+# hashes.json: a short fingerprint of the contents of every site file that sw.js keeps on the visitor's device between visits.
+# GitHub Pages gives every file a new version tag on each update, even unchanged ones, so the browser's own cache downloaded
+# everything again after each update (21 updates in one day, 2026-12-13). sw.js compares these fingerprints instead: a repeat
+# visit downloads only the files whose contents changed. Written by the deploy workflow (.github/workflows/pages.yml) at every
+# deploy, so it always matches what is online; it is not kept in the repository (a stale copy would only make sw.js skip files).
+# Left out: pages (always fetched fresh), sw.js, sizes.json/hashes.json themselves, and the map pieces sw.js already keeps by link
+# (the photo map's manifest.json is listed: it is kept by contents like the rest).
+import hashlib
+TILE = ('tpk_naip/', 'hist/')
+hs = {}
+for d, ds, fs in os.walk(ROOT):
+    ds[:] = sorted(x for x in ds if not x.startswith('.'))
+    for f in sorted(fs):
+        p = os.path.relpath(os.path.join(d, f), ROOT).replace(os.sep, '/')
+        if f.startswith('.') or p.endswith('.html') or p in ('sw.js', 'sizes.json', 'hashes.json', 'CNAME', 'make_sizes.py') or (p.startswith(TILE) and p != 'tpk_naip/manifest.json'):
+            continue
+        with open(os.path.join(d, f), 'rb') as fh:
+            hs[p] = hashlib.sha256(fh.read()).hexdigest()[:16]
+json.dump(hs, open(os.path.join(ROOT, 'hashes.json'), 'w'), separators=(',', ':'))
+print(len(hs), 'fingerprints in hashes.json')

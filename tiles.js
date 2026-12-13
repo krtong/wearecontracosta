@@ -75,8 +75,9 @@ export async function setupTiles({ THREE, model, camera, renderer, maskT, shadeT
   vec2 q = vWxP.xz + cWxSun.xz / max(cWxSun.y, 0.06) * dh; vec2 cu = (q - cWxBox.xy) / cWxBox.zw;
   float cd = (cu.x > 0.0 && cu.y > 0.0 && cu.x < 1.0 && cu.y < 1.0) ? texture2D(cWxCloud, cu).r : 0.0;
   float sv = mix(1.0, wl.r * (1.0 - cWxK * cd), cWxOn); reflectedLight.directDiffuse *= sv; reflectedLight.directSpecular *= sv; reflectedLight.indirectDiffuse *= mix(1.0, wl.g, cWxOn);
-  if (cWxNk > 0.0) { vec2 nu = (vWxP.xz - cWxBox.xy) / cWxBox.zw; float nl = texture2D(cWxN, nu).r; totalEmissiveRadiance += vec3(1.0, 0.7, 0.36) * nl * nl * 0.9 * cWxNk * cWxOn; } }`;
-  // night: the towns' lights from space (NASA Black Marble, weather.js), switched on from sunset to sunrise
+  if (cWxNk > 0.0) { vec2 nu = (vWxP.xz - cWxBox.xy) / cWxBox.zw; float nl = texture2D(cWxN, nu).r; vec3 pc = diffuseColor.rgb; float lu = dot(pc, vec3(0.3, 0.59, 0.11)), sa = max(pc.r, max(pc.g, pc.b)) - min(pc.r, min(pc.g, pc.b)); float lit = smoothstep(0.22, 0.6, lu) * (1.0 - smoothstep(0.04, 0.16, sa)); totalEmissiveRadiance += vec3(1.0, 0.72, 0.4) * lit * pow(nl, 1.3) * 1.1 * cWxNk * cWxOn; } }`;
+  // night: the towns' lights from space (NASA Black Marble, weather.js), switched on from sunset to sunrise; the glow sits on the
+  // photo's grey streets, roofs and lots (bright, unsaturated pixels), since the satellite's 500 m pixels alone read as fog
   const box = (z, x, y) => { const S = S0 / 2 ** z, w = X0 + x * S, n = Y1 - y * S; return { S, x0: w - meta.x0 - cx, z0: (meta.y1 - n) - cy }; };
 
   const pixels = im => { const c = document.createElement('canvas'); c.width = im.width; c.height = im.height; const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(im, 0, 0); return g.getImageData(0, 0, im.width, im.height).data; };

@@ -223,7 +223,7 @@ const nightArr = new Uint8Array(TW * TH), nightT = new THREE.DataTexture(nightAr
 nightT.magFilter = nightT.minFilter = THREE.LinearFilter; nightT.needsUpdate = true; wx.night.value = nightT;
 let nightFade = 1; // the History rewind turns the lights down as today's map dissolves into the old one
 const BM = l => `https://gibs.earthdata.nasa.gov/wms/epsg4326/best/wms.cgi?SERVICE=WMS&REQUEST=GetMap&VERSION=1.3.0&LAYERS=${l}&CRS=EPSG:4326&BBOX=${bbox}&WIDTH=${PW}&HEIGHT=${PH}&FORMAT=image/png`;
-const nightVal = im => { const n = im.w * im.h, o = new Float32Array(n), d = im.d; for (let i = 0; i < n; i++) { const L = .3 * d[i * 4] + .59 * d[i * 4 + 1] + .11 * d[i * 4 + 2]; o[i] = Math.max(0, (L - 28) / 227) * 255; } return o; };
+const nightVal = im => { const n = im.w * im.h, o = new Float32Array(n), d = im.d; for (let i = 0; i < n; i++) { const L = .3 * d[i * 4] + .59 * d[i * 4 + 1] + .11 * d[i * 4 + 2]; o[i] = Math.min(1, Math.max(0, (L - 40) / 215)) * 255; } return o; };
 async function getNight() { for (const l of ['VIIRS_Black_Marble', 'VIIRS_CityLights_2012']) { try { const im = await pixelsOf(BM(l)); if (!im) continue;
   resample(im, nightVal, nightArr); nightT.needsUpdate = true; return; } catch (e) { } } }
 // sample a lat/lon picture (north-up, the request's box) at a texel's place, moved by dE/dN metres

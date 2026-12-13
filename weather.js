@@ -489,7 +489,7 @@ function sunLight(alt) { const h = Math.max(-.5, alt), m = 1 / (Math.sin(h * D2R
   const o = c.map(x => Math.max(0, L + (x - L) * sat)), om = Math.max(...o);
   return { c: new THREE.Color(o[0] / om, o[1] / om, o[2] / om), k }; }
 const C = (r, g, b) => new THREE.Color(r, g, b), mixC = (a, b, t) => a.clone().lerp(b, Math.min(1, Math.max(0, t)));
-let rwSoft = 0, rw = false, gl = false /* News opening light (glance) */, T = 0, sk = null, cover = 0, rainy = 0, rainAny = false, active = false;
+let rwSoft = 0, rwNightMs = 0, T0rw = 0, rw = false, gl = false /* News opening light (glance) */, T = 0, sk = null, cover = 0, rainy = 0, rainAny = false, active = false;
 function apply() { window.ccTempSig = active + ':' + Math.round(T / 6e4) + ':' + tpAt;
   sk = skyAt(T); skyVec(sk.sAz, sk.sAlt, sv); skyVec(sk.mAz, sk.mAlt, mv);
   // pictures for this moment: the latest at or before it
@@ -511,10 +511,11 @@ function apply() { window.ccTempSig = active + ':' + Math.round(T / 6e4) + ':' +
   // sky light: blue by day, warm in twilight, deep blue at night (a little more under a moon); greyer and softer under cloud
   const tw = sm(-14, 4, sk.sAlt), twc = 1 - Math.abs(sm(-12, 6, sk.sAlt) * 2 - 1);
   let hc = mixC(C(.32, .4, .7), C(.82, .9, 1), tw).lerp(sunC.clone().lerp(C(.95, .62, .7), .3), twc * .7); hc.lerp(C(.85, .86, .88), cover * .7);
-  if (rw) hc.lerp(C(.6, .66, .86), .55 * (1 - tw)); /* Kevin 2026-12-13: rewind nights read as bright moonlight, never black */
-  lights.hemi.color.copy(hc); lights.hemi.groundColor.copy(mixC(rw ? C(.2, .2, .25) : C(.05, .05, .07), C(.23, .2, .18), tw));
+  const rwB = rw && T0rw - T > rwNightMs; /* the rewind's brighter nights only after it has left tonight, so it starts from the light News showed */
+  if (rwB) hc.lerp(C(.6, .66, .86), .55 * (1 - tw)); /* Kevin 2026-12-13: rewind nights read as bright moonlight, never black */
+  lights.hemi.color.copy(hc); lights.hemi.groundColor.copy(mixC(rwB ? C(.2, .2, .25) : C(.05, .05, .07), C(.23, .2, .18), tw));
   // under a clear sky most light comes straight from the sun and shadows are deep; under cloud the sky's light fills them in
-  lights.hemi.intensity = rw ? 1.25 - .3 * tw + .3 * sk.frac * moonUp : (.42 + .4 * tw ** 1.6) * (.7 + .65 * cover) + .3 * sk.frac * moonUp; lights.fill.intensity = 0; // night: the towns' sky glow, and a full moon lights the land a lot more than a new one
+  lights.hemi.intensity = rwB ? 1.25 - .3 * tw + .3 * sk.frac * moonUp : (.42 + .4 * tw ** 1.6) * (.7 + .65 * cover) + .3 * sk.frac * moonUp; lights.fill.intensity = 0; // night: the towns' sky glow, and a full moon lights the land a lot more than a new one
   wx.k.value = .85; wx.h.value = cloudH; wx.nk.value = (1 - sm(-6, 1, sk.sAlt)) * nightFade; // town lights on from sunset (sun 1 degree up) to dark (6 below), off again at dawn
   cloudU.bmin.value.y = Math.max(0, hLo - 20); cloudU.bmax.value.y = hHi + 40; rainU.base.value = baseM;
   cloudU.lc.value.copy(useSun ? sunC : C(.72, .8, 1)).multiplyScalar(useSun ? Math.min(1, sunI / 1.6) : moonI * .5);
@@ -637,13 +638,15 @@ function rwOverlay() { const ov0 = cc.override, base = cc.zoomNow ? cc.zoomNow()
 function sunAltQ(ms) { const n = ms / 864e5 - 10957.5, g = (357.529 + .98560028 * n) * D2R, q = 280.459 + .98564736 * n, L = (q + 1.915 * Math.sin(g) + .02 * Math.sin(2 * g)) * D2R, e = (23.439 - 3.6e-7 * n) * D2R;
   const ra = Math.atan2(Math.cos(e) * Math.sin(L), Math.cos(L)), dec = Math.asin(Math.sin(e) * Math.sin(L)), gmst = (18.697374558 + 24.06570982441908 * n) * 15, H = (gmst + LON) * D2R - ra, la = LAT * D2R;
   return Math.asin(Math.sin(la) * Math.sin(dec) + Math.cos(la) * Math.cos(dec) * Math.cos(H)) / D2R; }
-function rewind() { if (LIGHT || active || rw || !sk) return; rw = true; const T0 = Date.now(), t0 = performance.now(), was = wx.on.value;
+function rewind() { if (LIGHT || active || rw || !sk) return; rw = true; const T0 = Date.now(); T0rw = T0; const t0 = performance.now(), was = wx.on.value;
   unfade(); wx.on.value = 1; sky.visible = true; clouds.visible = rain.visible = false;
   const span = RW_DAYS * 864e5 + ((T0 - Date.UTC(2000, 0, 1, 21)) % 864e5 + 864e5) % 864e5; /* Kevin 2026-12-13: ends on a bright early afternoon (about 1 PM in the county), so the light never finishes dark */
   // Kevin 2026-12-13: no nights, sunrise to sunset and back to sunrise at once. Time is weighted by the sun's height: full weight with the
   // sun up, fading to none 3 degrees below the horizon, so the dark hours take no time at all
   const STP = 6e5, NS = Math.ceil(span / STP), W = new Float32Array(NS + 1);
-  for (let i = 1; i <= NS; i++) { const al = sunAltQ(T0 - (i - .5) * STP); W[i] = W[i - 1] + (al > 6 ? 1 : al < 2 ? 0 : (al - 2) / 4); /* only the sun well up counts, so each jump joins two similar low-sun lights */ }
+  // Kevin 2026-12-13: it starts from the light the map shows now: at night the night itself runs back to sunset first, as News showed it
+  let N0 = 0; while (N0 < NS && sunAltQ(T0 - (N0 + .5) * STP) < 2) N0++; rwNightMs = N0 * STP;
+  for (let i = 1; i <= NS; i++) { const al = sunAltQ(T0 - (i - .5) * STP); W[i] = W[i - 1] + (i <= N0 ? 1 : al > 6 ? 1 : al < 2 ? 0 : (al - 2) / 4); /* only the sun well up counts, so each jump joins two similar low-sun lights */ }
   const back = u => { const w = W[NS] * (1 - Math.cos(Math.PI * u)) / 2; /* ease in and out: peak pace = pi/2 * days / 16 s = about 2.4 days a second */ let lo = 0, hi = NS; while (hi - lo > 1) { const m = (lo + hi) >> 1; if (W[m] < w) lo = m; else hi = m; } const f = W[hi] > W[lo] ? (w - W[lo]) / (W[hi] - W[lo]) : 0; return Math.min(span, (lo + f) * STP); }, sd = spinDir(); if (trails) trails.visible = true;
   const ov = rwOverlay(); let el = 0, lastP = performance.now();
   const step = () => { if (active) { ov.end(); return; } /* Weather opened mid-rewind: its enter() already cleared rw and applied the real weather */

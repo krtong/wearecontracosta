@@ -7,7 +7,23 @@ const cv = E.canvas, B = new URL('.', import.meta.url).href, V = new URL(import.
 // pictures arrive decoded off the main thread and already flipped the way three.js expects
 const img = (u, raw) => fetch(B + u + V).then(r => r.blob()).then(b => createImageBitmap(b, { imageOrientation: 'flipY', ...(raw ? { colorSpaceConversion: 'none', premultiplyAlpha: 'none' } : {}) }));
 // start every download at once, before any building
-const LOAD = { pic: img('pic.webp'), bg: img('bg.webp'), dz: img('dz.webp', true), mr: img('mr.webp', true), ao: img('ao.webp', true), nm: img('nm.webp', true),
+// which picture of the seal scene to show: the one for the sun's real height over the county right now (morning and evening
+// apart), blending two neighbours while the sun moves between them. Only the one or two pictures needed are downloaded.
+const SUN = (ms => { const r = Math.PI / 180, d = ms / 864e5 - 10957.5, g = (357.529 + .98560028 * d) * r, q = 280.459 + .98564736 * d;
+  const L = (q + 1.915 * Math.sin(g) + .02 * Math.sin(2 * g)) * r, e = (23.439 - 3.6e-7 * d) * r;
+  const ra = Math.atan2(Math.cos(e) * Math.sin(L), Math.cos(L)), dec = Math.asin(Math.sin(e) * Math.sin(L));
+  const H = ((18.697374558 + 24.06570982441908 * d) * 15 - 121.95) * r - ra, la = 37.92 * r;   // Mount Diablo
+  return { alt: Math.asin(Math.sin(la) * Math.sin(dec) + Math.cos(la) * Math.cos(dec) * Math.cos(H)) / r, am: Math.sin(H) < 0 }; })(E.now || Date.now());
+const TOD = (() => { const K = SUN.am ? [[-12, 'night'], [-9, 'dawn'], [-4, 'dawn'], [-1, 'sunrise'], [5, 'sunrise'], [10, 'day']]   // morning pictures have the sun on the left
+    : [[14, 'day'], [8, 'sunset'], [-1, 'sunset'], [-3, 'twilight'], [-8, 'twilight'], [-12, 'night']];                    // evening ones on the right
+  const up = K[0][0] < K[1][0], a = SUN.alt, lo = up ? K[0] : K[K.length - 1], hi = up ? K[K.length - 1] : K[0];
+  if (a <= lo[0]) return [lo[1], lo[1], 0]; if (a >= hi[0]) return [hi[1], hi[1], 0];
+  for (let i = 0; i < K.length - 1; i++) { const [h0, n0] = K[i], [h1, n1] = K[i + 1]; if ((a - h0) * (a - h1) <= 0) {
+    const t = (a - h0) / (h1 - h0); return n0 === n1 || t <= 0 ? [n0, n0, 0] : t >= 1 ? [n1, n1, 0] : [n0, n1, t * t * (3 - 2 * t)]; } }
+  return ['day', 'day', 0]; })();
+const two = TOD[2] > 0;
+const LOAD = { pic: img('tod/pic_' + TOD[0] + '.webp'), bg: img('tod/bg_' + TOD[0] + '.webp'),
+  pic2: two ? img('tod/pic_' + TOD[1] + '.webp') : null, bg2: two ? img('tod/bg_' + TOD[1] + '.webp') : null, dz: img('dz.webp', true), mr: img('mr.webp', true), ao: img('ao.webp', true), nm: img('nm.webp', true),
   gl: import('./glyphs.js' + V).then(m => [m.IDX, Uint8Array.from(atob(m.DATA), c => c.charCodeAt(0)).buffer]) };
 const R = 1, T = 0.11, AR = 0.022, DEP = 0.9; // radius, coin thickness, raised lettering and lips, how deep the scene reaches behind the face
 const RINGS = 320, SEG = 720, REEDS = 150, SPIN = 24; // SPIN = seconds per turn
@@ -122,17 +138,17 @@ const PW = 2720, PH = 1530, PCX = 1360, PCY = 780, PR = 720;   // picture size; 
 const NG = 1.6;                                                 // how strongly the glass bends sightlines
 const CAMG = ((1 / 0.84) / Math.tan(THREE.MathUtils.degToRad(14)) - T / 2) * NG;
 const r0 = QI * R;
-const [pi, bi, zi] = await Promise.all([LOAD.pic, LOAD.bg, LOAD.dz]);
+const [pi, bi, zi, pi2, bi2] = await Promise.all([LOAD.pic, LOAD.bg, LOAD.dz, LOAD.pic2, LOAD.bg2]);
 const T2 = (i, mip) => { const t = new THREE.Texture(i); t.flipY = false; t.colorSpace = THREE.NoColorSpace; t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping; t.generateMipmaps = mip;
   t.minFilter = mip ? THREE.LinearMipmapLinearFilter : THREE.LinearFilter; t.anisotropy = 8; t.needsUpdate = true; return t; };
-const TX = { pic: T2(pi, true), bg: T2(bi, true), dz: T2(zi, false) }; TX.dz.minFilter = TX.dz.magFilter = THREE.NearestFilter; // crisp steps at depth edges, so thin things (stacks, truss) keep straight sides
+const TX = { pic: T2(pi, true), bg: T2(bi, true), dz: T2(zi, false) }; TX.pic2 = two ? T2(pi2, true) : TX.pic; TX.bg2 = two ? T2(bi2, true) : TX.bg; TX.dz.minFilter = TX.dz.magFilter = THREE.NearestFilter; // crisp steps at depth edges, so thin things (stacks, truss) keep straight sides
 const FADE = { value: 1 }; // 1 = the landscape shows, 0 = the window is clear (see-through to the county behind)
 const NMAX = PHONE ? 110 : 160, STEPS = { value: NMAX }; // march steps: fewer while the landscape fades during the fly-through, when the
 // opening grows to fill the screen (all 160 steps over the whole screen made the hand-off drop to 20-30 frames a second)
 const glass = s => new THREE.ShaderMaterial({ glslVersion: THREE.GLSL3, toneMapped: false, transparent: true,
-  uniforms: { uPic: { value: TX.pic }, uBg: { value: TX.bg }, uDz: { value: TX.dz }, uCam: { value: new THREE.Vector3() }, uFade: FADE, uN: STEPS },
+  uniforms: { uPic: { value: TX.pic }, uBg: { value: TX.bg }, uPic2: { value: TX.pic2 }, uBg2: { value: TX.bg2 }, uMix: { value: TOD[2] }, uDz: { value: TX.dz }, uCam: { value: new THREE.Vector3() }, uFade: FADE, uN: STEPS },
   vertexShader: 'out vec3 vP; void main(){ vP = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }',
-  fragmentShader: `precision highp float; in vec3 vP; out vec4 oc; uniform sampler2D uPic, uBg, uDz; uniform vec3 uCam; uniform float uFade, uN;
+  fragmentShader: `precision highp float; in vec3 vP; out vec4 oc; uniform sampler2D uPic, uBg, uPic2, uBg2, uDz; uniform vec3 uCam; uniform float uFade, uN, uMix;
   const float DEP = ${DEP.toFixed(3)}, CAMG = ${CAMG.toFixed(4)}, K = ${(PR / r0).toFixed(3)};
   float zof(float d){ return DEP * pow(1. - d, 1.35) + .004; }
   vec2 uvAt(vec3 P){ float zd = -P.z; vec2 q = P.xy * CAMG / (CAMG + zd); return vec2((${PCX}. + q.x * K) / ${PW}., 1. - (${PCY}. - q.y * K) / ${PH}.); }
@@ -145,7 +161,7 @@ const glass = s => new THREE.ShaderMaterial({ glslVersion: THREE.GLSL3, toneMapp
     if (hit == 0) hit = 2;
     for (int k = 0; k < 7; k++) { float tm = .5 * (t0 + t1); if (layer(vP + r * tm) == hit) t1 = tm; else t0 = tm; }
     vec2 uv = uvAt(vP + r * t1);
-    vec3 c = hit == 1 ? textureLod(uPic, uv, 0.).rgb : textureLod(uBg, uv, 0.).rgb;
+    vec3 c = hit == 1 ? mix(textureLod(uPic, uv, 0.).rgb, textureLod(uPic2, uv, 0.).rgb, uMix) : mix(textureLod(uBg, uv, 0.).rgb, textureLod(uBg2, uv, 0.).rgb, uMix);
     float ct = clamp(dot(-I, N), 0., 1.), F = .04 + .96 * pow(1. - ct, 5.);                 // the glass reflects more at grazing angles
     vec3 R = reflect(I, N), env = mix(vec3(.16, .18, .2), vec3(.85, .88, .92), smoothstep(-.3, .9, R.y));
     c = mix(c, env, F * .55);

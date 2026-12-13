@@ -621,15 +621,18 @@ function tileLook(g, a, force) { if (!g) return; const on = force || a < 1; /* w
     t.opacity = a; t.depthWrite = !on; t.polygonOffset = on; t.polygonOffsetFactor = -1; t.polygonOffsetUnits = -4; } }
 function rwOverlay() { const ov0 = cc.override, base = cc.zoomNow ? cc.zoomNow() : null, x = { z: null, at: 0, a: 0, left: false };
   document.body.classList.add('ccrw');
-  cc.override = z => { if (z && base && z !== base) { x.z = z; x.at = performance.now(); return; }
+  cc.override = z => { if (z && base && z !== base) { x.z = z; x.at = performance.now(); if (z.group) z.group.visible = false; return; }
     if (x.z) { x.z.setActive(false); x.z = null; } x.left = true; ov0(z); };
   x.set = u => { window.ccRwYear = RW_Y0 - (RW_Y0 - RW_Y1) * sm(.04, .86, u);
     // Kevin 2026-12-13: today's map stays while the days start spinning back, then over the cycles it shrinks back into circles
     // around the town centres (tiles.js cRw*), so the old map comes up from the open country inwards; the centres go last
+    // Kevin 2026-12-13 (a flash of the History map and its tribe lines as History opened): today's map keeps updating for the camera's
+    // move to the whole county, and the History map stays hidden until the circles start
+    if (base && base.update && base !== x.z) base.update(); if (x.z && x.z.group) x.z.group.visible = u >= .3;
     if (x.z) { x.z.update(); x.a = sm(.3, 1, u); wx.rwOn.value = 1; wx.rwR.value = RW_RMAX * Math.pow(1 - x.a, 1.4); tileLook(base && base.group, 1 - sm(.45, 1, u), true); /* Kevin 2026-12-13: the circles fade out while they shrink */ } nightFade = 1 - x.a; };
   x.show = () => { const b = document.body; b.classList.add('ccrwin'); window.ccRwYear = undefined; cc.kick(3); /* labels, pins and town lines come back, fading in (Kevin 2026-12-13: not blinking in) */
     requestAnimationFrame(() => requestAnimationFrame(() => { b.classList.remove('ccrw'); setTimeout(() => b.classList.remove('ccrwin'), 2200); })); };
-  x.end = hold => { cc.override = ov0; nightFade = 1; wx.rwOn.value = 0; tileLook(base && base.group, 1); if (!hold) x.show();
+  x.end = hold => { if (x.z && x.z.group) x.z.group.visible = true; cc.override = ov0; nightFade = 1; wx.rwOn.value = 0; tileLook(base && base.group, 1); if (!hold) x.show();
     if (x.z && !x.left) ov0(x.z); x.z = null; cc.kick(3); };
   return x; }
 { const s = document.createElement('style'); s.textContent = 'body.ccrw #pins, body.ccrw #shapes, body.ccrw #era, body.ccrw #bounds { opacity: 0 !important; } body.ccrw:not(.ccrwin) #pins { visibility: hidden; } body.ccrwin #pins, body.ccrwin #shapes, body.ccrwin #era, body.ccrwin #bounds { transition: opacity 1.8s ease; }'; document.head.append(s); }

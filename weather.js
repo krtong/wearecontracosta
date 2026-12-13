@@ -505,7 +505,7 @@ function apply() { window.ccTempSig = active + ':' + Math.round(T / 6e4) + ':' +
   let hc = mixC(C(.32, .4, .7), C(.82, .9, 1), tw).lerp(sunC.clone().lerp(C(.95, .62, .7), .3), twc * .7); hc.lerp(C(.85, .86, .88), cover * .7);
   lights.hemi.color.copy(hc); lights.hemi.groundColor.copy(mixC(C(.05, .05, .07), C(.23, .2, .18), tw));
   // under a clear sky most light comes straight from the sun and shadows are deep; under cloud the sky's light fills them in
-  lights.hemi.intensity = (.24 + .5 * tw ** 1.6) * (.7 + .65 * cover) + .3 * sk.frac * moonUp; lights.fill.intensity = 0; // night: the towns' sky glow, and a full moon lights the land a lot more than a new one
+  lights.hemi.intensity = (.42 + .4 * tw ** 1.6) * (rw ? 1.15 : .7 + .65 * cover) + .3 * sk.frac * moonUp; lights.fill.intensity = 0; // night: the towns' sky glow, and a full moon lights the land a lot more than a new one
   wx.k.value = .85; wx.h.value = cloudH; wx.nk.value = (1 - sm(-6, 1, sk.sAlt)) * nightFade; // town lights on from sunset (sun 1 degree up) to dark (6 below), off again at dawn
   cloudU.bmin.value.y = Math.max(0, hLo - 20); cloudU.bmax.value.y = hHi + 40; rainU.base.value = baseM;
   cloudU.lc.value.copy(useSun ? sunC : C(.72, .8, 1)).multiplyScalar(useSun ? Math.min(1, sunI / 1.6) : moonI * .5);
@@ -580,13 +580,18 @@ window.ccWxReady = () => ready || (ready = (async () => { prep(.02);
 // Kevin 2026-12-12 (v3): "like rewinding a clock really quickly". Time runs backward continuously, nights included: the real sun,
 // moon and stars wheel west to east, each night lit by that night's moon (phase and height), and the stars streak into trails.
 // The first day takes about a second, then faster and faster: six days in 3.6 s.
-const RW_MS = 5200, RW_DAYS = 6, RW_EXP = 2.6, SIDEREAL = 2 * Math.PI / 86164.1e3;
+const RW_MS = 8000, RW_DAYS = 6, RW_EXP = 2.6, SIDEREAL = 2 * Math.PI / 86164.1e3;
 let spinSign = 0;   // which way the equatorial frame turns as time runs forward, worked out once from the ephemeris
 function spinDir() { if (spinSign) return spinSign; const d = new Date(), R0 = A.Rotation_EQJ_HOR(d, OBS), R1 = A.Rotation_EQJ_HOR(new Date(d.getTime() + 36e5), OBS), a = SIDEREAL * 36e5;
   const v = new A.Vector(1, 0, 0, d), want = A.RotateVector(R1, v), try_ = sg => A.RotateVector(R0, new A.Vector(Math.cos(sg * a), Math.sin(sg * a), 0, d));
   const e = sg => { const w = try_(sg); return (w.x - want.x) ** 2 + (w.y - want.y) ** 2 + (w.z - want.z) ** 2; }; return spinSign = e(1) < e(-1) ? 1 : -1; }
 // Kevin 2026-12-12/13: no labels or town lines while it rewinds (bounds.js skips them while window.ccRwYear is set), and today's map
 // picture slowly dissolves into the old History map: today's tiles are drawn see-through on top of the History tiles, fading out
+// town centres for the rewind's shrinking circles (bounds/places.json cities; bigger towns get bigger circles), radius at the start
+const RW_RMAX = 42000;
+fetch('bounds/places.json').then(r => r.json()).then(j => { const area = p => { const v = p.v[p.v.length - 1]; let a = 0; for (const poly of v.r || []) { const f = poly[0]; for (let i = 0; i < f.length; i += 2) { const k = (i + 2) % f.length; a += f[i] * f[k + 1] - f[k] * f[i + 1]; } } return Math.abs(a) / 2; };
+  const cs = j.places.filter(p => p.k === 'city' && p.c).map(p => [p, area(p)]).sort((a, b) => b[1] - a[1]).slice(0, 32), amax = cs.length ? cs[0][1] : 1;
+  cs.forEach(([p, a], i) => wx.rwC.value[i].set(p.c[0], p.c[1], .45 + .55 * Math.sqrt(a / amax))); }).catch(() => { });
 const RW_Y0 = new Date().getFullYear() + new Date().getMonth() / 12, RW_Y1 = 1840;
 function tileLook(g, a, force) { if (!g) return; const on = force || a < 1; /* while the rewind runs today's map always sits on top of the History map, even at full strength */
   for (const o of g.children) { const t = o.material; if (!t) continue;
@@ -597,8 +602,10 @@ function rwOverlay() { const ov0 = cc.override, base = cc.zoomNow ? cc.zoomNow()
   cc.override = z => { if (z && base && z !== base) { x.z = z; x.at = performance.now(); return; }
     if (x.z) { x.z.setActive(false); x.z = null; } x.left = true; ov0(z); };
   x.set = u => { window.ccRwYear = RW_Y0 - (RW_Y0 - RW_Y1) * sm(.04, .86, u);
-    if (x.z) { x.z.update(); x.a = Math.min(sm(.04, .32, u), (performance.now() - x.at) / 1500) /* over the first, slow stretch of the rewind (the first hours back), while the light still shows it */; tileLook(base && base.group, 1 - x.a, true); } nightFade = 1 - x.a; };
-  x.end = () => { cc.override = ov0; nightFade = 1; tileLook(base && base.group, 1); document.body.classList.remove('ccrw'); window.ccRwYear = undefined;
+    // Kevin 2026-12-13: today's map stays while the days start spinning back, then over the cycles it shrinks back into circles
+    // around the town centres (tiles.js cRw*), so the old map comes up from the open country inwards; the centres go last
+    if (x.z) { x.z.update(); x.a = sm(.2, .92, u); wx.rwOn.value = 1; wx.rwR.value = RW_RMAX * Math.pow(1 - x.a, 1.4); tileLook(base && base.group, 1 - sm(.88, 1, u), true); } nightFade = 1 - x.a; };
+  x.end = () => { cc.override = ov0; nightFade = 1; wx.rwOn.value = 0; tileLook(base && base.group, 1); document.body.classList.remove('ccrw'); window.ccRwYear = undefined;
     if (x.z && !x.left) ov0(x.z); x.z = null; cc.kick(3); };
   return x; }
 { const s = document.createElement('style'); s.textContent = 'body.ccrw #pins, body.ccrw #shapes, body.ccrw #era { visibility: hidden; }'; document.head.append(s); }
@@ -606,9 +613,9 @@ function rwOverlay() { const ov0 = cc.override, base = cc.zoomNow ? cc.zoomNow()
 function rewind() { if (LIGHT || active || rw || !sk) return; rw = true; const T0 = Date.now(), t0 = performance.now(), was = wx.on.value;
   unfade(); wx.on.value = 1; sky.visible = true; clouds.visible = rain.visible = false;
   const back = u => RW_DAYS * 864e5 * Math.pow(u, RW_EXP), sd = spinDir(); if (trails) trails.visible = true;
-  const ov = rwOverlay();
+  const ov = rwOverlay(); let el = 0, lastP = performance.now();
   const step = () => { if (active) { ov.end(); return; } /* Weather opened mid-rewind: its enter() already cleared rw and applied the real weather */
-    const u = Math.min(1, (performance.now() - t0) / RW_MS);
+    const nowP = performance.now(); el += Math.min(nowP - lastP, 50); lastP = nowP; const u = Math.min(1, el / RW_MS); /* the clock counts drawn frames (at most 50 ms each), so a slow first frame after the click can't skip the start */
     if (ov.left) { ov.end(); if (trails) trails.visible = false; rw = false; fadeOut(() => { T = Date.now(); }); return; } /* left History mid-rewind */
     T = T0 - back(u); apply(); ov.set(u);
     // the trail: the sky crossed in the last 1/12 s of the animation (at most 2 hours of turn)

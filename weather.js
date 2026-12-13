@@ -217,6 +217,15 @@ const bbox = `${LL.s.toFixed(4)},${LL.w.toFixed(4)},${LL.n.toFixed(4)},${LL.e.to
 const pixelsOf = async (u) => { const r = await fetch(u, { signal: AbortSignal.timeout(12000) }); if (!r.ok) return null; const b = await r.blob(); if (!/^image\//.test(b.type)) return null;
   const im = await createImageBitmap(b, { colorSpaceConversion: 'none', premultiplyAlpha: 'none' }); const c = document.createElement('canvas'); c.width = im.width; c.height = im.height;
   const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(im, 0, 0); return { w: im.width, h: im.height, d: g.getImageData(0, 0, im.width, im.height).data }; };
+// ---- the towns' lights at night (Kevin 2026-12-13): NASA Black Marble 2016, the VIIRS day/night band's cloud-free night-lights picture
+// (about 500 m a pixel, public domain), from GIBS like the cloud pictures. The map's tiles glow with it from sunset to sunrise.
+const nightArr = new Uint8Array(TW * TH), nightT = new THREE.DataTexture(nightArr, TW, TH, THREE.RedFormat, THREE.UnsignedByteType);
+nightT.magFilter = nightT.minFilter = THREE.LinearFilter; nightT.needsUpdate = true; wx.night.value = nightT;
+let nightFade = 1; // the History rewind turns the lights down as today's map dissolves into the old one
+const BM = l => `https://gibs.earthdata.nasa.gov/wms/epsg4326/best/wms.cgi?SERVICE=WMS&REQUEST=GetMap&VERSION=1.3.0&LAYERS=${l}&CRS=EPSG:4326&BBOX=${bbox}&WIDTH=${PW}&HEIGHT=${PH}&FORMAT=image/png`;
+const nightVal = im => { const n = im.w * im.h, o = new Float32Array(n), d = im.d; for (let i = 0; i < n; i++) { const L = .3 * d[i * 4] + .59 * d[i * 4 + 1] + .11 * d[i * 4 + 2]; o[i] = Math.max(0, (L - 28) / 227) * 255; } return o; };
+async function getNight() { for (const l of ['VIIRS_Black_Marble', 'VIIRS_CityLights_2012']) { try { const im = await pixelsOf(BM(l)); if (!im) continue;
+  resample(im, nightVal, nightArr); nightT.needsUpdate = true; return; } catch (e) { } } }
 // sample a lat/lon picture (north-up, the request's box) at a texel's place, moved by dE/dN metres
 const MLAT = 111320, MLON = 111320 * Math.cos(LAT * D2R);
 function resample(img, val, out, dE = 0, dN = 0) { const { w, h } = img, v = val(img);
@@ -497,7 +506,7 @@ function apply() { window.ccTempSig = active + ':' + Math.round(T / 6e4) + ':' +
   lights.hemi.color.copy(hc); lights.hemi.groundColor.copy(mixC(C(.05, .05, .07), C(.23, .2, .18), tw));
   // under a clear sky most light comes straight from the sun and shadows are deep; under cloud the sky's light fills them in
   lights.hemi.intensity = (.24 + .5 * tw ** 1.6) * (.7 + .65 * cover) + .3 * sk.frac * moonUp; lights.fill.intensity = 0; // night: the towns' sky glow, and a full moon lights the land a lot more than a new one
-  wx.k.value = .85; wx.h.value = cloudH;
+  wx.k.value = .85; wx.h.value = cloudH; wx.nk.value = (1 - sm(-6, 1, sk.sAlt)) * nightFade; // town lights on from sunset (sun 1 degree up) to dark (6 below), off again at dawn
   cloudU.bmin.value.y = Math.max(0, hLo - 20); cloudU.bmax.value.y = hHi + 40; rainU.base.value = baseM;
   cloudU.lc.value.copy(useSun ? sunC : C(.72, .8, 1)).multiplyScalar(useSun ? Math.min(1, sunI / 1.6) : moonI * .5);
   cloudU.sc.value.copy(hc).multiplyScalar(lights.hemi.intensity * 1.1).lerp(C(.5, .52, .6), 1 - tw); // at night cloud and fog glow from town light cloudU.op.value = 1;
@@ -557,7 +566,7 @@ setInterval(async () => { if (!active || refreshing || document.hidden) return; 
 let ready = null;
 // the downloads start as soon as this file loads (while the intro's other steps run); the intro then waits for them here
 const fetched = (() => { const end = Math.floor(Date.now() / STEP) * STEP, times = []; for (let t = end; t >= dayStart() - STEP; t -= STEP) times.push(t);
-  return Promise.all([getObs(), getFrames(times), getForecast(), getTemps()]); })();
+  return Promise.all([getObs(), getFrames(times), getForecast(), getTemps(), getNight()]); })();
 window.ccWxReady = () => ready || (ready = (async () => { prep(.02);
   await fetched; T = Date.now();
   // build everything once, hidden behind the coin, so the first click shows it at once
@@ -571,15 +580,15 @@ window.ccWxReady = () => ready || (ready = (async () => { prep(.02);
 // Kevin 2026-12-12 (v3): "like rewinding a clock really quickly". Time runs backward continuously, nights included: the real sun,
 // moon and stars wheel west to east, each night lit by that night's moon (phase and height), and the stars streak into trails.
 // The first day takes about a second, then faster and faster: six days in 3.6 s.
-const RW_MS = 5200, RW_DAYS = 6, RW_EXP = 2.1, SIDEREAL = 2 * Math.PI / 86164.1e3;
+const RW_MS = 5200, RW_DAYS = 6, RW_EXP = 2.6, SIDEREAL = 2 * Math.PI / 86164.1e3;
 let spinSign = 0;   // which way the equatorial frame turns as time runs forward, worked out once from the ephemeris
 function spinDir() { if (spinSign) return spinSign; const d = new Date(), R0 = A.Rotation_EQJ_HOR(d, OBS), R1 = A.Rotation_EQJ_HOR(new Date(d.getTime() + 36e5), OBS), a = SIDEREAL * 36e5;
   const v = new A.Vector(1, 0, 0, d), want = A.RotateVector(R1, v), try_ = sg => A.RotateVector(R0, new A.Vector(Math.cos(sg * a), Math.sin(sg * a), 0, d));
   const e = sg => { const w = try_(sg); return (w.x - want.x) ** 2 + (w.y - want.y) ** 2 + (w.z - want.z) ** 2; }; return spinSign = e(1) < e(-1) ? 1 : -1; }
-// Kevin 2026-12-12: no labels while it rewinds, and the towns shrink back through their real city limits (bounds/places.json, drawn by
-// bounds.js from window.ccRwYear) while the History map fades in under today's map, so the land without towns comes up underneath
+// Kevin 2026-12-12/13: no labels or town lines while it rewinds (bounds.js skips them while window.ccRwYear is set), and today's map
+// picture slowly dissolves into the old History map: today's tiles are drawn see-through on top of the History tiles, fading out
 const RW_Y0 = new Date().getFullYear() + new Date().getMonth() / 12, RW_Y1 = 1840;
-function tileLook(g, a) { if (!g) return; const on = a < 1;
+function tileLook(g, a, force) { if (!g) return; const on = force || a < 1; /* while the rewind runs today's map always sits on top of the History map, even at full strength */
   for (const o of g.children) { const t = o.material; if (!t) continue;
     if (t.transparent !== on) { t.transparent = on; t.needsUpdate = true; }
     t.opacity = a; t.depthWrite = !on; t.polygonOffset = on; t.polygonOffsetFactor = -1; t.polygonOffsetUnits = -4; } }
@@ -588,8 +597,8 @@ function rwOverlay() { const ov0 = cc.override, base = cc.zoomNow ? cc.zoomNow()
   cc.override = z => { if (z && base && z !== base) { x.z = z; x.at = performance.now(); return; }
     if (x.z) { x.z.setActive(false); x.z = null; } x.left = true; ov0(z); };
   x.set = u => { window.ccRwYear = RW_Y0 - (RW_Y0 - RW_Y1) * sm(.04, .86, u);
-    if (x.z) { x.z.update(); x.a = Math.min(sm(.25, 1, u), (performance.now() - x.at) / 1500); tileLook(base && base.group, 1 - x.a); } };
-  x.end = () => { cc.override = ov0; tileLook(base && base.group, 1); document.body.classList.remove('ccrw'); window.ccRwYear = undefined;
+    if (x.z) { x.z.update(); x.a = Math.min(sm(.04, .32, u), (performance.now() - x.at) / 1500) /* over the first, slow stretch of the rewind (the first hours back), while the light still shows it */; tileLook(base && base.group, 1 - x.a, true); } nightFade = 1 - x.a; };
+  x.end = () => { cc.override = ov0; nightFade = 1; tileLook(base && base.group, 1); document.body.classList.remove('ccrw'); window.ccRwYear = undefined;
     if (x.z && !x.left) ov0(x.z); x.z = null; cc.kick(3); };
   return x; }
 { const s = document.createElement('style'); s.textContent = 'body.ccrw #pins, body.ccrw #shapes, body.ccrw #era { visibility: hidden; }'; document.head.append(s); }

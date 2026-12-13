@@ -24,8 +24,8 @@ document.body.append(cv); const g2 = cv.getContext('2d');
 
 // the year shown: the History dial, else today
 const NOW = (() => { const t = new Date(); return t.getFullYear() + (t.getMonth() + t.getDate() / 31) / 12; })();
-const rwY = () => typeof window.ccRwYear === 'number'; // History rewind (weather.js): the towns shrink back through their limits, no names
-const year = () => { if (rwY()) return window.ccRwYear; const y = window.ccHistYear; return typeof y === 'number' && isFinite(y) ? y : NOW; };
+const rwY = () => typeof window.ccRwYear === 'number'; // History rewind (weather.js): no town lines or names while it runs
+const year = () => { const y = window.ccHistYear; return typeof y === 'number' && isFinite(y) ? y : NOW; };
 const dy = s => { const [y, m, d] = s.split('-').map(Number); return y + (m - 1 + (d - 1) / 31) / 12; };
 const version = (p, Y) => { if (p.end && Y >= p.end) return null; let v = null; for (const k of p.v) if (k.y <= Y) v = k; return v; };
 function precSet(Y) { let s = null; for (const x of SETS) if (dy(x.d) <= Y) s = x; if (!s) return null;
@@ -58,7 +58,7 @@ function draw() {
       if (!v) { if (p.inc && dy(p.inc) <= Y && p.p && proj(p.p[0], ground(p.p[0], p.p[1]) + 6, p.p[1])) labels.push([q[0], q[1], p, true]); continue; } // incorporated, limits not yet mapped: name only
       const path = new Path2D(); if (v.l) { v.p3 = v.p3 || v.l.map(drape); for (const l of v.p3) trace(l, path, false); } else { v.p3 = v.p3 || v.r.map(poly => poly.map(drape)); for (const poly of v.p3) for (const r of poly) trace(r, path, true); } // v.l = open lines as printed on a dated map
       const city = p.k === 'city';
-      if (rwY()) { if (city) { g2.fillStyle = 'rgba(255,236,190,.3)'; if (!v.l) g2.fill(path, 'evenodd'); g2.strokeStyle = 'rgba(255,236,190,.85)'; g2.lineWidth = LW * 1.4; g2.stroke(path); } continue; }
+      if (rwY()) continue; // History rewind: no town lines or names (Kevin 2026-12-13: only the map picture dissolves)
       if ((!window.ccLayers || window.ccLayers.towns !== false) && la > 0) { // town boundaries on/off (Layers menu in news.js)
       g2.globalAlpha = la; g2.setLineDash(city ? [] : [4, 4]); g2.strokeStyle = 'rgba(0,0,0,.4)'; g2.lineWidth = LW * (city ? 3.2 : 2.2); g2.stroke(path);
       g2.strokeStyle = city ? 'rgba(255,236,190,.9)' : 'rgba(255,255,255,.55)'; g2.lineWidth = LW * (city ? 1.4 : .9); g2.stroke(path); g2.setLineDash([]); g2.globalAlpha = 1; }

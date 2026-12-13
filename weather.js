@@ -554,6 +554,9 @@ function mountTrack(slot) { slotEl = document.createElement('div'); slotEl.id = 
   slotEl.addEventListener('pointerdown', e => { drag = true; slotEl.setPointerCapture(e.pointerId); go(e); });
   slotEl.addEventListener('pointermove', e => drag && go(e)); slotEl.addEventListener('pointerup', () => { drag = false; });
   drawTrack(); }
+// the bar's ‹ › buttons and the arrow keys (Kevin 2026-12-13: they did nothing here): one hour back or forward on the dial, on the hour
+addEventListener('keydown', e => { if (!active || (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') || e.metaKey || e.ctrlKey || e.altKey || /INPUT|SELECT|TEXTAREA/.test(e.target.tagName)) return; e.preventDefault();
+  const k = e.key === 'ArrowLeft' ? -1 : 1, h = 36e5, n = k < 0 ? Math.ceil(T / h) * h - h : Math.floor(T / h) * h + h, t = Math.max(t0(), Math.min(t1(), n)); T = isNow(t) ? Date.now() : t; apply(); });
 
 // rain moves; everything else only when something changes
 let lastF = 0, lastR = 0; (function loop(t) { requestAnimationFrame(loop); if (!active) return;
@@ -588,7 +591,7 @@ window.ccWxReady = () => ready || (ready = (async () => { prep(.02);
 // Kevin 2026-12-12 (v3): "like rewinding a clock really quickly". Time runs backward continuously, nights included: the real sun,
 // moon and stars wheel west to east, each night lit by that night's moon (phase and height), and the stars streak into trails.
 // The first day takes about a second, then faster and faster: six days in 3.6 s.
-const RW_MS = 16000, RW_DAYS = 12, RW_EXP = 2.4, /* Kevin 2026-12-13: more days and nights, slower, the shrinking later */ SIDEREAL = 2 * Math.PI / 86164.1e3;
+const RW_MS = 20000, RW_DAYS = 12, RW_EXP = 2.4, /* Kevin 2026-12-13: more days and nights, slower, the shrinking later and lasting to the last turn */ SIDEREAL = 2 * Math.PI / 86164.1e3;
 let spinSign = 0;   // which way the equatorial frame turns as time runs forward, worked out once from the ephemeris
 function spinDir() { if (spinSign) return spinSign; const d = new Date(), R0 = A.Rotation_EQJ_HOR(d, OBS), R1 = A.Rotation_EQJ_HOR(new Date(d.getTime() + 36e5), OBS), a = SIDEREAL * 36e5;
   const v = new A.Vector(1, 0, 0, d), want = A.RotateVector(R1, v), try_ = sg => A.RotateVector(R0, new A.Vector(Math.cos(sg * a), Math.sin(sg * a), 0, d));
@@ -612,12 +615,13 @@ function rwOverlay() { const ov0 = cc.override, base = cc.zoomNow ? cc.zoomNow()
   x.set = u => { window.ccRwYear = RW_Y0 - (RW_Y0 - RW_Y1) * sm(.04, .86, u);
     // Kevin 2026-12-13: today's map stays while the days start spinning back, then over the cycles it shrinks back into circles
     // around the town centres (tiles.js cRw*), so the old map comes up from the open country inwards; the centres go last
-    if (x.z) { x.z.update(); x.a = sm(.42, .95, u); wx.rwOn.value = 1; wx.rwR.value = RW_RMAX * Math.pow(1 - x.a, 1.4); tileLook(base && base.group, 1 - sm(.94, 1, u), true); } nightFade = 1 - x.a; };
-  x.show = () => { document.body.classList.remove('ccrw'); window.ccRwYear = undefined; cc.kick(3); }; /* labels, pins and town lines come back */
+    if (x.z) { x.z.update(); x.a = sm(.4, 1, u); wx.rwOn.value = 1; wx.rwR.value = RW_RMAX * Math.pow(1 - x.a, 1.4); tileLook(base && base.group, 1 - sm(.5, 1, u), true); /* Kevin 2026-12-13: the circles fade out while they shrink */ } nightFade = 1 - x.a; };
+  x.show = () => { const b = document.body; b.classList.add('ccrwin'); window.ccRwYear = undefined; cc.kick(3); /* labels, pins and town lines come back, fading in (Kevin 2026-12-13: not blinking in) */
+    requestAnimationFrame(() => requestAnimationFrame(() => { b.classList.remove('ccrw'); setTimeout(() => b.classList.remove('ccrwin'), 2200); })); };
   x.end = hold => { cc.override = ov0; nightFade = 1; wx.rwOn.value = 0; tileLook(base && base.group, 1); if (!hold) x.show();
     if (x.z && !x.left) ov0(x.z); x.z = null; cc.kick(3); };
   return x; }
-{ const s = document.createElement('style'); s.textContent = 'body.ccrw #pins, body.ccrw #shapes, body.ccrw #era { visibility: hidden; }'; document.head.append(s); }
+{ const s = document.createElement('style'); s.textContent = 'body.ccrw #pins, body.ccrw #shapes, body.ccrw #era, body.ccrw #bounds { opacity: 0 !important; } body.ccrw:not(.ccrwin) #pins { visibility: hidden; } body.ccrwin #pins, body.ccrwin #shapes, body.ccrwin #era, body.ccrwin #bounds { transition: opacity 1.8s ease; }'; document.head.append(s); }
 
 function rewind() { if (LIGHT || active || rw || !sk) return; rw = true; const T0 = Date.now(), t0 = performance.now(), was = wx.on.value;
   unfade(); wx.on.value = 1; sky.visible = true; clouds.visible = rain.visible = false;
@@ -634,7 +638,8 @@ function rewind() { if (LIGHT || active || rw || !sk) return; rw = true; const T
     if (trails) trails.visible = false; ov.end(true);
     rw = false; fadeOut(() => { T = Date.now(); ov.show(); }); };
   requestAnimationFrame(step); }
-document.addEventListener('click', e => { const b = e.target.closest && e.target.closest('#mode button[data-m="hist"]'); if (b && !b.classList.contains('on')) rewind(); }, true);
+// from any tab (Kevin 2026-12-13): from Weather it starts once Weather has handed back (news.js runs leave() after this capture handler)
+document.addEventListener('click', e => { const b = e.target.closest && e.target.closest('#mode button[data-m="hist"]'); if (b && !b.classList.contains('on')) { if (active) setTimeout(rewind, 0); else rewind(); } }, true);
 
 // ---- leaving Weather (Kevin 2026-12-12): the light eases back to the map's usual light, the clouds and rain thin away and the sun,
 // moon and stars fade, over about a second and a half, instead of switching off at once

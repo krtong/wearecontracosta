@@ -503,9 +503,10 @@ function apply() { window.ccTempSig = active + ':' + Math.round(T / 6e4) + ':' +
   // sky light: blue by day, warm in twilight, deep blue at night (a little more under a moon); greyer and softer under cloud
   const tw = sm(-14, 4, sk.sAlt), twc = 1 - Math.abs(sm(-12, 6, sk.sAlt) * 2 - 1);
   let hc = mixC(C(.32, .4, .7), C(.82, .9, 1), tw).lerp(sunC.clone().lerp(C(.95, .62, .7), .3), twc * .7); hc.lerp(C(.85, .86, .88), cover * .7);
-  lights.hemi.color.copy(hc); lights.hemi.groundColor.copy(mixC(C(.05, .05, .07), C(.23, .2, .18), tw));
+  if (rw) hc.lerp(C(.6, .66, .86), .55 * (1 - tw)); /* Kevin 2026-12-13: rewind nights read as bright moonlight, never black */
+  lights.hemi.color.copy(hc); lights.hemi.groundColor.copy(mixC(rw ? C(.2, .2, .25) : C(.05, .05, .07), C(.23, .2, .18), tw));
   // under a clear sky most light comes straight from the sun and shadows are deep; under cloud the sky's light fills them in
-  lights.hemi.intensity = (.42 + .4 * tw ** 1.6) * (rw ? 1.15 : .7 + .65 * cover) + .3 * sk.frac * moonUp; lights.fill.intensity = 0; // night: the towns' sky glow, and a full moon lights the land a lot more than a new one
+  lights.hemi.intensity = rw ? 1.25 - .3 * tw + .3 * sk.frac * moonUp : (.42 + .4 * tw ** 1.6) * (.7 + .65 * cover) + .3 * sk.frac * moonUp; lights.fill.intensity = 0; // night: the towns' sky glow, and a full moon lights the land a lot more than a new one
   wx.k.value = .85; wx.h.value = cloudH; wx.nk.value = (1 - sm(-6, 1, sk.sAlt)) * nightFade; // town lights on from sunset (sun 1 degree up) to dark (6 below), off again at dawn
   cloudU.bmin.value.y = Math.max(0, hLo - 20); cloudU.bmax.value.y = hHi + 40; rainU.base.value = baseM;
   cloudU.lc.value.copy(useSun ? sunC : C(.72, .8, 1)).multiplyScalar(useSun ? Math.min(1, sunI / 1.6) : moonI * .5);
@@ -605,14 +606,16 @@ function rwOverlay() { const ov0 = cc.override, base = cc.zoomNow ? cc.zoomNow()
     // Kevin 2026-12-13: today's map stays while the days start spinning back, then over the cycles it shrinks back into circles
     // around the town centres (tiles.js cRw*), so the old map comes up from the open country inwards; the centres go last
     if (x.z) { x.z.update(); x.a = sm(.2, .92, u); wx.rwOn.value = 1; wx.rwR.value = RW_RMAX * Math.pow(1 - x.a, 1.4); tileLook(base && base.group, 1 - sm(.88, 1, u), true); } nightFade = 1 - x.a; };
-  x.end = () => { cc.override = ov0; nightFade = 1; wx.rwOn.value = 0; tileLook(base && base.group, 1); document.body.classList.remove('ccrw'); window.ccRwYear = undefined;
+  x.show = () => { document.body.classList.remove('ccrw'); window.ccRwYear = undefined; cc.kick(3); }; /* labels, pins and town lines come back */
+  x.end = hold => { cc.override = ov0; nightFade = 1; wx.rwOn.value = 0; tileLook(base && base.group, 1); if (!hold) x.show();
     if (x.z && !x.left) ov0(x.z); x.z = null; cc.kick(3); };
   return x; }
 { const s = document.createElement('style'); s.textContent = 'body.ccrw #pins, body.ccrw #shapes, body.ccrw #era { visibility: hidden; }'; document.head.append(s); }
 
 function rewind() { if (LIGHT || active || rw || !sk) return; rw = true; const T0 = Date.now(), t0 = performance.now(), was = wx.on.value;
   unfade(); wx.on.value = 1; sky.visible = true; clouds.visible = rain.visible = false;
-  const back = u => RW_DAYS * 864e5 * Math.pow(u, RW_EXP), sd = spinDir(); if (trails) trails.visible = true;
+  const span = RW_DAYS * 864e5 + ((T0 - Date.UTC(2000, 0, 1, 21)) % 864e5 + 864e5) % 864e5; /* Kevin 2026-12-13: ends on a bright early afternoon (about 1 PM in the county), so the light never finishes dark */
+  const back = u => span * Math.pow(u, RW_EXP), sd = spinDir(); if (trails) trails.visible = true;
   const ov = rwOverlay(); let el = 0, lastP = performance.now();
   const step = () => { if (active) { ov.end(); return; } /* Weather opened mid-rewind: its enter() already cleared rw and applied the real weather */
     const nowP = performance.now(); el += Math.min(nowP - lastP, 50); lastP = nowP; const u = Math.min(1, el / RW_MS); /* the clock counts drawn frames (at most 50 ms each), so a slow first frame after the click can't skip the start */
@@ -621,8 +624,8 @@ function rewind() { if (LIGHT || active || rw || !sk) return; rw = true; const T
     // the trail: the sky crossed in the last 1/12 s of the animation (at most 2 hours of turn)
     const tr = Math.min(2 * 36e5, back(u) - back(Math.max(0, u - 1 / (12 * RW_MS / 1000)))); trailU.spin.value = sd * SIDEREAL * tr;
     if (u < 1) return requestAnimationFrame(step);
-    if (trails) trails.visible = false; ov.end();
-    rw = false; fadeOut(() => { T = Date.now(); }); };
+    if (trails) trails.visible = false; ov.end(true);
+    rw = false; fadeOut(() => { T = Date.now(); ov.show(); }); };
   requestAnimationFrame(step); }
 document.addEventListener('click', e => { const b = e.target.closest && e.target.closest('#mode button[data-m="hist"]'); if (b && !b.classList.contains('on')) rewind(); }, true);
 

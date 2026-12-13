@@ -24,7 +24,8 @@ document.body.append(cv); const g2 = cv.getContext('2d');
 
 // the year shown: the History dial, else today
 const NOW = (() => { const t = new Date(); return t.getFullYear() + (t.getMonth() + t.getDate() / 31) / 12; })();
-const year = () => { const y = window.ccHistYear; return typeof y === 'number' && isFinite(y) ? y : NOW; };
+const rwY = () => typeof window.ccRwYear === 'number'; // History rewind (weather.js): the towns shrink back through their limits, no names
+const year = () => { if (rwY()) return window.ccRwYear; const y = window.ccHistYear; return typeof y === 'number' && isFinite(y) ? y : NOW; };
 const dy = s => { const [y, m, d] = s.split('-').map(Number); return y + (m - 1 + (d - 1) / 31) / 12; };
 const version = (p, Y) => { if (p.end && Y >= p.end) return null; let v = null; for (const k of p.v) if (k.y <= Y) v = k; return v; };
 function precSet(Y) { let s = null; for (const x of SETS) if (dy(x.d) <= Y) s = x; if (!s) return null;
@@ -37,7 +38,7 @@ function draw() {
   const { camera, THREE } = cc, Y = year(), tab = window.ccTabs ? window.ccTabs.active : '';
   const ps = PL.map(p => [p, version(p, Y)]), pr = null; // precinct lines only in the Calendar tab (Kevin: the map was too busy)
   const state = ps.map(([p, v]) => v ? v.y : (p.inc && dy(p.inc) <= Y ? 'i' : '-')).join() + '|' + (pr ? pr.l.length : 0);
-  const key = state + camera.matrixWorld.elements.join() + camera.projectionMatrix.elements[0] + w + h + !!hgt + tab + window.ccLabels + JSON.stringify(window.ccLayers || 0) + window.ccPinSig + window.ccTempSig;
+  const key = state + camera.matrixWorld.elements.join() + camera.projectionMatrix.elements[0] + w + h + !!hgt + tab + window.ccLabels + JSON.stringify(window.ccLayers || 0) + window.ccPinSig + window.ccTempSig + rwY();
   if (key === lastKey) return; lastKey = key;
   g2.setTransform(dpr, 0, 0, dpr, 0, 0); g2.clearRect(0, 0, w, h);
   pc = pc || camera.clone(); pc.copy(camera); pc.far = 1e7; pc.updateProjectionMatrix(); pc.updateMatrixWorld();
@@ -57,6 +58,7 @@ function draw() {
       if (!v) { if (p.inc && dy(p.inc) <= Y && p.p && proj(p.p[0], ground(p.p[0], p.p[1]) + 6, p.p[1])) labels.push([q[0], q[1], p, true]); continue; } // incorporated, limits not yet mapped: name only
       const path = new Path2D(); if (v.l) { v.p3 = v.p3 || v.l.map(drape); for (const l of v.p3) trace(l, path, false); } else { v.p3 = v.p3 || v.r.map(poly => poly.map(drape)); for (const poly of v.p3) for (const r of poly) trace(r, path, true); } // v.l = open lines as printed on a dated map
       const city = p.k === 'city';
+      if (rwY()) { if (city) { g2.fillStyle = 'rgba(255,236,190,.3)'; if (!v.l) g2.fill(path, 'evenodd'); g2.strokeStyle = 'rgba(255,236,190,.85)'; g2.lineWidth = LW * 1.4; g2.stroke(path); } continue; }
       if ((!window.ccLayers || window.ccLayers.towns !== false) && la > 0) { // town boundaries on/off (Layers menu in news.js)
       g2.globalAlpha = la; g2.setLineDash(city ? [] : [4, 4]); g2.strokeStyle = 'rgba(0,0,0,.4)'; g2.lineWidth = LW * (city ? 3.2 : 2.2); g2.stroke(path);
       g2.strokeStyle = city ? 'rgba(255,236,190,.9)' : 'rgba(255,255,255,.55)'; g2.lineWidth = LW * (city ? 1.4 : .9); g2.stroke(path); g2.setLineDash([]); g2.globalAlpha = 1; }
@@ -64,7 +66,7 @@ function draw() {
     }
     // names: cities first, skip any that would overlap one already placed
     const boxes = [...(window.ccPinBoxes || [])], nb = boxes.length; labels.sort((a, b) => (a[2].k === 'city' ? 0 : 1) - (b[2].k === 'city' ? 0 : 1));
-    if (window.ccLabels !== false) for (let [x, y, p, early] of labels) { // map labels on/off (Key menu in news.js)
+    if (window.ccLabels !== false && !rwY()) for (let [x, y, p, early] of labels) { // map labels on/off (Key menu in news.js)
       if (x < 0 || x > w || y < 0 || y > h) continue; const city = p.k === 'city', fs = (city ? 11 : 9.5) * (PHONE ? .78 : 1);
       g2.font = (city ? '600 ' : 'italic 500 ') + fs + 'px ' + F; const tp = window.ccTownTemp && window.ccTownTemp(p.n), R = tp ? Math.round(fs * .95 + 2) : 0, tw = g2.measureText(p.n).width, b = [x - tw / 2 - 2, Math.min(y - fs, y - fs * .35 - R), x + tw / 2 + 2 + (tp ? 2 * R + 4 : 0), Math.max(y + 3, y - fs * .35 + R)]; // Weather tab: a °F circle right of the name
       const hit = d => boxes.some(o => b[0] < o[2] && b[2] > o[0] && b[1] + d < o[3] && b[3] + d > o[1]), lab = d => boxes.slice(nb).some(o => b[0] < o[2] && b[2] > o[0] && b[1] + d < o[3] && b[3] + d > o[1]), dy = [0, -(fs + 10), fs + 10].find(d => !hit(d) && !(d && lab(d))); // a pin on the town's spot: the name moves just above or below it (Kevin 2026-12-10)

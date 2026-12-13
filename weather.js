@@ -131,10 +131,25 @@ const starVS = `attribute float mag; attribute vec3 col; uniform mat3 rot; unifo
 const starFS = `varying vec3 vC; varying float vA; void main(){ vec2 q = gl_PointCoord * 2.0 - 1.0; float r = dot(q, q); if (r > 1.0) discard;
   gl_FragColor = vec4(mix(vec3(1.0), vC, 0.55), vA * exp(-r * 2.6)); }`;
 const starMat = () => new THREE.ShaderMaterial({ uniforms: starU, vertexShader: starVS, fragmentShader: starFS, transparent: true, depthWrite: false, fog: false });
+let trails = null; const trailU = { rot: starU.rot, D: starU.D, lim: starU.lim, k: starU.k, spin: { value: 0 } };
 let stars = null; if (starsBuf) { const n = starsBuf.byteLength / 10, dv = new DataView(starsBuf), P = new Float32Array(n * 3), M = new Float32Array(n), Cc = new Float32Array(n * 3);
   for (let i = 0; i < n; i++) { const o = i * 10; for (let j = 0; j < 3; j++) { P[i * 3 + j] = dv.getInt16(o + j * 2, true) / 32767; Cc[i * 3 + j] = dv.getUint8(o + 7 + j) / 255; } M[i] = dv.getUint8(o + 6) / 30 - 2; }
   const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(P, 3)); g.setAttribute('mag', new THREE.BufferAttribute(M, 1)); g.setAttribute('col', new THREE.BufferAttribute(Cc, 3));
-  g.boundingBox = new THREE.Box3(); g.boundingSphere = new THREE.Sphere(); stars = new THREE.Points(g, starMat()); stars.frustumCulled = false; stars.renderOrder = 1; sky.add(stars); }
+  g.boundingBox = new THREE.Box3(); g.boundingSphere = new THREE.Sphere(); stars = new THREE.Points(g, starMat()); stars.frustumCulled = false; stars.renderOrder = 1; sky.add(stars);
+  // star trails for the History rewind (Kevin 2026-12-12: "stars blurring" as the clock spins back): each star (brighter than 4.5,
+  // so it stays light) is also drawn as an arc of 6 short lines over the stretch of sky it crossed in the last moment of the
+  // animation, like a long-exposure photo. The arc turns about the celestial pole by the angle the earth turned (trail.spin).
+  const B = []; for (let i = 0; i < n; i++) if (M[i] < 4.5) B.push(i); const K = 6, V = B.length * K * 2, TP = new Float32Array(V * 3), TM = new Float32Array(V), TC = new Float32Array(V * 3), TF = new Float32Array(V);
+  let v = 0; for (const i of B) for (let k = 0; k < K; k++) for (const e of [k, k + 1]) { TP.set(P.subarray(i * 3, i * 3 + 3), v * 3); TC.set(Cc.subarray(i * 3, i * 3 + 3), v * 3); TM[v] = M[i]; TF[v] = e / K; v++; }
+  const tg = new THREE.BufferGeometry(); tg.setAttribute('position', new THREE.BufferAttribute(TP, 3)); tg.setAttribute('mag', new THREE.BufferAttribute(TM, 1)); tg.setAttribute('col', new THREE.BufferAttribute(TC, 3)); tg.setAttribute('f', new THREE.BufferAttribute(TF, 1));
+  tg.boundingBox = new THREE.Box3(); tg.boundingSphere = new THREE.Sphere();
+  trails = new THREE.LineSegments(tg, new THREE.ShaderMaterial({ uniforms: trailU, transparent: true, depthWrite: false, fog: false,
+    vertexShader: `attribute float mag, f; attribute vec3 col; uniform mat3 rot; uniform float D, lim, k, spin; varying vec3 vC; varying float vA;
+      void main(){ float a = spin * f, c = cos(a), s = sin(a); vec3 q = vec3(c * position.x - s * position.y, s * position.x + c * position.y, position.z);
+        vec3 d = normalize(rot * q); gl_Position = projectionMatrix * viewMatrix * vec4(cameraPosition + d * D, 1.0);
+        vA = k * smoothstep(lim + 0.4, lim - 0.6, mag) * smoothstep(0.0, 0.035, d.y) * clamp(pow(10.0, -0.4 * (mag - 2.5)), 0.45, 1.0) * (1.0 - 0.8 * f); vC = col; }`,
+    fragmentShader: `varying vec3 vC; varying float vA; void main(){ gl_FragColor = vec4(mix(vec3(1.0), vC, 0.5), vA); } /* plain alpha: an alpha of 1 would print dark lines over the page backdrop */` }));
+  trails.frustumCulled = false; trails.renderOrder = 1; trails.visible = false; sky.add(trails); }
 // planets: their directions from the county (already in the scene's frame, so this set's rot stays the identity)
 const PLAN = [['Mercury', [1, .93, .85]], ['Venus', [1, .98, .9]], ['Mars', [1, .62, .42]], ['Jupiter', [1, .95, .84]], ['Saturn', [1, .9, .7]], ['Uranus', [.8, .95, 1]]];
 const planU = { ...starU, rot: { value: new THREE.Matrix3() } };
@@ -469,7 +484,7 @@ function apply() { window.ccTempSig = active + ':' + Math.round(T / 6e4) + ':' +
   const day = sm(-6, 6, sk.sAlt), sunUp = sm(-.8, 5, sk.sAlt), moonUp = sm(-.8, 5, sk.mAlt) * (1 - sm(-4, 2, sk.sAlt)); // moonlight counts once the sun is down
   const warm = 1 - sm(2, 32, sk.sAlt), sl = sunLight(sk.sAlt);
   const sunC = sl.c, sunI = 2.6 * sunUp * Math.pow(sl.k, .35) * (1.08 - .2 * cover) * (1 + .6 * (1 - sm(2, 15, sk.sAlt)));   // golden hour: the low sun's light reads stronger on the land (Kevin wanted sunsets more vivid)   // a little stronger under a clear sky, so its shadows are crisper
-  const moonI = .9 * sk.frac * moonUp, useSun = sunI >= moonI * .5;
+  const moonI = 1.3 * sk.frac * moonUp, useSun = sunI >= moonI * .5;
   const L = useSun ? sv : mv; wx.dir.value.copy(L); bakeLight(L);
   lights.sun.position.copy(L).multiplyScalar(40000); lights.sun.color.copy(useSun ? sunC : C(.72, .8, 1)); lights.sun.intensity = useSun ? sunI : moonI;
   // sky light: blue by day, warm in twilight, deep blue at night (a little more under a moon); greyer and softer under cloud
@@ -477,7 +492,7 @@ function apply() { window.ccTempSig = active + ':' + Math.round(T / 6e4) + ':' +
   let hc = mixC(C(.32, .4, .7), C(.82, .9, 1), tw).lerp(sunC.clone().lerp(C(.95, .62, .7), .3), twc * .7); hc.lerp(C(.85, .86, .88), cover * .7);
   lights.hemi.color.copy(hc); lights.hemi.groundColor.copy(mixC(C(.05, .05, .07), C(.23, .2, .18), tw));
   // under a clear sky most light comes straight from the sun and shadows are deep; under cloud the sky's light fills them in
-  lights.hemi.intensity = (.14 + .5 * tw ** 1.6) * (.7 + .65 * cover) + .12 * sk.frac * moonUp; lights.fill.intensity = 0;
+  lights.hemi.intensity = (.24 + .5 * tw ** 1.6) * (.7 + .65 * cover) + .3 * sk.frac * moonUp;   // night: the towns' sky glow, and a full moon lights the land a lot more than a new one lights.fill.intensity = 0;
   wx.k.value = .85; wx.h.value = cloudH;
   cloudU.bmin.value.y = Math.max(0, hLo - 20); cloudU.bmax.value.y = hHi + 40; rainU.base.value = baseM;
   cloudU.lc.value.copy(useSun ? sunC : C(.72, .8, 1)).multiplyScalar(useSun ? Math.min(1, sunI / 1.6) : moonI * .5);
@@ -488,7 +503,7 @@ function apply() { window.ccTempSig = active + ':' + Math.round(T / 6e4) + ':' +
   wallU.wxK.value = .12 + .88 * lev; wallU.wxC.value.set(hc.r * .3 + .7, hc.g * .3 + .7, hc.b * .3 + .7);
   // the balls
   sunBall.visible = sk.sAlt > -.3; sunBall.material.color.copy(mixC(C(1, .97, .88), C(1, .6, .3), warm));
-  nightSky(T, sk.sAlt, sk.mAlt, sk.frac, cover);
+  nightSky(T, sk.sAlt, sk.mAlt, sk.frac, rw ? 0 : cover); /* the rewind draws no clouds, so its stars are not dimmed by them */
   moonBall.visible = true; moonU.sun.value.copy(sv).sub(mv.clone().multiplyScalar(3.844e8 / 1.496e11)).normalize(); // from the moon toward the sun
   orientMoon(mv.clone().negate(), sk.north, sk.lon, sk.lat); moonU.k.value = 1 - .35 * day; moonU.day.value = day;
   cc.kick(3); drawTrack(); }
@@ -549,21 +564,44 @@ window.ccWxReady = () => ready || (ready = (async () => { prep(.02);
 // ---- History's opening (Kevin 2026-12-12): time runs backward. The real sun, moon and stars wheel back across the sky (rising in
 // the west, setting in the east) and the land goes through its days and nights in reverse: the first day slowly, then faster and
 // faster, about six days in all, while the History map gets ready. The background stays as it is.
-// Kevin 2026-12-12 (v2): nights skipped (the land just went black). Each day is only its daylight, run backward from sunset to
-// sunrise, so the sun swings west to east and the shadows sweep back; then the previous day's sunset. The first day takes 1.1 s,
-// each earlier one about 30% less (six days, about 3.3 s).
-const RW_SEG = 1100, RW_K = .72, RW_DAYS = 6, RW_PAD = -18 * 6e4;   // each sweep stops while the sun is still ~3 degrees up, in its orange light
-function rwSegments(T0) { const f = (dir, from) => { try { const r = A.SearchAltitude(A.Body.Sun, OBS, dir, new Date(from), 1, -.833); return r ? r.date.getTime() : null; } catch (e) { return null; } };
-  const out = []; for (let k = 0; out.length < RW_DAYS && k < RW_DAYS + 2; k++) { const a = dayStart() - k * 864e5, rise = f(+1, a), set = rise && f(-1, rise); if (!rise || !set) continue;
-    const from = Math.min(T0, set + RW_PAD), to = rise - RW_PAD; if (from > to + 36e5) out.push([from, to]); }
-  return out; }
+// Kevin 2026-12-12 (v3): "like rewinding a clock really quickly". Time runs backward continuously, nights included: the real sun,
+// moon and stars wheel west to east, each night lit by that night's moon (phase and height), and the stars streak into trails.
+// The first day takes about a second, then faster and faster: six days in 3.6 s.
+const RW_MS = 5200, RW_DAYS = 6, RW_EXP = 2.1, SIDEREAL = 2 * Math.PI / 86164.1e3;
+let spinSign = 0;   // which way the equatorial frame turns as time runs forward, worked out once from the ephemeris
+function spinDir() { if (spinSign) return spinSign; const d = new Date(), R0 = A.Rotation_EQJ_HOR(d, OBS), R1 = A.Rotation_EQJ_HOR(new Date(d.getTime() + 36e5), OBS), a = SIDEREAL * 36e5;
+  const v = new A.Vector(1, 0, 0, d), want = A.RotateVector(R1, v), try_ = sg => A.RotateVector(R0, new A.Vector(Math.cos(sg * a), Math.sin(sg * a), 0, d));
+  const e = sg => { const w = try_(sg); return (w.x - want.x) ** 2 + (w.y - want.y) ** 2 + (w.z - want.z) ** 2; }; return spinSign = e(1) < e(-1) ? 1 : -1; }
+// Kevin 2026-12-12: no labels while it rewinds, and the towns shrink back through their real city limits (bounds/places.json, drawn by
+// bounds.js from window.ccRwYear) while the History map fades in under today's map, so the land without towns comes up underneath
+const RW_Y0 = new Date().getFullYear() + new Date().getMonth() / 12, RW_Y1 = 1840;
+function tileLook(g, a) { if (!g) return; const on = a < 1;
+  for (const o of g.children) { const t = o.material; if (!t) continue;
+    if (t.transparent !== on) { t.transparent = on; t.needsUpdate = true; }
+    t.opacity = a; t.depthWrite = !on; t.polygonOffset = on; t.polygonOffsetFactor = -1; t.polygonOffsetUnits = -4; } }
+function rwOverlay() { const ov0 = cc.override, base = cc.zoomNow ? cc.zoomNow() : null, x = { z: null, at: 0, a: 0, left: false };
+  document.body.classList.add('ccrw');
+  cc.override = z => { if (z && base && z !== base) { x.z = z; x.at = performance.now(); return; }
+    if (x.z) { x.z.setActive(false); x.z = null; } x.left = true; ov0(z); };
+  x.set = u => { window.ccRwYear = RW_Y0 - (RW_Y0 - RW_Y1) * sm(.04, .86, u);
+    if (x.z) { x.z.update(); x.a = Math.min(sm(.25, 1, u), (performance.now() - x.at) / 1500); tileLook(base && base.group, 1 - x.a); } };
+  x.end = () => { cc.override = ov0; tileLook(base && base.group, 1); document.body.classList.remove('ccrw'); window.ccRwYear = undefined;
+    if (x.z && !x.left) ov0(x.z); x.z = null; cc.kick(3); };
+  return x; }
+{ const s = document.createElement('style'); s.textContent = 'body.ccrw #pins, body.ccrw #shapes, body.ccrw #era { visibility: hidden; }'; document.head.append(s); }
+
 function rewind() { if (LIGHT || active || rw || !sk) return; rw = true; const T0 = Date.now(), t0 = performance.now(), was = wx.on.value;
   unfade(); wx.on.value = 1; sky.visible = true; clouds.visible = rain.visible = false;
-  const segs = rwSegments(T0), dur = segs.map((_, i) => RW_SEG * Math.pow(RW_K, i)), total = dur.reduce((a, b) => a + b, 0);
-  const step = () => { if (active) return; /* Weather opened mid-rewind: its enter() already cleared rw and applied the real weather */ let e = performance.now() - t0, i = 0;
-    while (i < segs.length - 1 && e > dur[i]) { e -= dur[i]; i++; }
-    if (segs.length) { const [a, b] = segs[i], u = Math.min(1, e / dur[i]); T = a + (b - a) * (u - .6 * Math.sin(2 * Math.PI * u) / (2 * Math.PI)); apply(); }   // slower near sunset and sunrise, so the orange light lingers
-    if (performance.now() - t0 < total) return requestAnimationFrame(step);
+  const back = u => RW_DAYS * 864e5 * Math.pow(u, RW_EXP), sd = spinDir(); if (trails) trails.visible = true;
+  const ov = rwOverlay();
+  const step = () => { if (active) { ov.end(); return; } /* Weather opened mid-rewind: its enter() already cleared rw and applied the real weather */
+    const u = Math.min(1, (performance.now() - t0) / RW_MS);
+    if (ov.left) { ov.end(); if (trails) trails.visible = false; rw = false; fadeOut(() => { T = Date.now(); }); return; } /* left History mid-rewind */
+    T = T0 - back(u); apply(); ov.set(u);
+    // the trail: the sky crossed in the last 1/12 s of the animation (at most 2 hours of turn)
+    const tr = Math.min(2 * 36e5, back(u) - back(Math.max(0, u - 1 / (12 * RW_MS / 1000)))); trailU.spin.value = sd * SIDEREAL * tr;
+    if (u < 1) return requestAnimationFrame(step);
+    if (trails) trails.visible = false; ov.end();
     rw = false; fadeOut(() => { T = Date.now(); }); };
   requestAnimationFrame(step); }
 document.addEventListener('click', e => { const b = e.target.closest && e.target.closest('#mode button[data-m="hist"]'); if (b && !b.classList.contains('on')) rewind(); }, true);
@@ -601,7 +639,7 @@ function faceLight() { if (LIGHT || !sk) return; const L = sk.sAlt > -.3 ? sv : 
 addEventListener('pointerdown', () => { anim = null; }, true);
 (function spin() { requestAnimationFrame(spin); if (anim) anim(); })();
 const tab = { id: 'weather', label: 'Weather',
-  enter(slot) { unfade(); active = true; rw = false; wx.on.value = 1; for (const o of [sky, clouds, rain]) o.visible = true; T = Date.now(); mountTrack(slot); apply(); faceLight(); },
+  enter(slot) { unfade(); if (trails) trails.visible = false; active = true; rw = false; wx.on.value = 1; for (const o of [sky, clouds, rain]) o.visible = true; T = Date.now(); mountTrack(slot); apply(); faceLight(); },
   leave() { active = false; window.ccTempSig = 'off'; slotEl = null; fadeOut(); } };
 if (window.ccTabs) window.ccTabs.add(tab); else addEventListener('cctabs-ready', () => window.ccTabs.add(tab), { once: true });
 window.ccWx = { get T() { return T; }, set T(v) { T = v; apply(); }, sat, rad, get obs() { return obs; }, get cover() { return cover; }, get sky() { return sk; }, cloudU, rainU, apply }; // for testing

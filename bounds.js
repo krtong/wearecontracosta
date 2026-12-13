@@ -38,7 +38,7 @@ function draw() {
   const { camera, THREE } = cc, Y = year(), tab = window.ccTabs ? window.ccTabs.active : '';
   const ps = PL.map(p => [p, version(p, Y)]), pr = null; // precinct lines only in the Calendar tab (Kevin: the map was too busy)
   const state = ps.map(([p, v]) => v ? v.y : (p.inc && dy(p.inc) <= Y ? 'i' : '-')).join() + '|' + (pr ? pr.l.length : 0);
-  const key = state + camera.matrixWorld.elements.join() + camera.projectionMatrix.elements[0] + w + h + !!hgt + tab + window.ccLabels + JSON.stringify(window.ccLayers || 0) + window.ccPinSig + window.ccTempSig + rwY();
+  const key = state + camera.matrixWorld.elements.join() + camera.projectionMatrix.elements[0] + w + h + !!hgt + tab + window.ccLabels + !!window.ccWxBare + JSON.stringify(window.ccLayers || 0) + window.ccPinSig + window.ccTempSig + rwY();
   if (key === lastKey) return; lastKey = key;
   g2.setTransform(dpr, 0, 0, dpr, 0, 0); g2.clearRect(0, 0, w, h);
   pc = pc || camera.clone(); pc.copy(camera); pc.far = 1e7; pc.updateProjectionMatrix(); pc.updateMatrixWorld();
@@ -59,7 +59,7 @@ function draw() {
       const path = new Path2D(); if (v.l) { v.p3 = v.p3 || v.l.map(drape); for (const l of v.p3) trace(l, path, false); } else { v.p3 = v.p3 || v.r.map(poly => poly.map(drape)); for (const poly of v.p3) for (const r of poly) trace(r, path, true); } // v.l = open lines as printed on a dated map
       const city = p.k === 'city';
       if (rwY()) continue; // History rewind: no town lines or names (Kevin 2026-12-13: only the map picture dissolves)
-      if ((!window.ccLayers || window.ccLayers.towns !== false) && la > 0) { // town boundaries on/off (Layers menu in news.js)
+      if ((!window.ccLayers || window.ccLayers.towns !== false) && !window.ccWxBare && la > 0) { /* ccWxBare: Weather's Labels button is off */ // town boundaries on/off (Layers menu in news.js)
       g2.globalAlpha = la; g2.setLineDash(city ? [] : [4, 4]); g2.strokeStyle = 'rgba(0,0,0,.4)'; g2.lineWidth = LW * (city ? 3.2 : 2.2); g2.stroke(path);
       g2.strokeStyle = city ? 'rgba(255,236,190,.9)' : 'rgba(255,255,255,.55)'; g2.lineWidth = LW * (city ? 1.4 : .9); g2.stroke(path); g2.setLineDash([]); g2.globalAlpha = 1; }
       if (proj(p.c[0], ground(p.c[0], p.c[1]) + 6, p.c[1])) labels.push([q[0], q[1], p, false]);

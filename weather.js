@@ -492,7 +492,7 @@ function apply() { window.ccTempSig = active + ':' + Math.round(T / 6e4) + ':' +
   let hc = mixC(C(.32, .4, .7), C(.82, .9, 1), tw).lerp(sunC.clone().lerp(C(.95, .62, .7), .3), twc * .7); hc.lerp(C(.85, .86, .88), cover * .7);
   lights.hemi.color.copy(hc); lights.hemi.groundColor.copy(mixC(C(.05, .05, .07), C(.23, .2, .18), tw));
   // under a clear sky most light comes straight from the sun and shadows are deep; under cloud the sky's light fills them in
-  lights.hemi.intensity = (.24 + .5 * tw ** 1.6) * (.7 + .65 * cover) + .3 * sk.frac * moonUp;   // night: the towns' sky glow, and a full moon lights the land a lot more than a new one lights.fill.intensity = 0;
+  lights.hemi.intensity = (.24 + .5 * tw ** 1.6) * (.7 + .65 * cover) + .3 * sk.frac * moonUp; lights.fill.intensity = 0; // night: the towns' sky glow, and a full moon lights the land a lot more than a new one
   wx.k.value = .85; wx.h.value = cloudH;
   cloudU.bmin.value.y = Math.max(0, hLo - 20); cloudU.bmax.value.y = hHi + 40; rainU.base.value = baseM;
   cloudU.lc.value.copy(useSun ? sunC : C(.72, .8, 1)).multiplyScalar(useSun ? Math.min(1, sunI / 1.6) : moonI * .5);

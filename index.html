@@ -535,6 +535,7 @@ if (aerial) { await aerial.warm().catch(() => null); setZoom(aerial); camera.upd
   while (performance.now() - t0 < 3000) { aerial.update(); step('photo', aerial.prog() * .98); if (!aerial.busy()) break; await new Promise(r => setTimeout(r, 40)); } }
 step('photo', 1);
 Object.assign(window.cc, { topSet: { base: aerB }, override: z => { zOver = z || null; applyZ(zOver || zBase); },
+  zoomNow: () => zoom, // the tile set drawn now (weather.js fades it over the History map during the History rewind)
   makeTiles: o => setupTiles({ THREE, model, camera, renderer, maskT, shadeT, meta, cx, cy, lite: PHONE, wx, ...o }) });
 // draw the model right away; the full loop below takes over once the zoom photo sets are set up
 // while the loading screen covers it, the county draws only once a second, so it does not take the graphics chip from the coin

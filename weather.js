@@ -15,6 +15,11 @@
 // newest pictures are added every 10 minutes. Registers with news.js's tab API (window.ccTabs).
 // Scene: x = UTM10 E - centre, z = centre - N, metres at 1:1.
 const cc = window.cc, { THREE, scene, renderer, camera, controls, wx, lights, wallU, maskT, meta } = cc;
+// Earth's curve (index.html): the map is drawn with the ground falling away from the county's middle by d^2 / 2R. The cloud
+// and haze volumes are marched along straight lines in that drawn space; CV turns a point there back into the flat map space the
+// clouds, haze and heights are kept in. CDMAX: the most the ground drops anywhere in the county (its corners)
+const CK = cc.curveKS || '0.0', CDMAX = Math.ceil(window.ccDrop ? window.ccDrop(Math.max(meta.x1 - meta.x0, meta.y1 - meta.y0) / 2 * 1.05, (meta.y1 - meta.y0) / 2 * 1.05) : 0);
+const CVGL = `vec3 CV(vec3 p){ return vec3(p.x, p.y + dot(p.xz, p.xz) * ${CK}, p.z); }`;
 const TIER = window.ccTier || 'full', PHONE = TIER !== 'full', LIGHT = TIER === 'light';
 const W = meta.x1 - meta.x0, H = meta.y1 - meta.y0, cx = W / 2, cy = H / 2;
 const STEP = PHONE ? 12e5 : 6e5;   // pictures every 10 minutes (20 on phones)
@@ -96,6 +101,7 @@ const SUN_R = Math.tan(0.533 / 2 * D2R), MOON_R = Math.tan(0.518 / 2 * D2R) * 1.
 const sky = new THREE.Group(); sky.visible = false; scene.add(sky);
 const sunBall = new THREE.Mesh(new THREE.SphereGeometry(1, 48, 24), new THREE.MeshBasicMaterial({ color: 0xfff4dc, fog: false, transparent: true }));
 // Kevin 2026-12-13: the sun sets behind an invisible horizon (level with the eye) instead of vanishing: the part below it isn't drawn
+sunBall.material.defines = { CC_FLAT: '' }; // the sun is in the sky, not on the curved ground
 sunBall.material.onBeforeCompile = sh => { sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vHz;').replace('#include <project_vertex>', '#include <project_vertex>\nvHz = (modelMatrix * vec4(transformed, 1.0)).xyz;');
   sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vHz;').replace('#include <clipping_planes_fragment>', '#include <clipping_planes_fragment>\nif (vHz.y < cameraPosition.y) discard;'); };
 let sunAltOv = null; // the sun's height while it rises (opening Weather) or sets (leaving it); null = its real height
@@ -127,15 +133,19 @@ function orientMoon(toUs, north, lon, lat) { const L = lon * D2R, B = lat * D2R;
 // clouds are in front. Brightness sets each point's size and strength (planets by astronomy-engine's magnitudes). Stars come out
 // through twilight as the sun sinks (brightest first), a bright moon hides the faintest, and cloud cover dims them.
 const starsBuf = await fetch('stars.bin').then(r => r.ok ? r.arrayBuffer() : null).catch(() => null);
-const starU = { rot: { value: new THREE.Matrix3() }, D: { value: 1e6 }, lim: { value: 6.5 }, k: { value: 0 }, px: { value: Math.min(2, devicePixelRatio || 1) } };
-// Kevin 2026-12-13: stars also show below the horizon line (fading out toward straight down), so looking down at the county still shows them around it
-const starVS = `attribute float mag; attribute vec3 col; uniform mat3 rot; uniform float D, lim, k, px; varying vec3 vC; varying float vA;
+const starU = { rot: { value: new THREE.Matrix3() }, D: { value: 1e6 }, lim: { value: 6.5 }, k: { value: 0 }, px: { value: Math.min(2, devicePixelRatio || 1) }, hb: { value: 1.5 } };
+// Kevin 2026-12-13: stars also show a little below the horizon line, so looking down at the county still shows some around it; they fade out
+// between about 9 and 33 degrees down (Kevin 2026-12-14: zoomed out, stars showed all the way under the county)
+const starVS = `attribute float mag; attribute vec3 col; uniform mat3 rot; uniform float D, lim, k, px, hb; varying vec3 vC; varying float vA;
   void main(){ vec3 d = normalize(rot * position); vec4 w = vec4(cameraPosition + d * D, 1.0); gl_Position = projectionMatrix * viewMatrix * w;
-    float m = mag; vA = k * smoothstep(lim + 0.4, lim - 0.6, m) * (d.y > 0.0 ? mix(0.6, 1.0, smoothstep(0.0, 0.05, d.y)) : 0.6 * (1.0 - smoothstep(0.0, 0.8, -d.y))) * clamp(pow(10.0, -0.4 * (m - 2.5)), 0.42, 1.0);
+    float m = mag; vA = k * smoothstep(lim + 0.4, lim - 0.6, m) * (d.y > 0.0 ? mix(0.6, 1.0, smoothstep(0.0, 0.05, d.y)) : 0.6 * (1.0 - smoothstep(0.15, 0.55, -d.y))) * clamp(pow(10.0, -0.4 * (m - 2.5)), 0.42, 1.0); vA = min(1.0, vA * hb); /* hb: brighter, never bigger (Kevin 2026-12-13: bigger points looked blurry) */
     gl_PointSize = px * (1.8 + 1.1 * pow(max(0.0, 4.6 - m), 0.85)); vC = col; if (vA < 0.01) gl_Position = vec4(2.0, 2.0, 2.0, 1.0); }`;
 const starFS = `varying vec3 vC; varying float vA; void main(){ vec2 q = gl_PointCoord * 2.0 - 1.0; float r = dot(q, q); if (r > 1.0) discard;
   gl_FragColor = vec4(mix(vec3(1.0), vC, 0.55), vA * exp(-r * 2.6)); }`;
 const starMat = () => new THREE.ShaderMaterial({ uniforms: starU, vertexShader: starVS, fragmentShader: starFS, transparent: true, depthWrite: false, fog: false });
+// Kevin 2026-12-14: today's sky (News, Weather) shows fewer stars, washed out by the towns' light (about magnitude 5.5, a bright suburban sky, drawn a bit brighter; Kevin 2026-12-14: 4.6 showed too few);
+// the History sky shows the full dark sky (6.5), brighter, as it was before the light pollution
+const LP_LIM = 5.5;
 let trails = null; const trailU = { rot: starU.rot, D: starU.D, lim: starU.lim, k: starU.k, spin: { value: 0 } };
 let stars = null; if (starsBuf) { const n = starsBuf.byteLength / 10, dv = new DataView(starsBuf), P = new Float32Array(n * 3), M = new Float32Array(n), Cc = new Float32Array(n * 3);
   for (let i = 0; i < n; i++) { const o = i * 10; for (let j = 0; j < 3; j++) { P[i * 3 + j] = dv.getInt16(o + j * 2, true) / 32767; Cc[i * 3 + j] = dv.getUint8(o + 7 + j) / 255; } M[i] = dv.getUint8(o + 6) / 30 - 2; }
@@ -152,7 +162,7 @@ let stars = null; if (starsBuf) { const n = starsBuf.byteLength / 10, dv = new D
     vertexShader: `attribute float mag, f; attribute vec3 col; uniform mat3 rot; uniform float D, lim, k, spin; varying vec3 vC; varying float vA;
       void main(){ float a = spin * f, c = cos(a), s = sin(a); vec3 q = vec3(c * position.x - s * position.y, s * position.x + c * position.y, position.z);
         vec3 d = normalize(rot * q); gl_Position = projectionMatrix * viewMatrix * vec4(cameraPosition + d * D, 1.0);
-        vA = k * smoothstep(lim + 0.4, lim - 0.6, mag) * (d.y > 0.0 ? mix(0.6, 1.0, smoothstep(0.0, 0.05, d.y)) : 0.6 * (1.0 - smoothstep(0.0, 0.8, -d.y))) * clamp(pow(10.0, -0.4 * (mag - 2.5)), 0.45, 1.0) * (1.0 - 0.8 * f); vC = col; }`,
+        vA = k * smoothstep(lim + 0.4, lim - 0.6, mag) * (d.y > 0.0 ? mix(0.6, 1.0, smoothstep(0.0, 0.05, d.y)) : 0.6 * (1.0 - smoothstep(0.15, 0.55, -d.y))) * clamp(pow(10.0, -0.4 * (mag - 2.5)), 0.45, 1.0) * (1.0 - 0.8 * f); vC = col; }`,
     fragmentShader: `varying vec3 vC; varying float vA; void main(){ gl_FragColor = vec4(mix(vec3(1.0), vC, 0.5), vA); } /* plain alpha: an alpha of 1 would print dark lines over the page backdrop */` }));
   trails.frustumCulled = false; trails.renderOrder = 1; trails.visible = false; sky.add(trails); }
 // planets: their directions from the county (already in the scene's frame, so this set's rot stays the identity)
@@ -170,7 +180,7 @@ function nightSky(ms, sunAlt, moonAlt, moonFrac, cov) { const d = new Date(ms);
   starU.rot.value.set(col[0].x, col[1].x, col[2].x, col[0].y, col[1].y, col[2].y, col[0].z, col[1].z, col[2].z);
   // faintest star seen: 1 at sunset, 6.5 once the sun is 18 degrees down; a bright moon up washes out the faintest
   const dark = Math.max(0, Math.min(1, (-sunAlt - 3) / 15)), mUp = Math.max(0, Math.min(1, (moonAlt + 1) / 6));
-  starU.lim.value = 1 + 5.5 * dark - 2 * moonFrac * mUp * dark; starU.k.value = Math.min(1, (-sunAlt - 1) / 4) > 0 ? Math.min(1, (-sunAlt - 1) / 4) * (1 - .7 * cov) : 0;
+  starU.lim.value = Math.min(LP_LIM, 1 + 5.5 * dark - 2 * moonFrac * mUp * dark); /* LP_LIM: today's light-polluted sky */ starU.k.value = Math.min(1, (-sunAlt - 1) / 4) > 0 ? Math.min(1, (-sunAlt - 1) / 4) * (1 - .7 * cov) : 0;
   const P = planG.attributes.position.array, M = planG.attributes.mag.array;
   PLAN.forEach(([b], i) => { try { const h = horiz(A.Body[b], d), a = h.altitude * D2R, z = h.azimuth * D2R;
     hor2scene({ x: Math.cos(a) * Math.cos(z), y: -Math.cos(a) * Math.sin(z), z: Math.sin(a) }, pv); P[i * 3] = pv.x; P[i * 3 + 1] = pv.y; P[i * 3 + 2] = pv.z; M[i] = A.Illumination(A.Body[b], d).mag; } catch (e) { M[i] = 99; } });
@@ -233,7 +243,50 @@ async function getMask() { try { const bm = await createImageBitmap(await (await
   const t = new THREE.DataTexture(a, c.width, c.height, THREE.RedFormat, THREE.UnsignedByteType); t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearMipmapLinearFilter;
   t.generateMipmaps = true; t.anisotropy = 4; t.needsUpdate = true; wx.streets.value = t; } catch (e) { } }
 async function getNight() { for (const l of ['VIIRS_Black_Marble', 'VIIRS_CityLights_2012']) { try { const im = await pixelsOf(BM(l)); if (!im) continue;
-  resample(im, nightVal, nightArr); nightT.needsUpdate = true; return; } catch (e) { } } }
+  resample(im, nightVal, nightArr); nightT.needsUpdate = true; skyGlowBuild(); return; } catch (e) { } } }
+// ---- light pollution (Kevin 2026-12-14: the towns' glow belongs in the air above them, not painted on the map). The same Black Marble
+// lights, spread out the way skyglow spreads (a near blur of about 1.5 km and a far one of about 5 km), light thin layers of air stacked
+// from 60 m to about 2.5 km over the box: brightest low over the brightest towns, thinning with height. Seen across the county the
+// stack reads as a warm haze over each town. It is a look made from the real lights picture, not a measured skyglow map
+const glowArr = new Uint8Array(TW * TH * 2), glowT = new THREE.DataTexture(glowArr, TW, TH, THREE.RGFormat, THREE.UnsignedByteType);
+glowT.magFilter = glowT.minFilter = THREE.LinearFilter;
+function boxBlur(a, r) { const t = new Float32Array(a.length); for (let pass = 0; pass < 3; pass++) {
+  for (let y = 0; y < TH; y++) { let acc = 0; const o = y * TW; for (let x = -r; x <= r; x++) acc += a[o + Math.min(TW - 1, Math.max(0, x))];
+    for (let x = 0; x < TW; x++) { t[o + x] = acc / (2 * r + 1); acc += a[o + Math.min(TW - 1, x + r + 1)] - a[o + Math.max(0, x - r)]; } }
+  for (let x = 0; x < TW; x++) { let acc = 0; for (let y = -r; y <= r; y++) acc += t[Math.min(TH - 1, Math.max(0, y)) * TW + x];
+    for (let y = 0; y < TH; y++) { a[y * TW + x] = acc / (2 * r + 1); acc += t[Math.min(TH - 1, y + r + 1) * TW + x] - t[Math.max(0, y - r) * TW + x]; } } } return a; }
+function skyGlowBuild() { const n = TW * TH, a = new Float32Array(n), b = new Float32Array(n); for (let i = 0; i < n; i++) a[i] = b[i] = nightArr[i] / 255;
+  boxBlur(a, Math.max(1, Math.round(500 / RES))); boxBlur(b, Math.max(2, Math.round(1700 / RES))); let ma = 1e-3, mb = 1e-3; for (let i = 0; i < n; i++) { if (a[i] > ma) ma = a[i]; if (b[i] > mb) mb = b[i]; }
+  for (let i = 0; i < n; i++) { glowArr[i * 2] = Math.round(255 * Math.min(1, a[i] / ma)); glowArr[i * 2 + 1] = Math.round(255 * Math.min(1, b[i] / mb)); } glowT.needsUpdate = true; }
+// v2 (Kevin 2026-12-14: the haze spread past the county as flat blobs lying on the map; it must be in the air): a volume of air over the
+// county only, marched like the clouds. At each point the light comes from the towns below (near blur low down, the wide one higher
+// up, so each town's glow widens into a dome as it rises) and thins with height (about 2.2 km scale height, up to 7 km; Kevin 2026-12-14: taller, same opacity). The ground and the
+// county's sides hide what is behind them, and nothing is drawn outside the county's edge
+const GLOW_TOP = 7000, GLOW_ST = LIGHT ? 0 : PHONE ? 28 : 64;
+const glowU = { gT: { value: glowT }, mT: { value: maskT }, hT: { value: hT }, hN: { value: new THREE.Vector2(HC, HR) }, box: wx.box, nk: wx.nk, on: wx.on, cov: { value: 0 },
+  bmin: { value: new THREE.Vector3(-cx, -CDMAX, -cy) }, bmax: { value: new THREE.Vector3(W - cx, GLOW_TOP, H - cy) } };
+const glowG = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.ShaderMaterial({ uniforms: glowU, transparent: true, depthWrite: false, depthTest: false, side: THREE.BackSide, premultipliedAlpha: true,
+  vertexShader: `uniform vec3 bmin, bmax; varying vec3 vW; void main(){ vW = mix(bmin, bmax, position + 0.5); gl_Position = projectionMatrix * viewMatrix * vec4(vW, 1.0); }`,
+  fragmentShader: `${HGL} ${CVGL} uniform sampler2D gT, mT; uniform vec4 box; uniform vec3 bmin, bmax; uniform float nk, on, cov; varying vec3 vW;
+  vec2 muOf(vec2 xz){ return vec2((xz.x + ${cx.toFixed(1)}) / ${W.toFixed(1)}, 1.0 - (xz.y + ${cy.toFixed(1)}) / ${H.toFixed(1)}); }
+  void main(){ float K = nk * on * smoothstep(-800.0, 200.0, cameraPosition.y); if (K < 0.002) discard; vec3 ro = cameraPosition,   /* Kevin 2026-12-14: seen from beside the block's walls (camera below the ground's level) the air over the county showed as a grainy patch: it fades out there */
+     rd = normalize(vW - ro);
+    vec3 ia = 1.0 / rd, t0 = (bmin - ro) * ia, t1 = (bmax - ro) * ia, tmn = min(t0, t1), tmx = max(t0, t1);
+    float tn = max(max(max(tmn.x, tmn.y), tmn.z), 0.0), tf = min(min(tmx.x, tmx.y), tmx.z); tf = min(tf, length(vW - ro)); if (!(tf > tn + 1.0)) discard;
+    // the county block between the camera and the air hides it (seen from the side or from underneath)
+    if (ro.y < bmax.y) for (int k = 0; k < 16; k++) { vec3 q = CV(ro + rd * (tn * (float(k) + 0.5) / 16.0)); if (q.y > ${meta.zmin.toFixed(1)} && texture2D(mT, muOf(q.xz)).r > 0.5 && q.y < hAt(q.xz)) discard; }
+    float jit = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))), dt = (tf - tn) / ${GLOW_ST}.0, sum = 0.0; vec3 col = vec3(0.0);
+    vec2 e = vec2(${(2500 / W).toFixed(6)}, ${(2500 / H).toFixed(6)});
+    for (int i = 0; i < ${GLOW_ST}; i++){ vec3 p = CV(ro + rd * (tn + (float(i) + jit) * dt)); vec2 mu = muOf(p.xz);
+      if (p.y < hAt(p.xz) && texture2D(mT, mu).r > 0.5) break;   // reached the ground
+      // inside the county only, softly toward its edge
+      if (texture2D(mT, mu).r < 0.5) continue; float m = smoothstep(0.5, 1.0, 0.25 * (texture2D(mT, mu + vec2(e.x, 0.0)).r + texture2D(mT, mu - vec2(e.x, 0.0)).r + texture2D(mT, mu + vec2(0.0, e.y)).r + texture2D(mT, mu - vec2(0.0, e.y)).r)); if (m < 0.01) continue;   /* the air thins out over the last 2-3 km to the county's edge, so it has no hard walls (Kevin 2026-12-14: sheets sticking out past the block) */
+      vec2 g = texture2D(gT, (p.xz - box.xy) / box.zw).rg; float h = clamp(p.y / ${GLOW_TOP}.0, 0.0, 1.0);
+      float v = mix(g.r, g.g, smoothstep(0.0, 0.5, h)), d = m * pow(v, 1.6) * exp(-p.y / 2200.0) * (1.0 - smoothstep(0.8, 1.0, h));
+      float a = d * dt * 0.00006; sum += a; col += a * mix(vec3(1.0, 0.62, 0.34), vec3(0.92, 0.58, 0.48), h); }
+    float A = 0.35 * (1.0 - exp(-2.0 * sum * K * (1.0 + 0.8 * cov)));   /* thin from above, never more than half-covering edge-on */ if (A < 0.003) discard; gl_FragColor = vec4(col / max(sum, 1e-5) * A, A); }` }));
+glowG.frustumCulled = false; glowG.renderOrder = 2; glowG.visible = false; scene.add(glowG);
+{ const was = scene.onBeforeRender; scene.onBeforeRender = function (...a) { glowG.visible = wx.nk.value * wx.on.value > .002 && !LIGHT; if (was) was.apply(this, a); }; }
 // sample a lat/lon picture (north-up, the request's box) at a texel's place, moved by dE/dN metres
 const MLAT = 111320, MLON = 111320 * Math.cos(LAT * D2R);
 function resample(img, val, out, dE = 0, dN = 0) { const { w, h } = img, v = val(img);
@@ -410,7 +463,7 @@ const cloudU = { cT: { value: cloudT }, rT: { value: rainT }, mT: { value: maskT
   bmin: { value: new THREE.Vector3(-cx, 0, -cy) }, bmax: { value: new THREE.Vector3(W - cx, 2000, H - cy) }, lc: { value: new THREE.Color(1, 1, 1) }, sc: { value: new THREE.Color(.6, .65, .7) }, dir: wx.dir, time: { value: 0 }, op: { value: 1 } };
 const clouds = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.ShaderMaterial({ uniforms: cloudU, transparent: true, depthWrite: false, depthTest: false, side: THREE.BackSide, premultipliedAlpha: true,
   vertexShader: `uniform vec3 bmin, bmax; varying vec3 vW; void main(){ vW = mix(bmin, bmax, position + 0.5); gl_Position = projectionMatrix * viewMatrix * vec4(vW, 1.0); }`,
-  fragmentShader: `precision highp sampler3D; ${HGL} uniform sampler2D cT, rT, mT, hbT; uniform sampler3D nT; uniform vec4 box; uniform vec3 bmin, bmax, lc, sc, dir; uniform float time, op; varying vec3 vW;
+  fragmentShader: `precision highp sampler3D; ${HGL} ${CVGL} uniform sampler2D cT, rT, mT, hbT; uniform sampler3D nT; uniform vec4 box; uniform vec3 bmin, bmax, lc, sc, dir; uniform float time, op; varying vec3 vW;
   vec2 muOf(vec2 xz){ return vec2((xz.x + ${cx.toFixed(1)}) / ${W.toFixed(1)}, 1.0 - (xz.y + ${cy.toFixed(1)}) / ${H.toFixed(1)}); }
   float dens(vec3 p, float c, vec2 hb){ float h = (p.y - hb.x) / max(hb.y - hb.x, 40.0); if (h <= 0.0 || h >= 1.0) return 0.0;
     // tops heap up unevenly at two sizes (mounds a few km across, lumps under a km), so the layer has hills and hollows on top;
@@ -428,9 +481,9 @@ const clouds = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.ShaderMa
     { vec3 fw = max(fwidth(vW) * 6.0, vec3(1.0)), lo = vW - bmin, hi = bmax - vW; bvec3 on = lessThan(min(lo, hi), fw); if (int(on.x) + int(on.y) + int(on.z) >= 2) discard; }   // the box's own edges, seen edge-on
     vec3 ia = 1.0 / rd, t0 = (bmin - ro) * ia, t1 = (bmax - ro) * ia, tmn = min(t0, t1), tmx = max(t0, t1);
     float tn = max(max(max(tmn.x, tmn.y), tmn.z), 0.0), tf = min(min(tmx.x, tmx.y), tmx.z); tf = min(tf, length(vW - ro)); if (!(tf > tn + 1.0)) discard;
-    { vec3 pe = ro + rd * (tn + 1.0); if (texture2D(mT, muOf(pe.xz)).r > 0.5 && pe.y < hAt(pe.xz)) discard; }
+    { vec3 pe = CV(ro + rd * (tn + 1.0)); if (texture2D(mT, muOf(pe.xz)).r > 0.5 && pe.y < hAt(pe.xz)) discard; }
     // the county block (ground surface down to its base) between the camera and the clouds hides them, e.g. seen from underneath
-    if (ro.y < bmax.y) for (int k = 0; k < 24; k++) { vec3 q = ro + rd * (tn * (float(k) + 0.5) / 24.0); if (q.y > ${meta.zmin.toFixed(1)} && texture2D(mT, muOf(q.xz)).r > 0.5 && q.y < hAt(q.xz)) discard; }   // the ray meets a hill or the county's side first
+    if (ro.y < bmax.y) for (int k = 0; k < 24; k++) { vec3 q = CV(ro + rd * (tn * (float(k) + 0.5) / 24.0)); if (q.y > ${meta.zmin.toFixed(1)} && texture2D(mT, muOf(q.xz)).r > 0.5 && q.y < hAt(q.xz)) discard; }   // the ray meets a hill or the county's side first
     // long steps through empty air; once a step lands in cloud, the cloud's surface is found between it and the last step and the
     // march goes on in short steps (a twentieth of the cloud layer's depth), so thin layers seen edge-on are still sampled finely
     float jit = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453);
@@ -439,7 +492,7 @@ const clouds = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.ShaderMa
     // water droplets throw most light forward: looking toward the sun the cloud edges glow (silver lining), away from it they're duller
     // (two Henyey-Greenstein lobes, scaled so light scattered evenly = 1)
     float mu = dot(rd, dir), ph = clamp(0.65 * hg(mu, -0.1) + 0.35 * hg(mu, 0.75), 0.0, 5.0);
-    for (int i = 0; i < ${STEPS * 3}; i++){ float ts = t; t += dt; if (ts > tf) break; vec3 p = ro + rd * ts;
+    for (int i = 0; i < ${STEPS * 3}; i++){ float ts = t; t += dt; if (ts > tf) break; vec3 p = CV(ro + rd * ts);
       if (p.y < hAt(p.xz)) break;
       vec2 u = (p.xz - box.xy) / box.zw; float c = texture2D(cT, u).r; if (c < 0.02) { if (fine && ++miss > 8) { dt = dtc; fine = false; } continue; }
       // inside the county and 400 m from its edge, so no cloud hangs in front of the county's sides
@@ -448,8 +501,8 @@ const clouds = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.ShaderMa
       vec2 hb = texture2D(hbT, u).rg * 9000.0; float d = dens(p, c, hb); if (d < 0.004) { if (fine && ++miss > 8) { dt = dtc; fine = false; } continue; }
       miss = 0;
       if (!fine) {   // a long step landed in cloud: find the surface between it and the last step (no rings), then go on in short steps
-        float a0 = ts - dt, a1 = ts; for (int k = 0; k < 6; k++) { float am = 0.5 * (a0 + a1); if (densAt(ro + rd * am) > 0.004) a1 = am; else a0 = am; }
-        p = ro + rd * a1; u = (p.xz - box.xy) / box.zw; c = texture2D(cT, u).r; hb = texture2D(hbT, u).rg * 9000.0; d = max(dens(p, c, hb), 0.004); dt = max(dtf, (tf - a1) / float(${STEPS * 3} - i)); t = a1 + dt; fine = true; }   // short steps, but never so short the ray can't reach its far end
+        float a0 = ts - dt, a1 = ts; for (int k = 0; k < 6; k++) { float am = 0.5 * (a0 + a1); if (densAt(CV(ro + rd * am)) > 0.004) a1 = am; else a0 = am; }
+        p = CV(ro + rd * a1); u = (p.xz - box.xy) / box.zw; c = texture2D(cT, u).r; hb = texture2D(hbT, u).rg * 9000.0; d = max(dens(p, c, hb), 0.004); dt = max(dtf, (tf - a1) / float(${STEPS * 3} - i)); t = a1 + dt; fine = true; }   // short steps, but never so short the ray can't reach its far end
       float ld = 0.0; for (int j = 1; j <= ${LSTEPS}; j++) ld += densAt(p + dir * (140.0 * float(j * j)));
       // sunlight reaching this point (Beer's law, plus a weaker term for light scattered many times inside the cloud, which goes deeper)
       float Tl = max(exp(-ld * 3.0), 0.25 * exp(-ld * 0.75)), h = clamp((p.y - hb.x) / max(hb.y - hb.x, 40.0), 0.0, 1.0);
@@ -472,7 +525,7 @@ const rain = new THREE.LineSegments(rgeo, new THREE.ShaderMaterial({ uniforms: r
     float g = hAt(xz), f = fract(seed.z + time / max(base - g, 50.0));   // time = metres fallen so far (see the loop below)
     vec3 p = vec3(xz.x, mix(base, g, f), xz.y); p.xz -= wind * (1.0 - f) * (base - g) * 0.15; p += vec3(wind.x * 0.15, 1.0, wind.y * 0.15) * len * position.y;   // the streak hangs down (y is up)
     p.y = max(p.y, g);   // both ends of a streak are kept or dropped together, so none is pulled across the screen
-    if (vA < 0.5) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; } gl_Position = projectionMatrix * viewMatrix * vec4(p, 1.0); }`,
+    if (vA < 0.5) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; } p.y -= dot(p.xz, p.xz) * ${CK}; gl_Position = projectionMatrix * viewMatrix * vec4(p, 1.0); }`,
   fragmentShader: `uniform sampler2D mT; uniform vec3 col; uniform float op; varying float vA; varying vec2 vMu; void main(){ if (texture2D(mT, vMu).r < 0.5) discard; gl_FragColor = vec4(col, 0.45 * op); }` }));
 rain.frustumCulled = false; rain.renderOrder = 4; rain.visible = false; scene.add(rain);
 
@@ -516,8 +569,8 @@ function apply() { window.ccTempSig = active + ':' + Math.round(T / 6e4) + ':' +
   lights.hemi.color.copy(hc); lights.hemi.groundColor.copy(mixC(rwB ? C(.2, .2, .25) : C(.05, .05, .07), C(.23, .2, .18), tw));
   // under a clear sky most light comes straight from the sun and shadows are deep; under cloud the sky's light fills them in
   lights.hemi.intensity = rwB ? 1.25 - .3 * tw + .3 * sk.frac * moonUp : (.42 + .4 * tw ** 1.6) * (.7 + .65 * cover) + .3 * sk.frac * moonUp; lights.fill.intensity = 0; // night: the towns' sky glow, and a full moon lights the land a lot more than a new one
-  wx.k.value = .85; wx.h.value = cloudH; wx.nk.value = (1 - sm(-6, 1, sk.sAlt)) * nightFade; // town lights on from sunset (sun 1 degree up) to dark (6 below), off again at dawn
-  cloudU.bmin.value.y = Math.max(0, hLo - 20); cloudU.bmax.value.y = hHi + 40; rainU.base.value = baseM;
+  wx.k.value = .85; wx.h.value = cloudH; wx.nk.value = (1 - sm(-6, 1, sk.sAlt)) * nightFade; glowU.cov.value = rw || gl ? 0 : cover; // town lights on from sunset (sun 1 degree up) to dark (6 below), off again at dawn
+  cloudU.bmin.value.y = Math.max(0, hLo - 20) - CDMAX; cloudU.bmax.value.y = hHi + 40; rainU.base.value = baseM;
   cloudU.lc.value.copy(useSun ? sunC : C(.72, .8, 1)).multiplyScalar(useSun ? Math.min(1, sunI / 1.6) : moonI * .5);
   cloudU.sc.value.copy(hc).multiplyScalar(lights.hemi.intensity * 1.1).lerp(C(.5, .52, .6), 1 - tw); // at night cloud and fog glow from town light cloudU.op.value = 1;
   rainU.col.value.copy(hc).multiplyScalar(.4 + lights.hemi.intensity * .8);
@@ -620,7 +673,7 @@ function tileLook(g, a, force) { if (!g) return; const on = force || a < 1; /* w
     if (t.transparent !== on) { t.transparent = on; t.needsUpdate = true; }
     t.opacity = a; t.depthWrite = !on; t.polygonOffset = on; t.polygonOffsetFactor = -1; t.polygonOffsetUnits = -4; } }
 function rwOverlay() { const ov0 = cc.override, base = cc.zoomNow ? cc.zoomNow() : null, x = { z: null, at: 0, a: 0, left: false };
-  document.body.classList.add('ccrw');
+  document.body.classList.add('ccrw'); window.ccRwNoTribes = true; dispatchEvent(new CustomEvent('ccrwtribes', { detail: 0 })); /* hist_ground.js: no tribe borders while it runs */
   cc.override = z => { if (z && base && z !== base) { x.z = z; x.at = performance.now(); if (z.group) z.group.visible = false; return; }
     if (x.z) { x.z.setActive(false); x.z = null; } x.left = true; ov0(z); };
   x.set = u => { window.ccRwYear = RW_Y0 - (RW_Y0 - RW_Y1) * sm(.04, .86, u);
@@ -630,7 +683,8 @@ function rwOverlay() { const ov0 = cc.override, base = cc.zoomNow ? cc.zoomNow()
     // move to the whole county, and the History map stays hidden until the circles start
     if (base && base.update && base !== x.z) base.update(); if (x.z && x.z.group) x.z.group.visible = u >= .3;
     if (x.z) { x.z.update(); x.a = sm(.3, 1, u); wx.rwOn.value = 1; wx.rwR.value = RW_RMAX * Math.pow(1 - x.a, 1.4); tileLook(base && base.group, 1 - sm(.45, 1, u), true); /* Kevin 2026-12-13: the circles fade out while they shrink */ } nightFade = 1 - x.a; };
-  x.show = () => { const b = document.body; b.classList.add('ccrwin'); window.ccRwYear = undefined; cc.kick(3); /* labels, pins and town lines come back, fading in (Kevin 2026-12-13: not blinking in) */
+  x.show = () => { const b = document.body; b.classList.add('ccrwin'); window.ccRwYear = undefined; cc.kick(3);
+    window.ccRwNoTribes = false; dispatchEvent(new CustomEvent('ccrwtribes', { detail: 1800 })); /* Kevin 2026-12-13: the tribe borders come with the tribe names, fading in alongside them */ /* labels, pins and town lines come back, fading in (Kevin 2026-12-13: not blinking in) */
     requestAnimationFrame(() => requestAnimationFrame(() => { b.classList.remove('ccrw'); setTimeout(() => b.classList.remove('ccrwin'), 2200); })); };
   x.end = hold => { if (x.z && x.z.group) x.z.group.visible = true; cc.override = ov0; nightFade = 1; wx.rwOn.value = 0; tileLook(base && base.group, 1); if (!hold) x.show();
     if (x.z && !x.left) ov0(x.z); x.z = null; cc.kick(3); };
@@ -651,34 +705,37 @@ function rewind() { if (LIGHT || active || rw || !sk) return; rw = true; const T
   let N0 = 0; while (N0 < NS && sunAltQ(T0 - (N0 + .5) * STP) < 2) N0++; rwNightMs = N0 * STP;
   for (let i = 1; i <= NS; i++) { const al = sunAltQ(T0 - (i - .5) * STP); W[i] = W[i - 1] + (i <= N0 ? 1 : al > 6 ? 1 : al < 2 ? 0 : (al - 2) / 4); /* only the sun well up counts, so each jump joins two similar low-sun lights */ }
   const back = u => { const w = W[NS] * (1 - Math.cos(Math.PI * u)) / 2; /* ease in and out: peak pace = pi/2 * days / 16 s = about 2.4 days a second */ let lo = 0, hi = NS; while (hi - lo > 1) { const m = (lo + hi) >> 1; if (W[m] < w) lo = m; else hi = m; } const f = W[hi] > W[lo] ? (w - W[lo]) / (W[hi] - W[lo]) : 0; return Math.min(span, (lo + f) * STP); }, sd = spinDir(); if (trails) trails.visible = true;
-  const ov = rwOverlay(); let el = 0, lastP = performance.now();
+  const ov = rwOverlay(); let el = 0, lastP = performance.now(), k0 = null, l0 = null;
   const step = () => { if (active) { ov.end(); return; } /* Weather opened mid-rewind: its enter() already cleared rw and applied the real weather */
     const nowP = performance.now(); el += Math.min(nowP - lastP, 50); lastP = nowP; const u = Math.min(1, el / RW_MS); /* the clock counts drawn frames (at most 50 ms each), so a slow first frame after the click can't skip the start */
     if (ov.left) { ov.end(); if (trails) trails.visible = false; rw = false; fadeOut(() => { T = Date.now(); }); return; } /* left History mid-rewind */
     { const du = Math.min(u, .01), rate = du > 0 ? (back(u) - back(u - du)) / 864e5 / (du * RW_MS / 1000) : 0; rwSoft = .7 * sm(.8, 2.2, rate); }
     T = T0 - back(u); apply(); ov.set(u);
+    // Kevin 2026-12-13: the stars stay out the whole way and streak as the sky spins back (day or night, same strength, so nothing flickers)
+    if (k0 === null) { k0 = starU.k.value; l0 = starU.lim.value; } { const e = sm(0, .08, u); starU.k.value = k0 + (.9 - k0) * e; starU.lim.value = l0 + (5.5 - l0) * e; if (stars) stars.visible = planets.visible = starU.k.value > 0; }
     // the trail: the sky crossed in the last 1/12 s of the animation (at most 2 hours of turn)
     const tr = Math.min(2 * 36e5, back(u) - back(Math.max(0, u - 1 / (12 * RW_MS / 1000)))); trailU.spin.value = sd * SIDEREAL * tr;
     if (u < 1) return requestAnimationFrame(step);
     if (trails) trails.visible = false; ov.end(true);
-    rw = false; fadeOut(() => { T = Date.now(); ov.show(); histStars(true); }); };
+    rw = false; fadeOut(() => { T = Date.now(); ov.show(); histStars(true, true); }, true); }; /* the streaks have shrunk back to points as it slowed; those stars stay and brighten */
   requestAnimationFrame(step); }
 // from any tab (Kevin 2026-12-13): from Weather it starts once Weather has handed back (news.js runs leave() after this capture handler)
 document.addEventListener('click', e => { const b = e.target.closest && e.target.closest('#mode button[data-m="hist"]'); if (b && !b.classList.contains('on')) { if (active) setTimeout(rewind, 0); else rewind(); setTimeout(() => { if (!rw && !hs) histStars(true); }, 60); } }, true);
 document.addEventListener('click', e => { const b = e.target.closest && e.target.closest('#mode button'); if (b && b.dataset.m !== 'hist') histStars(false); }, true);
 // Kevin 2026-12-13: the History map has the night sky's stars over it, bright, at their real places for now (after the rewind, fading in
 // with the labels). Only the stars and planets: the map keeps its usual light and the background stays as it is
-let hs = null; const PX0 = starU.px.value;
-function histStars(on) { if (hs && hs.raf) cancelAnimationFrame(hs.raf);
-  if (!on) { if (hs) { hs = null; starU.px.value = PX0; if (!active && !rw && !gl) sky.visible = false; } return; }
-  if (LIGHT || active || !stars) return; nightSky(Date.now(), -30, -30, 0, 0); sunBall.visible = moonBall.visible = false; if (trails) trails.visible = false;
-  sky.visible = true; stars.visible = planets.visible = true; starU.lim.value = 6.5; starU.px.value = PX0 * 1.7; hs = {};
-  const t0 = performance.now(), step = () => { if (!hs) return; const u = Math.min(1, (performance.now() - t0) / 1800); starU.k.value = u; cc.kick(1); if (u < 1) hs.raf = requestAnimationFrame(step); }; step(); }
+let hs = null;
+function histStars(on, cont) { if (hs && hs.raf) cancelAnimationFrame(hs.raf);
+  if (!on) { if (hs) { hs = null; starU.hb.value = 1.5; if (!active && !rw && !gl) sky.visible = false; } return; }
+  if (LIGHT || active || !stars) return; const k0 = cont ? starU.k.value : 0, l0 = cont ? starU.lim.value : 6.5, h0 = starU.hb.value; /* cont: straight on from the rewind's last sky, no jump */
+  if (!cont) nightSky(Date.now(), -30, -30, 0, 0); sunBall.visible = moonBall.visible = false; if (trails) trails.visible = false;
+  sky.visible = true; stars.visible = planets.visible = true; hs = {};
+  const t0 = performance.now(), step = () => { if (!hs) return; const u = Math.min(1, (performance.now() - t0) / 1800); starU.k.value = k0 + (1 - k0) * u; starU.lim.value = l0 + (6.5 - l0) * u; starU.hb.value = h0 + (2.6 - h0) * u; cc.kick(1); if (u < 1) hs.raf = requestAnimationFrame(step); }; step(); }
 
 // ---- leaving Weather (Kevin 2026-12-12): the light eases back to the map's usual light, the clouds and rain thin away and the sun,
 // moon and stars fade, over about a second and a half, instead of switching off at once
 let fading = null;
-function fadeOut(done) { if (fading) fading.stop(); if (ramp) ramp.stop(true); /* leaving mid-opening: carry on from what's on screen */ const t0 = performance.now(), MS = 2000, C0 = (c) => c.clone(), a0 = sunAltOv !== null ? sunAltOv : sk && sunBall.visible ? sk.sAlt : null, w0 = wx.on.value, o0 = cloudU.op.value, m0 = moonU.fa.value;
+function fadeOut(done, keepStars) { if (fading) fading.stop(); if (ramp) ramp.stop(true); /* leaving mid-opening: carry on from what's on screen */ const t0 = performance.now(), MS = 2000, C0 = (c) => c.clone(), a0 = sunAltOv !== null ? sunAltOv : sk && sunBall.visible ? sk.sAlt : null, w0 = wx.on.value, o0 = cloudU.op.value, m0 = moonU.fa.value;
   const s = { hI: lights.hemi.intensity, hC: C0(lights.hemi.color), hG: C0(lights.hemi.groundColor), sI: lights.sun.intensity, sC: C0(lights.sun.color), sP: lights.sun.position.clone(),
     fI: lights.fill.intensity, wK: wallU.wxK.value, wC: wallU.wxC.value.clone(), k: starU.k.value };
   let alive = true; const stop = () => { alive = false; fading = null; }; fading = { stop };
@@ -686,9 +743,9 @@ function fadeOut(done) { if (fading) fading.stop(); if (ramp) ramp.stop(true); /
     lights.hemi.intensity = s.hI + (keep.hemiI - s.hI) * e; lights.hemi.color.copy(s.hC).lerp(keep.hemiC, e); lights.hemi.groundColor.copy(s.hG).lerp(keep.hemiG, e);
     lights.sun.intensity = s.sI + (keep.sunI - s.sI) * e; lights.sun.color.copy(s.sC).lerp(keep.sunC, e); lights.sun.position.copy(s.sP).lerp(keep.sunP, e);
     lights.fill.intensity = s.fI + (keep.fillI - s.fI) * e; wallU.wxK.value = s.wK + (1 - s.wK) * e; wallU.wxC.value.copy(s.wC).lerp(new THREE.Vector3(1, 1, 1), e);
-    wx.on.value = w0 * f; cloudU.op.value = rainU.op.value = o0 * f; starU.k.value = s.k * f; moonU.fa.value = m0 * f; if (a0 !== null) sunAltOv = a0 + (-1.2 - a0) * u * u; else sunBall.material.opacity = f; cc.kick(2); /* the sun sets, faster and faster */
+    wx.on.value = w0 * f; cloudU.op.value = rainU.op.value = o0 * f; if (!keepStars) starU.k.value = s.k * f; moonU.fa.value = m0 * f; if (a0 !== null) sunAltOv = a0 + (-1.2 - a0) * u * u; else sunBall.material.opacity = f; cc.kick(2); /* the sun sets, faster and faster */
     if (u < 1) return requestAnimationFrame(step);
-    stop(); sunAltOv = null; for (const o of [sky, clouds, rain]) o.visible = false; unfade(); wx.on.value = 0; restore(); cc.kick(3); if (done) done(); };
+    stop(); sunAltOv = null; for (const o of keepStars ? [clouds, rain] : [sky, clouds, rain]) o.visible = false; unfade(); wx.on.value = 0; restore(); cc.kick(3); if (done) done(); };
   requestAnimationFrame(step); }
 // opening Weather (Kevin 2026-12-13: don't snap): the light eases from the map's usual light to this moment's over 2 s, clouds and
 // stars come up and the sun rises from behind the invisible horizon to where it really is. apply() re-reads its targets (ramp.cap)
@@ -736,4 +793,4 @@ const tab = { id: 'weather', label: 'Weather',
     if (left) left.before(labBtn); else slot.before(labBtn); showLabels(); },
   leave() { active = false; window.ccTempSig = 'off'; slotEl = null; if (labBtn) { labBtn.remove(); labBtn = null; } showLabels(); fadeOut(); } };
 if (window.ccTabs) window.ccTabs.add(tab); else addEventListener('cctabs-ready', () => window.ccTabs.add(tab), { once: true });
-window.ccWx = { get T() { return T; }, set T(v) { T = v; apply(); }, sat, rad, get obs() { return obs; }, get cover() { return cover; }, get sky() { return sk; }, cloudU, rainU, apply }; // for testing
+window.ccWx = { get T() { return T; }, set T(v) { T = v; apply(); }, sat, rad, get obs() { return obs; }, get cover() { return cover; }, get sky() { return sk; }, cloudU, rainU, starU, apply }; // for testing

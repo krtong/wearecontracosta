@@ -246,7 +246,7 @@ const W = meta.x1 - meta.x0, H = meta.y1 - meta.y0;
 const hAt = (c, r) => { if (c < 0 || r < 0 || c >= meta.cols || r >= meta.rows) return 0; const i = (r * meta.cols + c) * 4; return Math.max(0, (hgt[i] * 256 + hgt[i + 1]) / 50 - 60); };
 /* highest of the 4 surrounding 60 m cells, so a line never dips under the ground between grid points */
 const ground = (x, z) => { if (!hgt) return 0; const c = Math.floor((x + W / 2) / meta.grid), r = Math.floor((z + H / 2) / meta.grid);
-  return Math.max(hAt(c, r), hAt(c + 1, r), hAt(c, r + 1), hAt(c + 1, r + 1)); };
+  return Math.max(hAt(c, r), hAt(c + 1, r), hAt(c, r + 1), hAt(c + 1, r + 1)) - (window.ccDrop ? window.ccDrop(x, z) : 0); }; // less Earth's curve, as the map draws it
 let anim = null;
 const DIABLO = [6485, 1173, 3266]; // Mount Diablo summit, scene coords (UTM 595485 E, 4193223 N)
 // frame the story's own site/fire/road/area when it has one (the town outline stays drawn around it), with at least ~1 km around it
@@ -547,7 +547,7 @@ function drawRegions(cam, v, w, h) {
         for (const q of p.p3) { const pts = []; for (const [x, y, z] of q) { v.set(x, y, z).project(cam); if (v.z > 1 || v.z < -1) continue; pts.push([(v.x + 1) / 2 * w, (1 - v.y) / 2 * h]); } if (pts.length > 2) dimHits.push({ pts, d: p }); } }
       g2.globalAlpha = 1; continue; }
     const fa = sn || former ? .55 : Y < r.patented + 1 ? 1 : 0; if (fa <= 0) continue; /* ends at its patent year, no fade */ r.al = fa; g2.globalAlpha = fa; r.p3 = r.p3 || lines3(r.rings); strokeParts(r.p3, cam, v, w, h); const on = sel === r;
-    if (!window.ccHistEras || Y < ((window.ccHistEras.find(q => q.y > 1830) || { y: 1894 }).y) || on) { if (former || sn) g2.setLineDash([LW * 6, LW * 5]); // from 1894 the period map on the ground prints the rancho lines itself (History map thread, Kevin 2026-12-10): only the names stay, and a tapped rancho's outline
+    if (!window.ccHistEras || Y < ((window.ccHistEras.find(q => q.y > 1830 && q.label !== 'Coast Survey chart') || { y: 1894 }).y) || on) { if (former || sn) g2.setLineDash([LW * 6, LW * 5]); // from 1894 the period map on the ground prints the rancho lines itself (History map thread, Kevin 2026-12-10): only the names stay, and a tapped rancho's outline
     g2.strokeStyle = 'rgba(0,0,0,.35)'; g2.lineWidth = LW * 3.5; g2.stroke(); g2.strokeStyle = on ? 'rgba(255,214,150,1)' : 'rgba(232,188,120,.8)'; g2.lineWidth = LW * (on ? 2.4 : 1.3); g2.stroke(); g2.setLineDash([]); }
     for (const p of r.p3) { const pts = []; for (const [x, y, z] of p) { v.set(x, y, z).project(cam); if (v.z > 1 || v.z < -1) continue; pts.push([(v.x + 1) / 2 * w, (1 - v.y) / 2 * h]); } if (pts.length > 2) dimHits.push({ pts, d: r }); }
     g2.globalAlpha = 1; v.set(r.xz[0], ground(r.xz[0], r.xz[1]) + 20, r.xz[1]).project(cam); if (v.z > 1 || v.z < -1) continue; labs.push([r, (v.x + 1) / 2 * w, (1 - v.y) / 2 * h]); }
@@ -567,8 +567,11 @@ function drawTribes(cam, v, w, h) {
   const GC = { miwok: '#f3d98a', ohlone: '#9fd6ff', karkin: '#b8f0c0', yokuts: '#f5b3a0' }; // one colour per language group, so each tribe's side of the line is clear
   for (const n of T.names) { g2.fillStyle = GC[n.group] || '#f3ead6'; v.set(n.xz[0], ground(n.xz[0], n.xz[1]) + 30, n.xz[1]).project(cam); if (v.z > 1 || v.z < -1) continue;
     const x = (v.x + 1) / 2 * w, y = (1 - v.y) / 2 * h; if (x < 0 || x > w || y < 0 || y > h) continue;
-    if (n.lang) { g2.save(); g2.font = '700 ' + (PHONE ? 12 : 17) + 'px system-ui, -apple-system, Segoe UI, sans-serif'; g2.letterSpacing = '4px'; g2.globalAlpha = .75; g2.strokeText(n.name, x, y); g2.fillText(n.name, x, y); g2.restore(); continue; } // language area (Bay Miwok, Karkin)
-    g2.strokeText(n.name, x, y); g2.fillText(n.name, x, y); }
+    const LI = window.ccLabelIn, nm = n.name; // the name's dark outline rises from a thin line first, then the name fades in (Kevin 2026-12-14; bounds.js)
+    const ol = () => g2.strokeText(nm, x, y), wd = () => g2.fillText(nm, x, y);
+    if (n.lang) { g2.save(); g2.font = '700 ' + (PHONE ? 12 : 17) + 'px system-ui, -apple-system, Segoe UI, sans-serif'; g2.letterSpacing = '4px';
+      if (LI) LI.show('tribes', g2, nm, x, y, g2.measureText(nm).width, PHONE ? 12 : 17, ol, wd, .75); else { g2.globalAlpha = .75; ol(); wd(); } g2.restore(); continue; } // language area (Bay Miwok, Karkin)
+    if (LI) LI.show('tribes', g2, nm, x, y, g2.measureText(nm).width, PHONE ? 11 : 14, ol, wd); else { ol(); wd(); } }
 }
 function drawShapes() {
   const dpr = Math.min(devicePixelRatio, PHONE ? 3 : 2), w = innerWidth, h = innerHeight;
@@ -579,7 +582,9 @@ function drawShapes() {
   pc = pc || camera.clone(); pc.copy(camera); pc.near = 1; pc.far = 1e7; pc.updateProjectionMatrix(); const cam = pc;
   if (below(camera)) return; // looking from under the block
   if (mode === 'hist' && LAY.regions && window.ccHistYear >= 1769) drawRegions(cam, v, w, h); // ranchos and county lines
+  const LI = window.ccLabelIn; if (LI) LI.begin('tribes');
   if (mode === 'hist' && LAY.tribes && window.ccLayers.towns !== false && window.ccHistYear >= -5000 && window.ccHistYear <= 1811) drawTribes(cam, v, w, h); // local tribes at Spanish entry (Milliken et al. 2009, fig. 12): the top (and everything drawn on it) is hidden
+  if (LI && LI.end('tribes')) lastKey = ''; // a tribe name still appearing: draw again next frame
   const open = !!sel && $('#card').classList.contains('show');
   if ((open && (sel.overlays || []).length) || window.ccLayers.rail || window.ccLayers.creeks || window.ccLayers.freeways) drawTransit(cam, v, w, h);
   // areas of interest stay on screen (Kevin 2026-12-05): every 2026 item's site/fire/road area, drawn dimmer when not selected
@@ -659,6 +664,7 @@ function updatePins(rebuild) {
   if (document.body.classList.contains('intro')) return; // hidden under the intro: no pin or outline work while the map flies in (index.html)
   if (anim) anim(); cc.camera.updateMatrixWorld(); updatePins(false); drawShapes(); })();
 
+addEventListener('ccrwtribes', e => { if (e.detail && window.ccLabelIn) { window.ccLabelIn.reset('tribes', 500); lastKey = ''; } }); // after the History rewind the tribe names appear once the map has faded back in
 drawTrack(); $('#head').style.display = 'none'; addEventListener('resize', drawTrack);
 // redraw the dots whenever the track's width changes (a tab button or the topic picker joining the bar), so none run off the bar (Kevin 2026-12-07)
 { let tw0 = track.clientWidth; new ResizeObserver(() => { const tw = track.clientWidth; if (tw && tw !== tw0) { tw0 = tw; drawTrack(); if (sel && $('#head').style.display !== 'none') setHead(sel); } }).observe(track); }

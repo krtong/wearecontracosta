@@ -587,40 +587,6 @@ const ground = (x, z) => {
 // near and far planes follow the camera (instead of a logarithmic depth buffer, which makes the GPU shade every hidden
 // layer): near is a quarter of the distance to the nearest ground or block face, far reaches the block's far corner
 // far also reaches everything else in the scene (the neighbouring counties and overlays), so nothing is cut off with distance
-// History uses a map-style grab. Intersect both rays at the picked elevation
-// so dragging towards the horizon doesn't lift the camera off the ground.
-const usualMouse = { ...controls.mouseButtons }, usualTouch = { ...controls.touches };
-const panRay = new THREE.Raycaster(), panPoint = new THREE.Vector2();
-const dragFrom = new THREE.Vector3(), dragTo = new THREE.Vector3();
-function panGround(from, to) {
-  const rect = renderer.domElement.getBoundingClientRect();
-  function pick(p, height, out) {
-    panPoint.set(2 * (p.x - rect.left) / rect.width - 1, 1 - 2 * (p.y - rect.top) / rect.height);
-    panRay.setFromCamera(panPoint, camera);
-    const ray = panRay.ray;
-    if (ray.direction.y > -.08 || height >= ray.origin.y) return false;
-    ray.at((height - ray.origin.y) / ray.direction.y, out);
-    return true;
-  }
-  camera.updateMatrixWorld();
-  let height = ground(controls.target.x, controls.target.z) ?? controls.target.y;
-  for (let i = 0; i < 3; i++) {
-    if (!pick(from, height, dragFrom)) return false;
-    height = ground(dragFrom.x, dragFrom.z) ?? height;
-  }
-  if (!pick(from, height, dragFrom) || !pick(to, height, dragTo)) return false;
-  dragFrom.sub(dragTo);
-  controls.target.add(dragFrom);
-  camera.position.add(dragFrom);
-  return true;
-}
-window.cc.historyDrag = on => {
-  controls.mouseButtons.LEFT = on ? THREE.MOUSE.PAN : usualMouse.LEFT;
-  controls.mouseButtons.RIGHT = on && !LIGHT ? THREE.MOUSE.ROTATE : usualMouse.RIGHT;
-  controls.touches.ONE = on ? THREE.TOUCH.PAN : usualTouch.ONE;
-  controls.touches.TWO = on && !LIGHT ? THREE.TOUCH.DOLLY_ROTATE : usualTouch.TWO;
-  controls.panGround = on ? panGround : null;
-};
 const mbox = new THREE.Box3(), xbox = new THREE.Box3(), corner = new THREE.Vector3(); let mboxOk = false, xKey = '';
 const fitDepth = () => {
   const key = scene.children.map(o => o.id + (o.visible ? 'v' : 'h')).join();
@@ -749,7 +715,6 @@ const barDone = () => { clearTimeout(barTimer); saveSteps(); LD.on = false; wind
     barDone(); covered = false; dirty = 60; L.style.transition = 'opacity .6s'; L.style.opacity = 0; await new Promise(r => setTimeout(r, 650)); }
   // the view the intro lands on (centre, distance, tilt): the seal button flies back to exactly this composition (Kevin 2026-12-11)
   { const o = camera.position.clone().sub(controls.target), r = o.length(); if (!window.ccHome) window.ccHome = { t: controls.target.clone(), r, p: Math.acos(Math.max(-1, Math.min(1, o.y / r))), az: Math.atan2(o.x, o.z) }; }
-  if (location.hash === '#history') document.querySelector('#mode [data-m="hist"]')?.click();
   L.remove(); window.coinStop && window.coinStop(); hold = false; dirty = Math.max(dirty, 3);
   document.body.classList.replace('intro', 'uiin'); setTimeout(() => document.body.classList.remove('uiin'), 800);
   if (!LIGHT) { controls.autoRotate = true; controls.autoRotateSpeed = .45; }

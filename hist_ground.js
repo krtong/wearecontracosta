@@ -89,12 +89,83 @@ async function build() {
   const memo = new Map(), MEMO = phone ? 0 : 600;
   const tex0 = (out) => { const side=Math.sqrt(out.length/4); const tex = new THREE.DataTexture(out, side, side, THREE.RGBAFormat); tex.colorSpace = THREE.SRGBColorSpace; tex.magFilter = THREE.LinearFilter;
     tex.minFilter = THREE.LinearMipmapLinearFilter; tex.generateMipmaps = true; tex.anisotropy = 8; tex.needsUpdate = true; return tex; };
+  // Early terrain is an absolute elevation lattice. Every zoom level samples
+  // the same vertices. A one-sample border allows identical normals on both
+  // sides of a sheet boundary. No modern orthophoto is needed for these tiles.
+  const reliefSheets = new Map();
+  function readSheet(id) {
+    let job = reliefSheets.get(id);
+    if (job) reliefSheets.delete(id);
+    else job = bmp('hist/relief_' + id + '.webp?v=' + cat.v).then(im => {
+      try {
+        const { width, height } = im;
+        const size = cat.relief.samples + 3;
+        if (width !== size || height !== (id === 'overview' ? cat.relief.overviewRows + 3 : size)) return null;
+        const raw = px(im);
+        const grid = new Uint16Array(width * height);
+        for (let i = 0; i < grid.length; i++) grid[i] = raw[4*i] * 256 + raw[4*i + 1];
+        return { width, height, grid };
+      } finally { im.close(); }
+    }).catch(() => {
+      // Keep the null result in the bounded cache so neighboring tiles do not retry in a loop.
+      return null; // fall back to the original heights and their corrections
+    });
+    reliefSheets.set(id, job);
+    while (reliefSheets.size > (phone ? 3 : 7)) reliefSheets.delete(reliefSheets.keys().next().value);
+    return job;
+  }
+
+  async function earlyRelief(z, x, y) {
+    const { step, overviewStep, samples, unitsPerMeter } = cat.relief;
+    const side = S0 / 2 ** z;
+    const overview = side >= overviewStep * (NV - 1);
+    const space = overview ? overviewStep : step;
+    const span = side / space, stride = span / (NV - 1);
+    const left = x * span, top = y * span;
+    const id = overview ? 'overview' : Math.floor(left / samples) + '_' + Math.floor(top / samples);
+    const sheet = await readSheet(id);
+    if (!sheet) return null;
+    const { width, height, grid } = sheet;
+    const col = 1 + (overview ? left : left % samples);
+    const row = 1 + (overview ? top : top % samples);
+    const h = new Float32Array(NV * NV), normal = new Float32Array(3 * NV * NV);
+    const divisor = 2 * space * unitsPerMeter;
+    // Coarse tiles can extend beyond the county's southern edge.
+    for (let j = 0; j < NV; j++) {
+      const offset = Math.min(height - 2, row + j * stride) * width + col;
+      for (let i = 0; i < NV; i++) {
+        const k = j * NV + i, p = offset + i * stride;
+        h[k] = grid[p] / unitsPerMeter;
+        const dx = (grid[p - 1] - grid[p + 1]) / divisor;
+        const dz = (grid[p - width] - grid[p + width]) / divisor;
+        const scale = 1 / Math.sqrt(1 + dx * dx + dz * dz);
+        normal[3*k] = dx * scale;
+        normal[3*k + 1] = scale;
+        normal[3*k + 2] = dz * scale;
+      }
+    }
+    return { height: h, normal };
+  }
+
   const paint = async (key, z, x, y) => {
     const y0 = Y; if (y0 >= 2024) return null; // NAIP 2024: today's tile as it is
     const mk = key + '|' + state(y0), hit = memo.get(mk);
-    if (hit) { memo.delete(mk); memo.set(mk, hit); return { tex: tex0(hit.out.slice()), dz: hit.dz }; } // the GPU copy drops its pixels once sent, so it gets a copy
-    const r = await paint1(key, z, x, y, y0); if (r && MEMO && r.out.length===256*256*4) { memo.set(mk, { out: r.out.slice(), dz: r.dz }); while (memo.size > MEMO) memo.delete(memo.keys().next().value); }
-    return r && { tex: tex0(r.out), dz: r.dz };
+    const terrain = y0 < FIRSTMAP && cat.relief ? earlyRelief(z, x, y) : null;
+    // Keep the large relief arrays out of the era cache. A cached colour tile
+    // can resample its vertices and normals from the shared elevation sheet.
+    let r = hit;
+    if (hit) {
+      memo.delete(mk);
+      memo.set(mk, hit);
+    } else {
+      r = await paint1(key, z, x, y, y0);
+      if (r && MEMO && r.out.length === 256 * 256 * 4) {
+        memo.set(mk, { out: r.out.slice(), dz: r.dz });
+        while (memo.size > MEMO) memo.delete(memo.keys().next().value);
+      }
+    }
+    const surface = await terrain;
+    return r && { tex: tex0(hit ? r.out.slice() : r.out), dz: r.dz, ...surface };
   };
   // The same 640 m mesh can use a larger image without new elevation vertices.
   // Select a supported image size at the same footprint. The original tile remains the fallback.
@@ -204,7 +275,7 @@ async function build() {
       const c = Math.min(dzW - 1, Math.max(0, Math.round(e / meta.grid))), r = Math.min(dzH - 1, Math.max(0, Math.round(n / meta.grid))); dz[j * NV + i] = DZ[r * dzW + c]; }
     return { out, dz };
   };
-  const set = await cc.makeTiles({ base: cc.topSet.base, maxLevel: DEEP, allow, paint, detail, water: true, pic: null });
+  const set = await cc.makeTiles({ base: cc.topSet.base, manP: Promise.resolve(man), maxLevel: DEEP, bounds: cat.relief?.bounds, allow, paint, detail, water: true, pic: null });
   if (!set) return null;
   // Orbit zoom uses the ground sample spacing at the focus, independently of mesh LOD.
   const defaultTexel=set.texel;

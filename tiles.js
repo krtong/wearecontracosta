@@ -4,8 +4,8 @@
 // picture from the picker can be laid over them (pic: { tex, use, tex2, mix } uniforms shared with index.html).
 // Weather uniforms for tile sets made without them (all off)
 let WXOFF = null;
-export async function setupTiles({ THREE, model, camera, renderer, maskT, shadeT, meta, cx, cy, lite = false, base = 'tiles/', manP = null, pic = null, maxLevel = 99, paint = null, detail = null, water = false, allow = null, wx = null }) {
-  // paint(key, hIm, img) -> { tex, dz }: a set that draws its own picture per tile (History: layers composed for the dial year) and may lift heights
+export async function setupTiles({ THREE, model, camera, renderer, maskT, shadeT, meta, cx, cy, lite = false, base = 'tiles/', manP = null, pic = null, maxLevel = 99, bounds = null, paint = null, detail = null, water = false, allow = null, wx = null }) {
+  // paint(key, z, x, y) may supply a texture plus either absolute relief or height offsets.
   let man;
   try { if (manP) man = await manP; else { const r = await fetch(base + 'manifest.json'); if (!r.ok) return null; man = await r.json(); } if (!man) return null; } catch (e) { return null; }
   // tiles may come one file each (tiles/{z}/{x}/{y}.jpg/.png) or bundled: levels 0-3 in one pack, deeper tiles by their level-3 ancestor
@@ -49,7 +49,7 @@ export async function setupTiles({ THREE, model, camera, renderer, maskT, shadeT
   const queue = [], PR = Math.min(devicePixelRatio, 2);
 
   // one material per tile (own photo), sharing the county mask so tiles stop at the county line
-  const makeMat = tex => {
+  const makeMat = (tex, shaded) => {
     const m = new THREE.MeshStandardMaterial({ map: tex, roughness: 1, metalness: 0, side: THREE.DoubleSide });
     m.onBeforeCompile = sh => {
       sh.uniforms.cMask = { value: maskT }; sh.uniforms.cShade = { value: shadeT };
@@ -62,18 +62,21 @@ export async function setupTiles({ THREE, model, camera, renderer, maskT, shadeT
         .replace('#include <clipping_planes_fragment>', '#include <clipping_planes_fragment>\nif (texture2D(cMask, vMaskUv).r < 0.5) discard;')
         // the aerial photo has no picture over part of San Pablo Bay off Point Pinole (black, Kevin 2026-12-14: "black square"): on open
         // water (at or below sea level) a black spot takes a plain bay-water colour like the photo's nearby water instead
-        .replace('#include <map_fragment>', '#include <map_fragment>\n' + (water ? '' : '{ float nd = (1.0 - clamp(max(diffuseColor.r, max(diffuseColor.g, diffuseColor.b)) / 0.2, 0.0, 1.0)) * (1.0 - smoothstep(1.0, 6.0, vWxP.y)); diffuseColor.rgb += vec3(0.37, 0.5, 0.44) * nd; }\n' /* edge texels, part black, get only the missing part added, so no dark seam */) + 'bool pk = cUse > 0.5; if (pk) { diffuseColor.rgb = texture2D(cPic, vMaskUv).rgb; if (cMix > 0.0) diffuseColor.rgb = mix(diffuseColor.rgb, texture2D(cPic2, vMaskUv).rgb, cMix); }\n' + (man.shaded ? 'if (pk) ' : '') + 'diffuseColor.rgb *= mix(texture2D(cShade, vMaskUv).r * 1.4, 1.0, cWxOn);' + (water ?
+        .replace('#include <map_fragment>', '#include <map_fragment>\n' + (water ? '' : '{ float nd = (1.0 - clamp(max(diffuseColor.r, max(diffuseColor.g, diffuseColor.b)) / 0.2, 0.0, 1.0)) * (1.0 - smoothstep(1.0, 6.0, vWxP.y)); diffuseColor.rgb += vec3(0.37, 0.5, 0.44) * nd; }\n' /* edge texels, part black, get only the missing part added, so no dark seam */) + 'bool pk = cUse > 0.5; if (pk) { diffuseColor.rgb = texture2D(cPic, vMaskUv).rgb; if (cMix > 0.0) diffuseColor.rgb = mix(diffuseColor.rgb, texture2D(cPic2, vMaskUv).rgb, cMix); }\n' + (shaded ? 'if (pk) ' : '') + 'diffuseColor.rgb *= mix(texture2D(cShade, vMaskUv).r * 1.4, 1.0, cWxOn);' + (water ?
           // picture alpha = water code: bay < 0.75, creek ~0.784, land 1 (glossy water with the sky reflected, as hist_ground.js had it)
           '\nfloat bay = clamp((0.75 - sampledDiffuseColor.a) * 4.0, 0.0, 1.0); float river = clamp(1.0 - abs(sampledDiffuseColor.a - 0.784) * 8.0, 0.0, 1.0) * (1.0 - bay); diffuseColor.a = 1.0;' :
           // History rewind (weather.js, Kevin 2026-12-13): today's map is kept only inside circles around each town's centre that shrink
           // as time runs back, so the old map shows first in the open country and last in the town centres; near each circle's edge the
           // picture turns green first (Kevin 2026-12-13: the areas fade to green, then to the old map)
           '\nif (cRwOn > 0.0) { float rm = 0.0, gk = 0.0; for (int i = 0; i < 32; i++) { vec3 rc = cRwC[i]; if (rc.z <= 0.0) continue; float rr = cRwR * rc.z; float dd = length(vWxP.xz - rc.xy); rm = max(rm, 1.0 - smoothstep(rr * 0.05, rr * 1.3 + 1.0, dd)); gk = max(gk, 1.0 - smoothstep(0.0, rr * 0.8 + 1.0, dd)); } float glu = dot(diffuseColor.rgb, vec3(0.3, 0.59, 0.11)); diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.27, 0.38, 0.16) * (0.55 + 0.9 * glu), (1.0 - gk) * cRwOn); diffuseColor.a *= mix(1.0, rm, cRwOn); }'))
+        // The vertical edge strips inherit the upward normals of the land.
+        // Reversing those on their inner faces leaves a black dotted grid.
+        .replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>' + (water && shaded ? '\nif (!gl_FrontFacing) normal = -normal;' : ''))
         .replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\n' + WXFS)
         .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>' + (water ? '\nfloat fres = 0.12 + 0.88 * pow(1.0 - abs(dot(normalize(vViewPosition), normal)), 4.0); totalEmissiveRadiance += bay * fres * vec3(0.30, 0.42, 0.55);' : ''))
         .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>' + (water ? '\nroughnessFactor = mix(mix(roughnessFactor, 0.08, bay), 0.4, river);' : '')); // a picker picture over the tiles; some tile sets carry the shading in their own pictures // some tile sets carry the shading in their pictures
     };
-    m.customProgramCacheKey = () => 'cc-tile' + (man.shaded ? '-s' : '') + (water ? '-w' : '');
+    m.customProgramCacheKey = () => 'cc-tile' + (shaded ? '-s' : '') + (water ? '-w' : '');
     return m;
   };
 
@@ -93,15 +96,18 @@ export async function setupTiles({ THREE, model, camera, renderer, maskT, shadeT
   const pixels = im => { const c = document.createElement('canvas'); c.width = im.width; c.height = im.height; const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(im, 0, 0); return g.getImageData(0, 0, im.width, im.height).data; };
 
   const build = (z, x, y, hIm, img, pt = null) => {
-    const { S, x0, z0 } = box(z, x, y), sp = S / (NV - 1), hp = pixels(hIm), N = NV * NV;
-    const h = new Float32Array(N); for (let i = 0; i < N; i++) h[i] = (hp[i * 4] * 256 + hp[i * 4 + 1]) / 50 - 60 + (pt && pt.dz ? pt.dz[i] : 0);
+    const { S, x0, z0 } = box(z, x, y), sp = S / (NV - 1), hp = pt?.height ? null : pixels(hIm), N = NV * NV;
+    const h = pt?.height || new Float32Array(N);
+    if (hp) for (let i = 0; i < N; i++) h[i] = (hp[i * 4] * 256 + hp[i * 4 + 1]) / 50 - 60 + (pt && pt.dz ? pt.dz[i] : 0);
     const sk = Math.max(4, S / 30), nE = 4 * NV, P = new Float32Array((N + nE) * 3), U = new Float32Array((N + nE) * 2), Nn = new Float32Array((N + nE) * 3);
     for (let j = 0; j < NV; j++) for (let i = 0; i < NV; i++) {
       const k = j * NV + i; P[k * 3] = x0 + i * sp; P[k * 3 + 1] = h[k]; P[k * 3 + 2] = z0 + j * sp; U[k * 2] = (0.5 + 255 * i / (NV - 1)) / 256; U[k * 2 + 1] = 1 - (0.5 + 255 * j / (NV - 1)) / 256; // texel centres at the edges, so no bleed
+      if (pt?.normal) continue;
       const hl = h[j * NV + Math.max(i - 1, 0)], hr = h[j * NV + Math.min(i + 1, NV - 1)], hu = h[Math.max(j - 1, 0) * NV + i], hd = h[Math.min(j + 1, NV - 1) * NV + i];
       const dx = (hr - hl) / (sp * ((i > 0) + (i < NV - 1))), dz = (hd - hu) / (sp * ((j > 0) + (j < NV - 1)));
       const L = Math.hypot(dx, 1, dz); Nn[k * 3] = -dx / L; Nn[k * 3 + 1] = 1 / L; Nn[k * 3 + 2] = -dz / L;
     }
+    if (pt?.normal) Nn.set(pt.normal);
     // skirts: a short wall hanging from each edge hides cracks against neighbours at other levels
     const edge = []; for (let i = 0; i < NV; i++) edge.push(i); for (let j = 0; j < NV; j++) edge.push(j * NV + NV - 1);
     for (let i = NV - 1; i >= 0; i--) edge.push((NV - 1) * NV + i); for (let j = NV - 1; j >= 0; j--) edge.push(j * NV);
@@ -115,7 +121,8 @@ export async function setupTiles({ THREE, model, camera, renderer, maskT, shadeT
     g.setIndex(new THREE.BufferAttribute(I.subarray(0, t), 1)); g.computeBoundingSphere(); g.computeBoundingBox();
     let tex; if (pt) tex = pt.tex; else { tex = new THREE.Texture(img); tex.flipY = true; tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 8; tex.needsUpdate = true; }
     tex.onUpdate = () => { const im = tex.image; if (im && im.getContext) im.width = im.height = 1; else if (im && im.data) im.data = null; }; // once on the GPU, drop the CPU copy (memory)
-    const mesh = new THREE.Mesh(g, makeMat(tex)); mesh.visible = false;  mesh.matrixAutoUpdate = false; group.add(mesh); return mesh;
+    const mesh = new THREE.Mesh(g, makeMat(tex, man.shaded || !!pt?.height)); mesh.userData.earlyRelief = !!pt?.height;
+    mesh.visible = false;  mesh.matrixAutoUpdate = false; group.add(mesh); return mesh;
   };
 
   const fadeOld = (m, ms) => { const t = m.material; t.transparent = true; t.depthWrite = false; t.polygonOffset = true; t.polygonOffsetFactor = -1; t.polygonOffsetUnits = -4; t.needsUpdate = true;
@@ -127,19 +134,24 @@ export async function setupTiles({ THREE, model, camera, renderer, maskT, shadeT
   // tiles that have arrived are built and sent to the graphics chip a few per frame (update() lets them through), so a zoom that
   // needs many new tiles at once spreads the work over frames instead of freezing the page for a few hundred ms (Kevin 2026-12-10:
   // the intro's zoom stuttered while dozens of tiles were built in one go)
-  const waiting = [], PER = lite ? 1 : 2, turn = () => new Promise(r => waiting.push(r));
+  const waiting = [], PER = bounds ? (lite ? 2 : 3) : (lite ? 1 : 2), turn = () => new Promise(r => waiting.push(r));
   const pump = () => {
     const pri = k => { const c = cache.get(k); return (c && c.pre ? 100 : 0) + +k.split('/')[0]; }; queue.sort((a, b) => pri(a) - pri(b)); // what the view needs first, coarse to fine; look-ahead tiles after
     while (inflight < MAXQ && queue.length) {
       const key = queue.shift(), c = cache.get(key); if (!c || frame - c.used > 30) { if (c && c.mesh) { c.re = false; continue; } cache.delete(key); continue; }
       const re = !!c.mesh; c.re = false; if (re && c.gen === gen) continue; if (!re) c.state = 'loading'; inflight++;
       const [z, x, y] = key.split('/').map(Number);
-      pair(key)
-        .then(async ([hIm, img]) => { const g0 = gen, pt = paint ? await paint(key, z, x, y, hIm, img) : null; if (!man.atlas || paint) await turn(); const cc = cache.get(key); if (!cc) { if (pt) pt.tex.dispose(); return; }
+      const g0 = gen;
+      (paint ? paint(key, z, x, y) : Promise.resolve(null))
+        .then(async pt => {
+          const [hIm, img] = pt?.height ? [null, null] : await pair(key);
+          if (!man.atlas || paint) await turn();
+          const cc = cache.get(key);
+          if (cc !== c) { pt?.tex.dispose(); return; }
           const m = build(z, x, y, hIm, img, pt); fresh++;
           if (cc.mesh) { if (g0 < cc.gen || (cc.next && cc.next.gen > g0)) kill(m); else { if (cc.next) kill(cc.next.mesh); cc.next = { mesh: m, gen: g0 }; } } // repainted: held until every tile on screen has its new picture, then all switch together
           else { cc.mesh = m; cc.gen = g0; cc.state = 'ready'; } })
-        .catch(() => { const cc = cache.get(key); if (cc) cc.state = cc.mesh ? 'ready' : 'failed'; })
+        .catch(() => { const cc = cache.get(key); if (cc === c) cc.state = cc.mesh ? 'ready' : 'failed'; })
         .finally(() => { inflight--; });
     }
   };
@@ -152,6 +164,7 @@ export async function setupTiles({ THREE, model, camera, renderer, maskT, shadeT
     mesh.material.map.dispose();
     mesh.material.map = mesh.userData.baseMap;
     delete mesh.userData.baseMap;
+    photoChange = true;
   }
   function refinePhotos() {
     pending = false;
@@ -181,41 +194,56 @@ export async function setupTiles({ THREE, model, camera, renderer, maskT, shadeT
       mesh.userData.baseMap = mesh.material.map;
       tex.userData.photoSize = want;
       mesh.material.map = tex;
+      photoChange = true;
       fresh++;
     }).finally(() => { decoding = false; });
   }
 
   const frustum = new THREE.Frustum(), pm = new THREE.Matrix4(), bb = new THREE.Box3(), v3 = new THREE.Vector3();
+  function inView(key, { S, x0, z0 }) {
+    const [lo, hi] = bounds?.[key] || man.tiles[key];
+    bb.min.set(x0, lo - S / 30, z0);
+    bb.max.set(x0 + S, hi, z0 + S);
+    return frustum.intersectsBox(bb);
+  }
+  let focalPixels = 0;
   const visit = (z, x, y, draw) => {
     const key = `${z}/${x}/${y}`; if (!has(key)) return true;
-    const { S, x0, z0 } = box(z, x, y), [lo, hi] = man.tiles[key];
-    bb.min.set(x0, lo - S / 30, z0); bb.max.set(x0 + S, hi, z0 + S);
-    if (!frustum.intersectsBox(bb)) return true;
+    const area = box(z, x, y), S = area.S;
+    if (!inView(key, area)) return true;
     const c = cache.get(key); if (c) { c.used = frame; c.pre = false; }
     const ready = c && c.state === 'ready';
     if (ready && c.gen !== gen && !c.re && !(c.next && c.next.gen === gen)) { c.re = true; c.state = 'ready'; queue.push(key); }
     if (!c) load(key);
     const d = Math.max(bb.distanceToPoint(camera.position), 1);
-    const k = renderer.domElement.clientHeight * PR / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2)); // screen's own pixels, not the (adaptive) drawing size
+    const pixels = S / d * focalPixels;
     const kids = z < LMAX ? [[2 * x, 2 * y], [2 * x + 1, 2 * y], [2 * x, 2 * y + 1], [2 * x + 1, 2 * y + 1]].filter(([a, b]) => has(`${z + 1}/${a}/${b}`)) : [];
-    const refine = kids.length > 0 && S / d * k > 256 * SHARP; // no finer tiles here (or not allowed): this tile is drawn
+    // A narrow view can cross a tile corner. Only wait on children that
+    // actually intersect the frustum, retaining the parent until they arrive.
+    const refine = kids.length > 0 && pixels > 256 * SHARP; // no finer tiles here (or not allowed): this tile is drawn
     if (refine) {
+      const visible = bounds ? kids.filter(([a, b]) => inView((z + 1) + '/' + a + '/' + b, box(z + 1, a, b))) : kids;
       let all = true;
-      for (const [a, b] of kids) { const kk = `${z + 1}/${a}/${b}`, cc = cache.get(kk); if (!cc) load(kk); else { cc.used = frame; cc.pre = false; } if (!cc || cc.state !== 'ready') { if (!cc || cc.state !== 'failed') all = false; } }
-      if (all || !ready) { let ok = true; for (const [a, b] of kids) ok = visit(z + 1, a, b, draw) && ok; if (all) return ok; }
+      for (const [a, b] of visible) { const kk = `${z + 1}/${a}/${b}`, cc = cache.get(kk); if (!cc) load(kk); else { cc.used = frame; cc.pre = false; } if (!cc || cc.state !== 'ready') { if (!cc || cc.state !== 'failed') all = false; } }
+      if (all || !ready) { let ok = true; for (const [a, b] of visible) ok = visit(z + 1, a, b, draw) && ok; if (all) return ok; }
     }
-    // look ahead: load the next finer level once a tile is within 2x of needing it, so zooming in finds it ready
-    if (!refine && kids.length && S / d * k > 128 * SHARP) for (const [a, b] of [[2 * x, 2 * y], [2 * x + 1, 2 * y], [2 * x, 2 * y + 1], [2 * x + 1, 2 * y + 1]]) {
-      const kk = `${z + 1}/${a}/${b}`; if (!has(kk)) continue; const cc = cache.get(kk); if (cc) cc.used = frame; else load(kk, true); }
-    if (ready && detail && z === 7) c.photo = {x, y, pixels: S / d * k};
+    // Keep the early terrain's 2.5 m pages out of the queue during broad
+    // views. On low-memory devices let the visible level finish on its own.
+    const lookAhead = bounds && z >= 4 ? (lite ? 256 : 215) : 128;
+    if (!refine && kids.length && pixels > lookAhead * SHARP) for (const [a, b] of kids) {
+      const kk = `${z + 1}/${a}/${b}`; if (bounds && !inView(kk, box(z + 1, a, b))) continue; const cc = cache.get(kk); if (cc) cc.used = frame; else load(kk, true); }
+    if (ready && detail && z === 7) c.photo = {x, y, pixels};
     if (ready) { draw.push(c.mesh); drawE.push(c); return true; }
     return false;
   };
 
+  let changed = true, photoChange = false;
   let shown = [], viewOk = false; // viewOk: every part of the view has a built tile to draw (finer ones may still be coming)
   const update = () => { fresh = 0;
     for (let i = 0; i < PER && waiting.length; i++) waiting.shift()();
     if (!active) return false; frame++;
+    // Use the screen resolution for LOD, independently of the drawing buffer.
+    focalPixels = renderer.domElement.clientHeight * PR / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2));
     pm.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse); frustum.setFromProjectionMatrix(pm);
     let draw = [], ok; drawE = []; ok = visit(0, 0, 0, draw); viewOk = ok && draw.length > 0;
     if (gen && !drawE.some(c => c.gen !== gen && !(c.next && c.next.gen === gen))) { let sw = false; stale = 0;
@@ -230,6 +258,8 @@ export async function setupTiles({ THREE, model, camera, renderer, maskT, shadeT
       for (const m of shown) if (!m.visible) restore(m);
       refinePhotos();
     }
+    changed = photoChange || outgoing.length > 0 || draw.length !== shown.length || draw.some((m,i) => m !== shown[i]);
+    photoChange = false;
     shown = draw;
     if (outgoing.length) { const now = performance.now(); outgoing = outgoing.filter(o => { const u = (now - o.t0) / o.ms; if (u >= 1) { kill(o.m); return false; }
       o.m.visible = true; o.m.material.opacity = 1 - u * u * (3 - 2 * u); return true; }); if (outgoing.length) fresh++; }
@@ -246,5 +276,21 @@ export async function setupTiles({ THREE, model, camera, renderer, maskT, shadeT
   // another era's preparation, or out of view when the dial moved). Kept, they showed the wrong map for a moment when they came
   // back into view (Kevin 2026-12-12: a 1900s map before the ancient one); without them the coarser, current tile is drawn
   const prune = () => { for (const [key, c] of cache) { if (c.state === 'loading' || c.gen === gen || (c.next && c.next.gen === gen)) continue; if (c.mesh) kill(c.mesh); if (c.next) kill(c.next.mesh); cache.delete(key); } };
-  return { prune, refresh: ms => { gen++; if (!stale) stale = performance.now(); fadeNext = ms > 0 ? ms : 0; }, drop: () => { for (const c of cache.values()) { if (c.mesh) kill(c.mesh); if (c.next) kill(c.next.mesh); } cache.clear(); queue.length = 0; }, warm, group, label: man.imagery, texel: S0 / 2 ** LMAX / (man.px || 256), ready: () => active && viewOk, busy: () => active && (pending || decoding || inflight > 0 || queue.length > 0 || fresh > 0), prog: () => { let n = 0, r = 0; for (const c of cache.values()) if (c.used === frame) { n++; if (c.state === 'ready' || c.state === 'failed') r++; } return n ? r / n : 0; }, /* share of the tiles the view needs that are built (loading bar) */ setActive: v => { active = v; group.visible = v; if (!v) for (const m of shown) m.visible = false; }, update };
+  // Camera clearance over reconstructed hills and former reservoir floors.
+  // Use the visible surface, including while an era change is still loading.
+  const localFloor = (x, z) => {
+    const east = x + cx + meta.x0 - X0, south = z + cy + Y1 - meta.y1;
+    for (let level = LMAX; level >= 5; level--) {
+      const side = S0 / 2 ** level;
+      const col = Math.floor(east / side), row = Math.floor(south / side);
+      const m = cache.get(level + '/' + col + '/' + row)?.mesh;
+      if (!m?.visible || !m.userData.earlyRelief) continue;
+      const i = Math.floor((east / side - col) * (NV - 1));
+      const j = Math.floor((south / side - row) * (NV - 1));
+      const p = m.geometry.attributes.position, k = j * NV + i;
+      return Math.max(p.getY(k), p.getY(k + 1), p.getY(k + NV), p.getY(k + NV + 1));
+    }
+    return null;
+  };
+  return { changed: () => changed, localFloor: bounds ? localFloor : null, prune, refresh: ms => { gen++; if (!stale) stale = performance.now(); fadeNext = ms > 0 ? ms : 0; }, drop: () => { for (const c of cache.values()) { if (c.mesh) kill(c.mesh); if (c.next) kill(c.next.mesh); } cache.clear(); queue.length = 0; }, warm, group, label: man.imagery, texel: S0 / 2 ** LMAX / (man.px || 256), ready: () => active && viewOk, busy: () => active && (pending || decoding || inflight > 0 || queue.length > 0 || fresh > 0), prog: () => { let n = 0, r = 0; for (const c of cache.values()) if (c.used === frame) { n++; if (c.state === 'ready' || c.state === 'failed') r++; } return n ? r / n : 0; }, /* share of the tiles the view needs that are built (loading bar) */ setActive: v => { active = v; group.visible = v; if (!v) for (const m of shown) m.visible = false; }, update };
 }

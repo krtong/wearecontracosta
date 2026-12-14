@@ -233,7 +233,33 @@ async function getMask() { try { const bm = await createImageBitmap(await (await
   const t = new THREE.DataTexture(a, c.width, c.height, THREE.RedFormat, THREE.UnsignedByteType); t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearMipmapLinearFilter;
   t.generateMipmaps = true; t.anisotropy = 4; t.needsUpdate = true; wx.streets.value = t; } catch (e) { } }
 async function getNight() { for (const l of ['VIIRS_Black_Marble', 'VIIRS_CityLights_2012']) { try { const im = await pixelsOf(BM(l)); if (!im) continue;
-  resample(im, nightVal, nightArr); nightT.needsUpdate = true; return; } catch (e) { } } }
+  resample(im, nightVal, nightArr); nightT.needsUpdate = true; skyGlowBuild(); return; } catch (e) { } } }
+// ---- light pollution (Kevin 2026-12-14: the towns' glow belongs in the air above them, not painted on the map). The same Black Marble
+// lights, spread out the way skyglow spreads (a near blur of about 1.5 km and a far one of about 5 km), light thin layers of air stacked
+// from 60 m to about 2.5 km over the box: brightest low over the brightest towns, thinning with height. Seen across the county the
+// stack reads as a warm haze over each town. It is a look made from the real lights picture, not a measured skyglow map
+const glowArr = new Uint8Array(TW * TH * 2), glowT = new THREE.DataTexture(glowArr, TW, TH, THREE.RGFormat, THREE.UnsignedByteType);
+glowT.magFilter = glowT.minFilter = THREE.LinearFilter;
+function boxBlur(a, r) { const t = new Float32Array(a.length); for (let pass = 0; pass < 3; pass++) {
+  for (let y = 0; y < TH; y++) { let acc = 0; const o = y * TW; for (let x = -r; x <= r; x++) acc += a[o + Math.min(TW - 1, Math.max(0, x))];
+    for (let x = 0; x < TW; x++) { t[o + x] = acc / (2 * r + 1); acc += a[o + Math.min(TW - 1, x + r + 1)] - a[o + Math.max(0, x - r)]; } }
+  for (let x = 0; x < TW; x++) { let acc = 0; for (let y = -r; y <= r; y++) acc += t[Math.min(TH - 1, Math.max(0, y)) * TW + x];
+    for (let y = 0; y < TH; y++) { a[y * TW + x] = acc / (2 * r + 1); acc += t[Math.min(TH - 1, y + r + 1) * TW + x] - t[Math.max(0, y - r) * TW + x]; } } } return a; }
+function skyGlowBuild() { const n = TW * TH, a = new Float32Array(n), b = new Float32Array(n); for (let i = 0; i < n; i++) a[i] = b[i] = nightArr[i] / 255;
+  boxBlur(a, Math.max(1, Math.round(500 / RES))); boxBlur(b, Math.max(2, Math.round(1700 / RES))); let ma = 1e-3, mb = 1e-3; for (let i = 0; i < n; i++) { if (a[i] > ma) ma = a[i]; if (b[i] > mb) mb = b[i]; }
+  for (let i = 0; i < n; i++) { glowArr[i * 2] = Math.round(255 * Math.min(1, a[i] / ma)); glowArr[i * 2 + 1] = Math.round(255 * Math.min(1, b[i] / mb)); } glowT.needsUpdate = true; }
+const GLOW_N = 12, glowU = { gT: { value: glowT }, box: wx.box, nk: wx.nk, on: wx.on, cov: { value: 0 } };
+const glowMat = new THREE.ShaderMaterial({ uniforms: glowU, transparent: true, depthWrite: false, fog: false, side: THREE.DoubleSide,
+  vertexShader: `attribute float lay; varying vec3 vP; varying float vL; void main(){ vec4 w = modelMatrix * vec4(position, 1.0); vP = w.xyz; vL = lay; gl_Position = projectionMatrix * viewMatrix * w; }`,
+  fragmentShader: `uniform sampler2D gT; uniform vec4 box; uniform float nk, on, cov; varying vec3 vP; varying float vL;
+    void main(){ vec2 u = (vP.xz - box.xy) / box.zw; vec2 g = texture2D(gT, u).rg; float e = smoothstep(0.0, 0.06, u.x) * smoothstep(1.0, 0.94, u.x) * smoothstep(0.0, 0.06, u.y) * smoothstep(1.0, 0.94, u.y);
+      float f = vL, v = mix(g.r, g.g, smoothstep(0.0, 0.7, f)) * (1.0 - 0.55 * f), a = nk * on * e * pow(v, 1.7) * 0.075 * (1.0 + 0.8 * cov) * (1.0 - smoothstep(0.75, 1.0, f));
+      if (a < 0.002) discard; gl_FragColor = vec4(mix(vec3(1.0, 0.64, 0.36), vec3(0.95, 0.6, 0.5), f), a); }` });
+const glowG = new THREE.Group(); glowG.visible = false; scene.add(glowG);
+{ const pg = new THREE.PlaneGeometry(BW, BH, 1, 1); pg.rotateX(-Math.PI / 2);
+  for (let i = 0; i < GLOW_N; i++) { const f = i / (GLOW_N - 1), g = pg.clone(); g.setAttribute('lay', new THREE.BufferAttribute(new Float32Array(4).fill(f), 1));
+    const m = new THREE.Mesh(g, glowMat); m.position.set(BX + BW / 2, 60 + 2440 * f * f, BZ + BH / 2); m.renderOrder = 2; m.frustumCulled = false; glowG.add(m); } }
+{ const was = scene.onBeforeRender; scene.onBeforeRender = function (...a) { glowG.visible = wx.nk.value * wx.on.value > .002 && !LIGHT; if (was) was.apply(this, a); }; }
 // sample a lat/lon picture (north-up, the request's box) at a texel's place, moved by dE/dN metres
 const MLAT = 111320, MLON = 111320 * Math.cos(LAT * D2R);
 function resample(img, val, out, dE = 0, dN = 0) { const { w, h } = img, v = val(img);
@@ -516,7 +542,7 @@ function apply() { window.ccTempSig = active + ':' + Math.round(T / 6e4) + ':' +
   lights.hemi.color.copy(hc); lights.hemi.groundColor.copy(mixC(rwB ? C(.2, .2, .25) : C(.05, .05, .07), C(.23, .2, .18), tw));
   // under a clear sky most light comes straight from the sun and shadows are deep; under cloud the sky's light fills them in
   lights.hemi.intensity = rwB ? 1.25 - .3 * tw + .3 * sk.frac * moonUp : (.42 + .4 * tw ** 1.6) * (.7 + .65 * cover) + .3 * sk.frac * moonUp; lights.fill.intensity = 0; // night: the towns' sky glow, and a full moon lights the land a lot more than a new one
-  wx.k.value = .85; wx.h.value = cloudH; wx.nk.value = (1 - sm(-6, 1, sk.sAlt)) * nightFade; // town lights on from sunset (sun 1 degree up) to dark (6 below), off again at dawn
+  wx.k.value = .85; wx.h.value = cloudH; wx.nk.value = (1 - sm(-6, 1, sk.sAlt)) * nightFade; glowU.cov.value = rw || gl ? 0 : cover; // town lights on from sunset (sun 1 degree up) to dark (6 below), off again at dawn
   cloudU.bmin.value.y = Math.max(0, hLo - 20); cloudU.bmax.value.y = hHi + 40; rainU.base.value = baseM;
   cloudU.lc.value.copy(useSun ? sunC : C(.72, .8, 1)).multiplyScalar(useSun ? Math.min(1, sunI / 1.6) : moonI * .5);
   cloudU.sc.value.copy(hc).multiplyScalar(lights.hemi.intensity * 1.1).lerp(C(.5, .52, .6), 1 - tw); // at night cloud and fog glow from town light cloudU.op.value = 1;

@@ -82,6 +82,20 @@ import * as THREE from './three.module.js';
 import { OrbitControls } from './OrbitControls.js';
 import { setupTiles } from './tiles.js';
 {
+// Earth's curve (Kevin 2026-12-14), at true size like everything else: the ground falls away from the county's middle by
+// d^2 / 2R (R = 6371 km), about 125 m at the east and west edges and 160 m at the corners. Every built-in material bends
+// as it is drawn (the project_vertex chunk below); the rock walls, rain, clouds and haze do it in their own shaders, and the
+// names, pins and lines drawn over the map use ccDrop on their heights. Materials with CC_FLAT defined (the sun) stay put.
+const EARTH_R = 6371000, CC_K = 1 / (2 * EARTH_R), CC_KS = CC_K.toExponential(8);
+window.ccDrop = (x, z) => (x * x + z * z) * CC_K;
+THREE.ShaderChunk.project_vertex = THREE.ShaderChunk.project_vertex
+  .replace('mvPosition = modelViewMatrix * mvPosition;', `#ifndef CC_FLAT
+vec2 ccXZ = ( modelMatrix * mvPosition ).xz;
+#endif
+mvPosition = modelViewMatrix * mvPosition;
+#ifndef CC_FLAT
+mvPosition.xyz -= mat3( viewMatrix )[ 1 ] * ( dot( ccXZ, ccXZ ) * ${CC_KS} );
+#endif`);
 // detail follows the view on every device: a light overview surface (60 m mesh, 4096 px pictures) is always there,
 // and zoom tiles (tiles.js) add sharper ground and pictures only where the camera is close enough for a screen to show them
 const Q = new URLSearchParams(location.search);
@@ -442,7 +456,9 @@ let wf = rep1(WALL_FS, 'uniform sampler2D zoneT;', 'uniform sampler2D bakeT; uni
 wf = rep1(wf, '  vec2 zs = vec2(textureSize(zoneT, 0));', '  vec3 col; { vec2 P0 = vP; float w0 = max(length(fwidth(P0)), 0.01);\n  if (w0 > BW) { vec4 bk = texture2D(bakeT, vUv); col = bk.rgb; gH = bk.a * 300.0 - 150.0; } else {\n  vec2 zs = vec2(textureSize(zoneT, 0));');
 wf = rep1(wf, '  vec3 col;\n  if (slot < 0.5)', '  if (slot < 0.5)');
 wf = rep1(wf, '  col *= tone;\n', '  col *= tone; } }\n');
-wallM.fragmentShader = wf; wallM.uniforms.BW = { value: 1e9 }; wallM.uniforms.bakeT = { value: null };
+wallM.fragmentShader = wf; wallM.vertexShader = rep1(WALL_VS, 'gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);',
+  `vec4 mvP = modelViewMatrix * vec4(position, 1.0); mvP.xyz -= mat3(viewMatrix)[1] * (dot(vW.xz, vW.xz) * ${CC_KS}); gl_Position = projectionMatrix * mvP;`); // Earth's curve
+wallM.uniforms.BW = { value: 1e9 }; wallM.uniforms.bakeT = { value: null };
 
 // base
 const shape = new THREE.Shape(ring.map(([e, nn]) => new THREE.Vector2(e - cx, -((H - nn) - cy))));
@@ -521,7 +537,7 @@ controls.update();
 
 const size = () => { const w = innerWidth, h = innerHeight; renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix(); };
 addEventListener('resize', size); size();
-window.cc = { camera, controls, renderer, THREE, scene, model, pic, wx, lights: { hemi, sun, fill }, wallU: wallM.uniforms, maskT, meta, kick: n => { try { dirty = Math.max(dirty, n || 2); } catch (e) { } } }; // used by the flyover renderer, the news timeline (news.js) and History (hist_ground.js)
+window.cc = { curveK: CC_K, curveKS: CC_KS, camera, controls, renderer, THREE, scene, model, pic, wx, lights: { hemi, sun, fill }, wallU: wallM.uniforms, maskT, meta, kick: n => { try { dirty = Math.max(dirty, n || 2); } catch (e) { } } }; // used by the flyover renderer, the news timeline (news.js) and History (hist_ground.js)
 // the aerial tile set is the top surface: its whole-county levels decode before the first frame, then the tiles that view
 // needs (a few seconds at most); sharper tiles keep streaming in by view and zoom afterwards
 // zoom = the tile set drawn as the top surface: the picker's (zBase) unless another tab overrides it (History, zOver)
@@ -563,7 +579,7 @@ const ground = (x, z) => {
   if (!gF) return null; const { A, w, h } = gF, c = (x + cx) / 120, r = (z + cy) / 120;
   if (c < 0 || r < 0 || c >= w - 1 || r >= h - 1) return null;
   const a = (r | 0) * w + (c | 0), g = Math.max(A[a], A[a + 1], A[a + w], A[a + w + 1]);
-  return g <= -59.9 ? null : g;
+  return g <= -59.9 ? null : g - window.ccDrop(x, z);
 };
 // near and far planes follow the camera (instead of a logarithmic depth buffer, which makes the GPU shade every hidden
 // layer): near is a quarter of the distance to the nearest ground or block face, far reaches the block's far corner

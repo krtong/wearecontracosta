@@ -246,7 +246,7 @@ const W = meta.x1 - meta.x0, H = meta.y1 - meta.y0;
 const hAt = (c, r) => { if (c < 0 || r < 0 || c >= meta.cols || r >= meta.rows) return 0; const i = (r * meta.cols + c) * 4; return Math.max(0, (hgt[i] * 256 + hgt[i + 1]) / 50 - 60); };
 /* highest of the 4 surrounding 60 m cells, so a line never dips under the ground between grid points */
 const ground = (x, z) => { if (!hgt) return 0; const c = Math.floor((x + W / 2) / meta.grid), r = Math.floor((z + H / 2) / meta.grid);
-  return Math.max(hAt(c, r), hAt(c + 1, r), hAt(c, r + 1), hAt(c + 1, r + 1)); };
+  return Math.max(hAt(c, r), hAt(c + 1, r), hAt(c, r + 1), hAt(c + 1, r + 1)) - (window.ccDrop ? window.ccDrop(x, z) : 0); }; // less Earth's curve, as the map draws it
 let anim = null;
 const DIABLO = [6485, 1173, 3266]; // Mount Diablo summit, scene coords (UTM 595485 E, 4193223 N)
 // frame the story's own site/fire/road/area when it has one (the town outline stays drawn around it), with at least ~1 km around it

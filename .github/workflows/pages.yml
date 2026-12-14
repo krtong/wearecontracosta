@@ -2,7 +2,8 @@
 # (the loading bar's file sizes) and hashes.json (fingerprints of each file's contents, used by sw.js so a repeat visit
 # downloads only the files that changed), so both always match exactly what is online.
 # Needs Settings > Pages > Build and deployment > Source = "GitHub Actions". Until that is set, the site keeps publishing from
-# the branch as before and this workflow checks the setting and stops without doing anything (no failed runs).
+# the branch as before and this workflow checks the setting and stops without doing anything (no failed runs). If the setting
+# can't be read it publishes anyway, so a switched site never stops updating.
 name: Publish site
 on:
   push:
@@ -25,17 +26,20 @@ jobs:
       - id: src
         env:
           GH_TOKEN: ${{ github.token }}
-        run: echo "type=$(gh api repos/${{ github.repository }}/pages --jq .build_type 2>/dev/null || true)" >> "$GITHUB_OUTPUT"
-      - if: steps.src.outputs.type == 'workflow'
+        run: |
+          t=$(gh api repos/${{ github.repository }}/pages --jq .build_type 2>/dev/null || echo unknown)
+          echo "Pages source: $t (publishing here unless it is legacy, i.e. Deploy from a branch)"
+          echo "type=$t" >> "$GITHUB_OUTPUT"
+      - if: steps.src.outputs.type != 'legacy'
         uses: actions/checkout@v4
-      - if: steps.src.outputs.type == 'workflow'
+      - if: steps.src.outputs.type != 'legacy'
         run: python3 make_sizes.py
-      - if: steps.src.outputs.type == 'workflow'
+      - if: steps.src.outputs.type != 'legacy'
         uses: actions/configure-pages@v5
-      - if: steps.src.outputs.type == 'workflow'
+      - if: steps.src.outputs.type != 'legacy'
         uses: actions/upload-pages-artifact@v3
         with:
           path: .
       - id: deployment
-        if: steps.src.outputs.type == 'workflow'
+        if: steps.src.outputs.type != 'legacy'
         uses: actions/deploy-pages@v4

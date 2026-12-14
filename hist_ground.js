@@ -27,8 +27,12 @@ async function build() {
   const L = cat.layers.map((m, i) => ({ ...m, i })), PRE = L.find(l => l.id === 'pre');
   // the base maps in date order: era maps and the NAIP photos (each covers the whole county)
   const BASE = L.filter(l => l.kind === 'era' || l.kind === 'colour').sort((a, b) => a.y - b.y), FIRSTMAP = BASE.length ? BASE[0].y : 1e9;
+  // shore surveys before the first county-wide map (Kevin 2026-12-13: an 1860s tick from the U.S. Coast Survey's Suisun Bay
+  // chart): drawn over the rancho-era ground where the survey inked the shore, fading out where its paper is blank
+  const SHORE = L.filter(l => l.kind === 'shore').sort((a, b) => a.y - b.y);
+  const shoreAt = y0 => { let e = null; if (y0 < FIRSTMAP) for (const l of SHORE) if (l.y <= y0) e = l; return e; };
   const grant0 = () => { const R = window.ccRanchoAreas; return R && R.length ? Math.min(...R.map(r => r.granted)) : 1823; };
-  const publish = () => { window.ccHistEras = [{ y: grant0(), label: 'Ranchos' }, ...BASE.map(l => ({ y: l.y, label: l.kind === 'era' ? 'USGS map' : 'Aerial photo' })), { y: 2024, label: 'Aerial photo' }];
+  const publish = () => { window.ccHistEras = [{ y: grant0(), label: 'Ranchos' }, ...SHORE.map(l => ({ y: l.y, label: 'Coast Survey chart' })), ...BASE.map(l => ({ y: l.y, label: l.kind === 'era' ? 'USGS map' : 'Aerial photo' })), { y: 2024, label: 'Aerial photo' }];
     dispatchEvent(new Event('histeras')); };
   publish();
   const L5 = cat.levels, DEEP = cat.deep || L5, D5 = new Set(cat.d5 || []), AT = new Set(cat.atl || []);
@@ -99,6 +103,7 @@ async function build() {
     // the era map over the pre-colonial ground (its alpha = water code); the old printed sheets leave the bay as blank paper:
     // there the pre-colonial bay water shows (Kevin 2026-12-10: a pale tan band where the bay should be)
     const out = new Uint8Array(256 * 256 * 4), lm = tribeMask(z, x, y, y0), rt = E ? null : ranchoTint(z, x, y, y0), sheet = era && era.kind === 'era' && era.y < 1950;
+    const SH = E ? null : await tile(shoreAt(y0), z, x, y);
     for (let r = 0; r < 256; r++) { const o = (255 - r) * 256; // rows bottom-up (texture flipY off)
       for (let c = 0; c < 256; c++) { const k = (r * 256 + c) * 4, q = (o + c) * 4;
         let R = 0, G = 0, B = 0, A = 0;
@@ -107,6 +112,8 @@ async function build() {
         if (E) { let a = E[k + 3] / 255; if (sheet && P) a *= Math.min(1, Math.max(0, (P[k + 3] - 150) / 41));
           R = R * (1 - a) + E[k] * a; G = G * (1 - a) + E[k + 1] * a; B = B * (1 - a) + E[k + 2] * a; A = A * (1 - a) + 255 * a; }
         if (rt && rt[k + 3]) { const t = rt[k + 3] / 255 * .30; R = R * (1 - t) + rt[k] * t; G = G * (1 - t) + rt[k + 1] * t; B = B * (1 - t) + rt[k + 2] * t; }
+        if (SH && SH[k + 3]) { let a = SH[k + 3] / 255; if (P) a *= Math.min(1, Math.max(0, (P[k + 3] - 150) / 41)); // the chart's water (soundings on blank paper) leaves the pre-colonial bay
+          R = R * (1 - a) + SH[k] * a; G = G * (1 - a) + SH[k + 1] * a; B = B * (1 - a) + SH[k + 2] * a; }
         if (lm) { const m = lm[k + 3] / 255 * .9; R = R * (1 - m) + 245 * m; G = G * (1 - m) + 236 * m; B = B * (1 - m) + 214 * m; }
         out[q] = R; out[q + 1] = G; out[q + 2] = B; out[q + 3] = A; } }
     // pixels no layer covers (alpha under 100: outside the county line; water codes start at 128) take the nearest covered pixel in their row, then column. They are drawn
@@ -127,7 +134,7 @@ async function build() {
   if (!set) return null;
   // repaint only when what the ground shows changes: the era map, the ranchos granted by then, the tribe lines, today's tile.
   // At most one repaint round per 120 ms while the dial is dragged, and always one for where it stops
-  const state = y0 => [y0 >= 2024 ? 'now' : (eraAt(y0) || {}).id, ranchosAt(y0).length, tribesOn(y0), y0 < 1940].join('|');
+  const state = y0 => [y0 >= 2024 ? 'now' : (eraAt(y0) || {}).id, (shoreAt(y0) || {}).id, ranchosAt(y0).length, tribesOn(y0), y0 < 1940].join('|');
   let rt = 0, rq = false, shown = null; const kick = ms => { rt = performance.now(); rq = false; shown = state(Y); set.refresh(ms); };
   // leaving History (null) keeps the last year's tiles, so coming back needs no repaint; before History is first opened the
   // tiles are drawn for the year it opens at (news.js: 1700)
@@ -140,7 +147,7 @@ async function build() {
   shown = state(Y); setYear(window.ccHistYear); addEventListener('histyear', e => setYear(e.detail));
   // for the loading screen: one year at a time, at once (no dial throttle), and the years at which the ground changes
   set.yearNow = y => { Y = y; kick(); };
-  set.stops = () => { const out = [], seen = new Set(); for (const y of [1700, grant0(), ...BASE.map(l => l.y), 1940, ...BASE.map(l => Math.max(l.y, 1940))]) { const k = state(y); if (!seen.has(k)) { seen.add(k); out.push(y); } } return out; };
+  set.stops = () => { const out = [], seen = new Set(); for (const y of [1700, grant0(), ...SHORE.map(l => l.y), ...BASE.map(l => l.y), 1940, ...BASE.map(l => Math.max(l.y, 1940))]) { const k = state(y); if (!seen.has(k)) { seen.add(k); out.push(y); } } return out; };
   // today's bay water hidden for each History frame (the History pictures carry their own water), put back after
   const today = o => o.isMesh && o.material && o.material.transparent && o.material.opacity < 0.5;
   let hidden = [];

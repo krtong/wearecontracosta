@@ -4,7 +4,7 @@
 // picture from the picker can be laid over them (pic: { tex, use, tex2, mix } uniforms shared with index.html).
 // Weather uniforms for tile sets made without them (all off)
 let WXOFF = null;
-export async function setupTiles({ THREE, model, camera, renderer, maskT, shadeT, meta, cx, cy, lite = false, base = 'tiles/', manP = null, pic = null, maxLevel = 99, paint = null, water = false, allow = null, wx = null }) {
+export async function setupTiles({ THREE, model, camera, renderer, maskT, shadeT, meta, cx, cy, lite = false, base = 'tiles/', manP = null, pic = null, maxLevel = 99, paint = null, detail = null, water = false, allow = null, wx = null }) {
   // paint(key, hIm, img) -> { tex, dz }: a set that draws its own picture per tile (History: layers composed for the dial year) and may lift heights
   let man;
   try { if (manP) man = await manP; else { const r = await fetch(base + 'manifest.json'); if (!r.ok) return null; man = await r.json(); } if (!man) return null; } catch (e) { return null; }
@@ -120,7 +120,7 @@ export async function setupTiles({ THREE, model, camera, renderer, maskT, shadeT
 
   const fadeOld = (m, ms) => { const t = m.material; t.transparent = true; t.depthWrite = false; t.polygonOffset = true; t.polygonOffsetFactor = -1; t.polygonOffsetUnits = -4; t.needsUpdate = true;
     outgoing.push({ m, t0: performance.now(), ms }); };
-  const kill = m => { m.visible = false; group.remove(m); m.geometry.dispose(); m.material.map.dispose(); m.material.dispose(); };
+  const kill = m => { m.visible = false; group.remove(m); m.geometry.dispose(); m.userData.baseMap?.dispose(); m.material.map.dispose(); m.material.dispose(); };
   const load = (key, pre = false) => {
     if (cache.has(key)) return; cache.set(key, { state: 'queued', used: frame, pre }); queue.push(key);
   };
@@ -144,6 +144,47 @@ export async function setupTiles({ THREE, model, camera, renderer, maskT, shadeT
     }
   };
 
+  // Keep the atlas on each mesh. Only the visible footprint can request a photo,
+  // independently of terrain prefetch, and only one decode/upload runs at a time.
+  let decoding = false, pending = false;
+  function restore(mesh) {
+    if (!mesh.userData.baseMap) return;
+    mesh.material.map.dispose();
+    mesh.material.map = mesh.userData.baseMap;
+    delete mesh.userData.baseMap;
+  }
+  function refinePhotos() {
+    pending = false;
+    const now = performance.now();
+    let best = null;
+    for (const c of drawE) {
+      if (!c.photo || c.gen !== gen) continue;
+      const {x, y, pixels} = c.photo, mesh = c.mesh;
+      const side = mesh.material.map.userData.photoSize || 256;
+      const want = detail.size(x, y, pixels, side);
+      if (want !== c.want) { c.want = want; c.since = now; }
+      if (want === side) continue;
+      if (want === 256) { restore(mesh); continue; }
+      pending = true;
+      if (now - c.since < 120 || (best && best.photo.pixels >= pixels)) continue;
+      best = c;
+    }
+    if (!best || decoding) return;
+    const {mesh, want, photo:{x,y}} = best, generation = gen;
+    decoding = true;
+    detail.read(x,y,want).then(tex => {
+      if (!tex) return;
+      if (!active || generation !== gen || mesh !== best.mesh || best.want !== want || !mesh.visible) {
+        tex.dispose(); return;
+      }
+      restore(mesh);
+      mesh.userData.baseMap = mesh.material.map;
+      tex.userData.photoSize = want;
+      mesh.material.map = tex;
+      fresh++;
+    }).finally(() => { decoding = false; });
+  }
+
   const frustum = new THREE.Frustum(), pm = new THREE.Matrix4(), bb = new THREE.Box3(), v3 = new THREE.Vector3();
   const visit = (z, x, y, draw) => {
     const key = `${z}/${x}/${y}`; if (!has(key)) return true;
@@ -166,6 +207,7 @@ export async function setupTiles({ THREE, model, camera, renderer, maskT, shadeT
     // look ahead: load the next finer level once a tile is within 2x of needing it, so zooming in finds it ready
     if (!refine && kids.length && S / d * k > 128 * SHARP) for (const [a, b] of [[2 * x, 2 * y], [2 * x + 1, 2 * y], [2 * x, 2 * y + 1], [2 * x + 1, 2 * y + 1]]) {
       const kk = `${z + 1}/${a}/${b}`; if (!has(kk)) continue; const cc = cache.get(kk); if (cc) cc.used = frame; else load(kk, true); }
+    if (ready && detail && z === 7) c.photo = {x, y, pixels: S / d * k};
     if (ready) { draw.push(c.mesh); drawE.push(c); return true; }
     return false;
   };
@@ -182,16 +224,16 @@ export async function setupTiles({ THREE, model, camera, renderer, maskT, shadeT
     else if (stale && performance.now() - stale > (fadeNext ? 4000 : 200)) { let sw = false; /* a fading repaint waits for the whole view (up to 4 s) */ // still changing (dial being dragged): each tile shows its newest picture as soon as it has one
       for (const c of drawE) if (c.next && c.next.gen > c.gen) { if (fadeNext && c.mesh.visible) fadeOld(c.mesh, fadeNext); else kill(c.mesh); /* only tiles on screen fade out */ c.mesh = c.next.mesh; c.gen = c.next.gen; c.next = null; sw = true; }
       if (sw) { draw = drawE.map(c => c.mesh); fresh++; } }
-    for (const m of shown) m.visible = false; for (const m of draw) m.visible = true; shown = draw;
+    for (const m of shown) m.visible = false;
+    for (const m of draw) m.visible = true;
+    if (detail) {
+      for (const m of shown) if (!m.visible) restore(m);
+      refinePhotos();
+    }
+    shown = draw;
     if (outgoing.length) { const now = performance.now(); outgoing = outgoing.filter(o => { const u = (now - o.t0) / o.ms; if (u >= 1) { kill(o.m); return false; }
       o.m.visible = true; o.m.material.opacity = 1 - u * u * (3 - 2 * u); return true; }); if (outgoing.length) fresh++; }
     pump();
-    // Large history textures use much more GPU memory than the regular 256 px tiles.
-    // Retire offscreen detail first, leaving in-flight era changes and visible meshes alone.
-    if (water && frame%15===0) for(const [key,c] of cache) {
-      if(c.state!=='ready'||c.re||c.next||frame-c.used<45||!c.mesh||c.mesh.visible)continue;
-      if(c.mesh.material.map?.image?.width>=2048){kill(c.mesh);cache.delete(key)}
-    }
     if (cache.size > KEEP) for (const [key, c] of cache) if (frame - c.used > 120 && c.state !== 'loading') {
       if (c.mesh) kill(c.mesh); if (c.next) kill(c.next.mesh);
       cache.delete(key); if (cache.size < KEEP * 0.78) break;
@@ -204,5 +246,5 @@ export async function setupTiles({ THREE, model, camera, renderer, maskT, shadeT
   // another era's preparation, or out of view when the dial moved). Kept, they showed the wrong map for a moment when they came
   // back into view (Kevin 2026-12-12: a 1900s map before the ancient one); without them the coarser, current tile is drawn
   const prune = () => { for (const [key, c] of cache) { if (c.state === 'loading' || c.gen === gen || (c.next && c.next.gen === gen)) continue; if (c.mesh) kill(c.mesh); if (c.next) kill(c.next.mesh); cache.delete(key); } };
-  return { prune, refresh: ms => { gen++; if (!stale) stale = performance.now(); fadeNext = ms > 0 ? ms : 0; }, drop: () => { for (const c of cache.values()) { if (c.mesh) kill(c.mesh); if (c.next) kill(c.next.mesh); } cache.clear(); queue.length = 0; }, warm, group, label: man.imagery, texel: S0 / 2 ** LMAX / (man.px || 256), ready: () => active && viewOk, busy: () => active && (inflight > 0 || queue.length > 0 || fresh > 0), prog: () => { let n = 0, r = 0; for (const c of cache.values()) if (c.used === frame) { n++; if (c.state === 'ready' || c.state === 'failed') r++; } return n ? r / n : 0; }, /* share of the tiles the view needs that are built (loading bar) */ setActive: v => { active = v; group.visible = v; if (!v) for (const m of shown) m.visible = false; }, update };
+  return { prune, refresh: ms => { gen++; if (!stale) stale = performance.now(); fadeNext = ms > 0 ? ms : 0; }, drop: () => { for (const c of cache.values()) { if (c.mesh) kill(c.mesh); if (c.next) kill(c.next.mesh); } cache.clear(); queue.length = 0; }, warm, group, label: man.imagery, texel: S0 / 2 ** LMAX / (man.px || 256), ready: () => active && viewOk, busy: () => active && (pending || decoding || inflight > 0 || queue.length > 0 || fresh > 0), prog: () => { let n = 0, r = 0; for (const c of cache.values()) if (c.used === frame) { n++; if (c.state === 'ready' || c.state === 'failed') r++; } return n ? r / n : 0; }, /* share of the tiles the view needs that are built (loading bar) */ setActive: v => { active = v; group.visible = v; if (!v) for (const m of shown) m.visible = false; }, update };
 }

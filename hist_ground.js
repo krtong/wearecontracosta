@@ -106,10 +106,54 @@ async function build() {
     return [[large,4096],[medium,2048],[photos.has(base)?base:null,1024]]
       .filter(([key,n])=>key && n<=limit && !unavailable.has(key));
   }
-  async function readPhoto(id, side) {
-    const response = await fetch('hist/'+id+'.webp?v='+cat.v);
-    if (!response.ok) throw Error('Photo unavailable');
-    const bmp = await createImageBitmap(await response.blob(), {premultiplyAlpha:'none', colorSpaceConversion:'none'});
+  const detail = {
+    size(x,y,pixels,current) {
+      if (Y >= FIRSTMAP) return 256;
+      // Separate promotion and retirement thresholds to avoid oscillation.
+      for (const [,side] of candidates(x+'_'+y)) {
+        const threshold = side === 1024 ? 300 : side / 2;
+        if (pixels > threshold * (current >= side ? .78 : 1)) return side;
+      }
+      return 256;
+    },
+    async read(x,y,want) {
+      const year = Y;
+      const id = candidates(x+'_'+y).find(([,n]) => n === want)?.[0];
+      if (!id) return null;
+      let bmp;
+      try {
+        const response = await fetch('hist/'+id+'.webp?v='+cat.v);
+        if (!response.ok) throw Error('Photo unavailable');
+        // These photo tiles already cover the whole square, including water
+        // codes. Without overlays, skip canvas readback and pixel loops.
+        const direct = !tribeMask(7,x,y,year) && !ranchoTint(7,x,y,year) && !shoreAt(year);
+        bmp = await createImageBitmap(await response.blob(), {
+          premultiplyAlpha:'none', colorSpaceConversion:'none', imageOrientation:direct?'flipY':'none'
+        });
+        if (bmp.width !== want || bmp.height !== want) throw Error('Unexpected photo size');
+        if (direct) {
+          const tex = new THREE.Texture(bmp);
+          tex.colorSpace = THREE.SRGBColorSpace;
+          tex.flipY = false;
+          tex.anisotropy = 8;
+          tex.needsUpdate = true;
+          tex.onUpdate = () => bmp.close();
+          tex.addEventListener('dispose', () => bmp.close());
+          return tex;
+        }
+        const pixels = readPixels(bmp,want);
+        const result = await paint1('7/'+x+'/'+y,7,x,y,year,pixels);
+        const tex = tex0(result.out);
+        tex.onUpdate = () => { tex.image.data = null; };
+        return tex;
+      } catch {
+        bmp?.close();
+        unavailable.add(id);
+        return null;
+      }
+    }
+  };
+  function readPixels(bmp, side) {
     const canvas = document.createElement('canvas');
     try {
       if (bmp.width !== side || bmp.height !== side) throw Error('Unexpected photo size');
@@ -119,25 +163,19 @@ async function build() {
       return ctx.getImageData(0,0,side,side).data;
     } finally { bmp.close(); canvas.width=canvas.height=1; }
   }
-  async function photoTile(x,y) {
-    for (const [key,side] of candidates(x+'_'+y)) {
-      try { return await readPhoto(key,side); }
-      catch { unavailable.add(key); }
-    }
-    return null;
-  }
-  const paint1 = async (key, z, x, y, y0) => {
+  const paint1 = async (key, z, x, y, y0, photo = null) => {
     const era = eraAt(y0), E = await tile(era, z, x, y), P = await tile(PRE, z, x, y);
     // a photo year's few uncovered spots (2010 covers 99.1%) show the photo before it, not the pre-colonial ground
     const bi = era ? BASE.indexOf(era) : -1, U = era && era.kind === 'colour' && bi > 0 && BASE[bi - 1].kind === 'colour' ? await tile(BASE[bi - 1], z, x, y) : null;
     // the era map over the pre-colonial ground (its alpha = water code); the old printed sheets leave the bay as blank paper:
     // there the pre-colonial bay water shows (Kevin 2026-12-10: a pale tan band where the bay should be)
     const SH = E ? null : await tile(shoreAt(y0), z, x, y);
-    const photo = !era && z===7 ? await photoTile(x,y) : null;
     const side = photo ? Math.sqrt(photo.length/4) : 256;
     const shift = Math.log2(side/256);
     const out = new Uint8Array(side * side * 4), lm = tribeMask(z, x, y, y0), rt = E ? null : ranchoTint(z, x, y, y0), sheet = era && era.kind === 'era' && era.y < 1950;
-    for (let r=0; r<side; r++) { const o=(side-1-r)*side;
+    for (let r=0; r<side; r++) {
+      if (photo && r && !(r % 128)) await new Promise(resolve => setTimeout(resolve,0));
+      const o=(side-1-r)*side;
       for (let c=0; c<side; c++) {
         const k=photo ? ((r>>shift)*256+(c>>shift))*4 : (r*side+c)*4, q=(o+c)*4;
         const source=photo||P, index=photo ? (r*side+c)*4 : k;
@@ -156,6 +194,7 @@ async function build() {
     // that strip showed as a glossy grey 'lake' along the top of the wall (Kevin 2026-12-11)
     const fill = (i0, st, n) => { let last = -1; for (let i = 0; i < n; i++) { const q = (i0 + i * st) * 4; if (out[q + 3] > 100) last = q; else if (last >= 0) { out[q] = out[last]; out[q + 1] = out[last + 1]; out[q + 2] = out[last + 2]; out[q + 3] = out[last + 3]; } }
       last = -1; for (let i = n - 1; i >= 0; i--) { const q = (i0 + i * st) * 4; if (out[q + 3] > 100) last = q; else if (last >= 0) { out[q] = out[last]; out[q + 1] = out[last + 1]; out[q + 2] = out[last + 2]; out[q + 3] = out[last + 3]; } } };
+    if (photo) return {out}; // texture-only replacement, keep existing mesh heights
     for (let r = 0; r < side; r++) fill(r * side, 1, side); for (let c = 0; c < side; c++) fill(c, side, side);
     // pre-colonial heights where the ground is pre-colonial at this year
     const S = S0 / 2 ** z, dz = new Float32Array(NV * NV);
@@ -165,7 +204,7 @@ async function build() {
       const c = Math.min(dzW - 1, Math.max(0, Math.round(e / meta.grid))), r = Math.min(dzH - 1, Math.max(0, Math.round(n / meta.grid))); dz[j * NV + i] = DZ[r * dzW + c]; }
     return { out, dz };
   };
-  const set = await cc.makeTiles({ base: cc.topSet.base, maxLevel: DEEP, allow, paint, water: true, pic: null });
+  const set = await cc.makeTiles({ base: cc.topSet.base, maxLevel: DEEP, allow, paint, detail, water: true, pic: null });
   if (!set) return null;
   // Orbit zoom uses the ground sample spacing at the focus, independently of mesh LOD.
   const defaultTexel=set.texel;

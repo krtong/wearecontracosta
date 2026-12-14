@@ -186,6 +186,12 @@ export async function setupTiles({ THREE, model, camera, renderer, maskT, shadeT
     if (outgoing.length) { const now = performance.now(); outgoing = outgoing.filter(o => { const u = (now - o.t0) / o.ms; if (u >= 1) { kill(o.m); return false; }
       o.m.visible = true; o.m.material.opacity = 1 - u * u * (3 - 2 * u); return true; }); if (outgoing.length) fresh++; }
     pump();
+    // Large history textures use much more GPU memory than the regular 256 px tiles.
+    // Retire offscreen detail first, leaving in-flight era changes and visible meshes alone.
+    if (water && frame%15===0) for(const [key,c] of cache) {
+      if(c.state!=='ready'||c.re||c.next||frame-c.used<45||!c.mesh||c.mesh.visible)continue;
+      if(c.mesh.material.map?.image?.width>=2048){kill(c.mesh);cache.delete(key)}
+    }
     if (cache.size > KEEP) for (const [key, c] of cache) if (frame - c.used > 120 && c.state !== 'loading') {
       if (c.mesh) kill(c.mesh); if (c.next) kill(c.next.mesh);
       cache.delete(key); if (cache.size < KEEP * 0.78) break;

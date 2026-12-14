@@ -15,11 +15,6 @@
 // newest pictures are added every 10 minutes. Registers with news.js's tab API (window.ccTabs).
 // Scene: x = UTM10 E - centre, z = centre - N, metres at 1:1.
 const cc = window.cc, { THREE, scene, renderer, camera, controls, wx, lights, wallU, maskT, meta } = cc;
-// Earth's curve (index.html): the map is drawn with the ground falling away from the county's middle by d^2 / 2R. The cloud
-// and haze volumes are marched along straight lines in that drawn space; CV turns a point there back into the flat map space the
-// clouds, haze and heights are kept in. CDMAX: the most the ground drops anywhere in the county (its corners)
-const CK = cc.curveKS || '0.0', CDMAX = Math.ceil(window.ccDrop ? window.ccDrop(Math.max(meta.x1 - meta.x0, meta.y1 - meta.y0) / 2 * 1.05, (meta.y1 - meta.y0) / 2 * 1.05) : 0);
-const CVGL = `vec3 CV(vec3 p){ return vec3(p.x, p.y + dot(p.xz, p.xz) * ${CK}, p.z); }`;
 const TIER = window.ccTier || 'full', PHONE = TIER !== 'full', LIGHT = TIER === 'light';
 const W = meta.x1 - meta.x0, H = meta.y1 - meta.y0, cx = W / 2, cy = H / 2;
 const STEP = PHONE ? 12e5 : 6e5;   // pictures every 10 minutes (20 on phones)
@@ -101,7 +96,6 @@ const SUN_R = Math.tan(0.533 / 2 * D2R), MOON_R = Math.tan(0.518 / 2 * D2R) * 1.
 const sky = new THREE.Group(); sky.visible = false; scene.add(sky);
 const sunBall = new THREE.Mesh(new THREE.SphereGeometry(1, 48, 24), new THREE.MeshBasicMaterial({ color: 0xfff4dc, fog: false, transparent: true }));
 // Kevin 2026-12-13: the sun sets behind an invisible horizon (level with the eye) instead of vanishing: the part below it isn't drawn
-sunBall.material.defines = { CC_FLAT: '' }; // the sun is in the sky, not on the curved ground
 sunBall.material.onBeforeCompile = sh => { sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vHz;').replace('#include <project_vertex>', '#include <project_vertex>\nvHz = (modelMatrix * vec4(transformed, 1.0)).xyz;');
   sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vHz;').replace('#include <clipping_planes_fragment>', '#include <clipping_planes_fragment>\nif (vHz.y < cameraPosition.y) discard;'); };
 let sunAltOv = null; // the sun's height while it rises (opening Weather) or sets (leaving it); null = its real height
@@ -264,20 +258,20 @@ function skyGlowBuild() { const n = TW * TH, a = new Float32Array(n), b = new Fl
 // county's sides hide what is behind them, and nothing is drawn outside the county's edge
 const GLOW_TOP = 7000, GLOW_ST = LIGHT ? 0 : PHONE ? 28 : 64;
 const glowU = { gT: { value: glowT }, mT: { value: maskT }, hT: { value: hT }, hN: { value: new THREE.Vector2(HC, HR) }, box: wx.box, nk: wx.nk, on: wx.on, cov: { value: 0 },
-  bmin: { value: new THREE.Vector3(-cx, -CDMAX, -cy) }, bmax: { value: new THREE.Vector3(W - cx, GLOW_TOP, H - cy) } };
+  bmin: { value: new THREE.Vector3(-cx, 0, -cy) }, bmax: { value: new THREE.Vector3(W - cx, GLOW_TOP, H - cy) } };
 const glowG = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.ShaderMaterial({ uniforms: glowU, transparent: true, depthWrite: false, depthTest: false, side: THREE.BackSide, premultipliedAlpha: true,
   vertexShader: `uniform vec3 bmin, bmax; varying vec3 vW; void main(){ vW = mix(bmin, bmax, position + 0.5); gl_Position = projectionMatrix * viewMatrix * vec4(vW, 1.0); }`,
-  fragmentShader: `${HGL} ${CVGL} uniform sampler2D gT, mT; uniform vec4 box; uniform vec3 bmin, bmax; uniform float nk, on, cov; varying vec3 vW;
+  fragmentShader: `${HGL} uniform sampler2D gT, mT; uniform vec4 box; uniform vec3 bmin, bmax; uniform float nk, on, cov; varying vec3 vW;
   vec2 muOf(vec2 xz){ return vec2((xz.x + ${cx.toFixed(1)}) / ${W.toFixed(1)}, 1.0 - (xz.y + ${cy.toFixed(1)}) / ${H.toFixed(1)}); }
   void main(){ float K = nk * on * smoothstep(-800.0, 200.0, cameraPosition.y); if (K < 0.002) discard; vec3 ro = cameraPosition,   /* Kevin 2026-12-14: seen from beside the block's walls (camera below the ground's level) the air over the county showed as a grainy patch: it fades out there */
      rd = normalize(vW - ro);
     vec3 ia = 1.0 / rd, t0 = (bmin - ro) * ia, t1 = (bmax - ro) * ia, tmn = min(t0, t1), tmx = max(t0, t1);
     float tn = max(max(max(tmn.x, tmn.y), tmn.z), 0.0), tf = min(min(tmx.x, tmx.y), tmx.z); tf = min(tf, length(vW - ro)); if (!(tf > tn + 1.0)) discard;
     // the county block between the camera and the air hides it (seen from the side or from underneath)
-    if (ro.y < bmax.y) for (int k = 0; k < 16; k++) { vec3 q = CV(ro + rd * (tn * (float(k) + 0.5) / 16.0)); if (q.y > ${meta.zmin.toFixed(1)} && texture2D(mT, muOf(q.xz)).r > 0.5 && q.y < hAt(q.xz)) discard; }
+    if (ro.y < bmax.y) for (int k = 0; k < 16; k++) { vec3 q = ro + rd * (tn * (float(k) + 0.5) / 16.0); if (q.y > ${meta.zmin.toFixed(1)} && texture2D(mT, muOf(q.xz)).r > 0.5 && q.y < hAt(q.xz)) discard; }
     float jit = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))), dt = (tf - tn) / ${GLOW_ST}.0, sum = 0.0; vec3 col = vec3(0.0);
     vec2 e = vec2(${(2500 / W).toFixed(6)}, ${(2500 / H).toFixed(6)});
-    for (int i = 0; i < ${GLOW_ST}; i++){ vec3 p = CV(ro + rd * (tn + (float(i) + jit) * dt)); vec2 mu = muOf(p.xz);
+    for (int i = 0; i < ${GLOW_ST}; i++){ vec3 p = ro + rd * (tn + (float(i) + jit) * dt); vec2 mu = muOf(p.xz);
       if (p.y < hAt(p.xz) && texture2D(mT, mu).r > 0.5) break;   // reached the ground
       // inside the county only, softly toward its edge
       if (texture2D(mT, mu).r < 0.5) continue; float m = smoothstep(0.5, 1.0, 0.25 * (texture2D(mT, mu + vec2(e.x, 0.0)).r + texture2D(mT, mu - vec2(e.x, 0.0)).r + texture2D(mT, mu + vec2(0.0, e.y)).r + texture2D(mT, mu - vec2(0.0, e.y)).r)); if (m < 0.01) continue;   /* the air thins out over the last 2-3 km to the county's edge, so it has no hard walls (Kevin 2026-12-14: sheets sticking out past the block) */
@@ -463,7 +457,7 @@ const cloudU = { cT: { value: cloudT }, rT: { value: rainT }, mT: { value: maskT
   bmin: { value: new THREE.Vector3(-cx, 0, -cy) }, bmax: { value: new THREE.Vector3(W - cx, 2000, H - cy) }, lc: { value: new THREE.Color(1, 1, 1) }, sc: { value: new THREE.Color(.6, .65, .7) }, dir: wx.dir, time: { value: 0 }, op: { value: 1 } };
 const clouds = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.ShaderMaterial({ uniforms: cloudU, transparent: true, depthWrite: false, depthTest: false, side: THREE.BackSide, premultipliedAlpha: true,
   vertexShader: `uniform vec3 bmin, bmax; varying vec3 vW; void main(){ vW = mix(bmin, bmax, position + 0.5); gl_Position = projectionMatrix * viewMatrix * vec4(vW, 1.0); }`,
-  fragmentShader: `precision highp sampler3D; ${HGL} ${CVGL} uniform sampler2D cT, rT, mT, hbT; uniform sampler3D nT; uniform vec4 box; uniform vec3 bmin, bmax, lc, sc, dir; uniform float time, op; varying vec3 vW;
+  fragmentShader: `precision highp sampler3D; ${HGL} uniform sampler2D cT, rT, mT, hbT; uniform sampler3D nT; uniform vec4 box; uniform vec3 bmin, bmax, lc, sc, dir; uniform float time, op; varying vec3 vW;
   vec2 muOf(vec2 xz){ return vec2((xz.x + ${cx.toFixed(1)}) / ${W.toFixed(1)}, 1.0 - (xz.y + ${cy.toFixed(1)}) / ${H.toFixed(1)}); }
   float dens(vec3 p, float c, vec2 hb){ float h = (p.y - hb.x) / max(hb.y - hb.x, 40.0); if (h <= 0.0 || h >= 1.0) return 0.0;
     // tops heap up unevenly at two sizes (mounds a few km across, lumps under a km), so the layer has hills and hollows on top;
@@ -481,9 +475,9 @@ const clouds = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.ShaderMa
     { vec3 fw = max(fwidth(vW) * 6.0, vec3(1.0)), lo = vW - bmin, hi = bmax - vW; bvec3 on = lessThan(min(lo, hi), fw); if (int(on.x) + int(on.y) + int(on.z) >= 2) discard; }   // the box's own edges, seen edge-on
     vec3 ia = 1.0 / rd, t0 = (bmin - ro) * ia, t1 = (bmax - ro) * ia, tmn = min(t0, t1), tmx = max(t0, t1);
     float tn = max(max(max(tmn.x, tmn.y), tmn.z), 0.0), tf = min(min(tmx.x, tmx.y), tmx.z); tf = min(tf, length(vW - ro)); if (!(tf > tn + 1.0)) discard;
-    { vec3 pe = CV(ro + rd * (tn + 1.0)); if (texture2D(mT, muOf(pe.xz)).r > 0.5 && pe.y < hAt(pe.xz)) discard; }
+    { vec3 pe = ro + rd * (tn + 1.0); if (texture2D(mT, muOf(pe.xz)).r > 0.5 && pe.y < hAt(pe.xz)) discard; }
     // the county block (ground surface down to its base) between the camera and the clouds hides them, e.g. seen from underneath
-    if (ro.y < bmax.y) for (int k = 0; k < 24; k++) { vec3 q = CV(ro + rd * (tn * (float(k) + 0.5) / 24.0)); if (q.y > ${meta.zmin.toFixed(1)} && texture2D(mT, muOf(q.xz)).r > 0.5 && q.y < hAt(q.xz)) discard; }   // the ray meets a hill or the county's side first
+    if (ro.y < bmax.y) for (int k = 0; k < 24; k++) { vec3 q = ro + rd * (tn * (float(k) + 0.5) / 24.0); if (q.y > ${meta.zmin.toFixed(1)} && texture2D(mT, muOf(q.xz)).r > 0.5 && q.y < hAt(q.xz)) discard; }   // the ray meets a hill or the county's side first
     // long steps through empty air; once a step lands in cloud, the cloud's surface is found between it and the last step and the
     // march goes on in short steps (a twentieth of the cloud layer's depth), so thin layers seen edge-on are still sampled finely
     float jit = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453);
@@ -492,7 +486,7 @@ const clouds = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.ShaderMa
     // water droplets throw most light forward: looking toward the sun the cloud edges glow (silver lining), away from it they're duller
     // (two Henyey-Greenstein lobes, scaled so light scattered evenly = 1)
     float mu = dot(rd, dir), ph = clamp(0.65 * hg(mu, -0.1) + 0.35 * hg(mu, 0.75), 0.0, 5.0);
-    for (int i = 0; i < ${STEPS * 3}; i++){ float ts = t; t += dt; if (ts > tf) break; vec3 p = CV(ro + rd * ts);
+    for (int i = 0; i < ${STEPS * 3}; i++){ float ts = t; t += dt; if (ts > tf) break; vec3 p = ro + rd * ts;
       if (p.y < hAt(p.xz)) break;
       vec2 u = (p.xz - box.xy) / box.zw; float c = texture2D(cT, u).r; if (c < 0.02) { if (fine && ++miss > 8) { dt = dtc; fine = false; } continue; }
       // inside the county and 400 m from its edge, so no cloud hangs in front of the county's sides
@@ -501,8 +495,8 @@ const clouds = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.ShaderMa
       vec2 hb = texture2D(hbT, u).rg * 9000.0; float d = dens(p, c, hb); if (d < 0.004) { if (fine && ++miss > 8) { dt = dtc; fine = false; } continue; }
       miss = 0;
       if (!fine) {   // a long step landed in cloud: find the surface between it and the last step (no rings), then go on in short steps
-        float a0 = ts - dt, a1 = ts; for (int k = 0; k < 6; k++) { float am = 0.5 * (a0 + a1); if (densAt(CV(ro + rd * am)) > 0.004) a1 = am; else a0 = am; }
-        p = CV(ro + rd * a1); u = (p.xz - box.xy) / box.zw; c = texture2D(cT, u).r; hb = texture2D(hbT, u).rg * 9000.0; d = max(dens(p, c, hb), 0.004); dt = max(dtf, (tf - a1) / float(${STEPS * 3} - i)); t = a1 + dt; fine = true; }   // short steps, but never so short the ray can't reach its far end
+        float a0 = ts - dt, a1 = ts; for (int k = 0; k < 6; k++) { float am = 0.5 * (a0 + a1); if (densAt(ro + rd * am) > 0.004) a1 = am; else a0 = am; }
+        p = ro + rd * a1; u = (p.xz - box.xy) / box.zw; c = texture2D(cT, u).r; hb = texture2D(hbT, u).rg * 9000.0; d = max(dens(p, c, hb), 0.004); dt = max(dtf, (tf - a1) / float(${STEPS * 3} - i)); t = a1 + dt; fine = true; }   // short steps, but never so short the ray can't reach its far end
       float ld = 0.0; for (int j = 1; j <= ${LSTEPS}; j++) ld += densAt(p + dir * (140.0 * float(j * j)));
       // sunlight reaching this point (Beer's law, plus a weaker term for light scattered many times inside the cloud, which goes deeper)
       float Tl = max(exp(-ld * 3.0), 0.25 * exp(-ld * 0.75)), h = clamp((p.y - hb.x) / max(hb.y - hb.x, 40.0), 0.0, 1.0);
@@ -525,7 +519,7 @@ const rain = new THREE.LineSegments(rgeo, new THREE.ShaderMaterial({ uniforms: r
     float g = hAt(xz), f = fract(seed.z + time / max(base - g, 50.0));   // time = metres fallen so far (see the loop below)
     vec3 p = vec3(xz.x, mix(base, g, f), xz.y); p.xz -= wind * (1.0 - f) * (base - g) * 0.15; p += vec3(wind.x * 0.15, 1.0, wind.y * 0.15) * len * position.y;   // the streak hangs down (y is up)
     p.y = max(p.y, g);   // both ends of a streak are kept or dropped together, so none is pulled across the screen
-    if (vA < 0.5) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; } p.y -= dot(p.xz, p.xz) * ${CK}; gl_Position = projectionMatrix * viewMatrix * vec4(p, 1.0); }`,
+    if (vA < 0.5) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; } gl_Position = projectionMatrix * viewMatrix * vec4(p, 1.0); }`,
   fragmentShader: `uniform sampler2D mT; uniform vec3 col; uniform float op; varying float vA; varying vec2 vMu; void main(){ if (texture2D(mT, vMu).r < 0.5) discard; gl_FragColor = vec4(col, 0.45 * op); }` }));
 rain.frustumCulled = false; rain.renderOrder = 4; rain.visible = false; scene.add(rain);
 
@@ -570,7 +564,7 @@ function apply() { window.ccTempSig = active + ':' + Math.round(T / 6e4) + ':' +
   // under a clear sky most light comes straight from the sun and shadows are deep; under cloud the sky's light fills them in
   lights.hemi.intensity = rwB ? 1.25 - .3 * tw + .3 * sk.frac * moonUp : (.42 + .4 * tw ** 1.6) * (.7 + .65 * cover) + .3 * sk.frac * moonUp; lights.fill.intensity = 0; // night: the towns' sky glow, and a full moon lights the land a lot more than a new one
   wx.k.value = .85; wx.h.value = cloudH; wx.nk.value = (1 - sm(-6, 1, sk.sAlt)) * nightFade; glowU.cov.value = rw || gl ? 0 : cover; // town lights on from sunset (sun 1 degree up) to dark (6 below), off again at dawn
-  cloudU.bmin.value.y = Math.max(0, hLo - 20) - CDMAX; cloudU.bmax.value.y = hHi + 40; rainU.base.value = baseM;
+  cloudU.bmin.value.y = Math.max(0, hLo - 20); cloudU.bmax.value.y = hHi + 40; rainU.base.value = baseM;
   cloudU.lc.value.copy(useSun ? sunC : C(.72, .8, 1)).multiplyScalar(useSun ? Math.min(1, sunI / 1.6) : moonI * .5);
   cloudU.sc.value.copy(hc).multiplyScalar(lights.hemi.intensity * 1.1).lerp(C(.5, .52, .6), 1 - tw); // at night cloud and fog glow from town light cloudU.op.value = 1;
   rainU.col.value.copy(hc).multiplyScalar(.4 + lights.hemi.intensity * .8);

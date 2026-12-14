@@ -103,9 +103,8 @@ let hgt = null; const hImg = new Image();
 hImg.onload = () => { const c = document.createElement('canvas'); c.width = hImg.width; c.height = hImg.height; const g = c.getContext('2d', { willReadFrequently: true });
   g.drawImage(hImg, 0, 0); hgt = g.getImageData(0, 0, c.width, c.height).data; for (const D of DAYS) if (D.elec) D.elec.p3 = null; lastKey = ''; };
 const W = meta.x1 - meta.x0, H = meta.y1 - meta.y0;
-const ground0 = (x, z) => { if (!hgt) return 0; const c = Math.round((x + W / 2) / meta.grid), r = Math.round((z + H / 2) / meta.grid);
+const ground = (x, z) => { if (!hgt) return 0; const c = Math.round((x + W / 2) / meta.grid), r = Math.round((z + H / 2) / meta.grid);
   if (c < 0 || r < 0 || c >= meta.cols || r >= meta.rows) return 0; const i = (r * meta.cols + c) * 4; return Math.max(0, (hgt[i] * 256 + hgt[i + 1]) / 50 - 60); };
-const ground = (x, z) => ground0(x, z) - (window.ccDrop ? window.ccDrop(x, z) : 0); // less Earth's curve, as the map draws it
 const drape = f => { const o = new Float32Array(f.length / 2 * 3); for (let i = 0, j = 0; i < f.length; i += 2, j += 3) { o[j] = f[i]; o[j + 1] = ground(f[i], f[i + 1]) + 8; o[j + 2] = f[i + 1]; } return o; };
 function prepElec(e) { if (e.p3) return; e.p3 = { lines: e.lines.map(drape), areas: e.places.map(p => (p.area || []).map(poly => poly.map(drape))) }; }
 

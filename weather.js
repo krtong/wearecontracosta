@@ -129,10 +129,10 @@ function orientMoon(toUs, north, lon, lat) { const L = lon * D2R, B = lat * D2R;
 const starsBuf = await fetch('stars.bin').then(r => r.ok ? r.arrayBuffer() : null).catch(() => null);
 const starU = { rot: { value: new THREE.Matrix3() }, D: { value: 1e6 }, lim: { value: 6.5 }, k: { value: 0 }, px: { value: Math.min(2, devicePixelRatio || 1) }, hb: { value: 1 } };
 // Kevin 2026-12-13: stars also show a little below the horizon line, so looking down at the county still shows some around it; they fade out
-// by about 15 degrees down (Kevin 2026-12-14: zoomed out, stars showed all the way under the county)
+// between about 9 and 33 degrees down (Kevin 2026-12-14: zoomed out, stars showed all the way under the county)
 const starVS = `attribute float mag; attribute vec3 col; uniform mat3 rot; uniform float D, lim, k, px, hb; varying vec3 vC; varying float vA;
   void main(){ vec3 d = normalize(rot * position); vec4 w = vec4(cameraPosition + d * D, 1.0); gl_Position = projectionMatrix * viewMatrix * w;
-    float m = mag; vA = k * smoothstep(lim + 0.4, lim - 0.6, m) * (d.y > 0.0 ? mix(0.6, 1.0, smoothstep(0.0, 0.05, d.y)) : 0.6 * (1.0 - smoothstep(0.0, 0.25, -d.y))) * clamp(pow(10.0, -0.4 * (m - 2.5)), 0.42, 1.0); vA = min(1.0, vA * hb); /* hb: brighter, never bigger (Kevin 2026-12-13: bigger points looked blurry) */
+    float m = mag; vA = k * smoothstep(lim + 0.4, lim - 0.6, m) * (d.y > 0.0 ? mix(0.6, 1.0, smoothstep(0.0, 0.05, d.y)) : 0.6 * (1.0 - smoothstep(0.15, 0.55, -d.y))) * clamp(pow(10.0, -0.4 * (m - 2.5)), 0.42, 1.0); vA = min(1.0, vA * hb); /* hb: brighter, never bigger (Kevin 2026-12-13: bigger points looked blurry) */
     gl_PointSize = px * (1.8 + 1.1 * pow(max(0.0, 4.6 - m), 0.85)); vC = col; if (vA < 0.01) gl_Position = vec4(2.0, 2.0, 2.0, 1.0); }`;
 const starFS = `varying vec3 vC; varying float vA; void main(){ vec2 q = gl_PointCoord * 2.0 - 1.0; float r = dot(q, q); if (r > 1.0) discard;
   gl_FragColor = vec4(mix(vec3(1.0), vC, 0.55), vA * exp(-r * 2.6)); }`;
@@ -156,7 +156,7 @@ let stars = null; if (starsBuf) { const n = starsBuf.byteLength / 10, dv = new D
     vertexShader: `attribute float mag, f; attribute vec3 col; uniform mat3 rot; uniform float D, lim, k, spin; varying vec3 vC; varying float vA;
       void main(){ float a = spin * f, c = cos(a), s = sin(a); vec3 q = vec3(c * position.x - s * position.y, s * position.x + c * position.y, position.z);
         vec3 d = normalize(rot * q); gl_Position = projectionMatrix * viewMatrix * vec4(cameraPosition + d * D, 1.0);
-        vA = k * smoothstep(lim + 0.4, lim - 0.6, mag) * (d.y > 0.0 ? mix(0.6, 1.0, smoothstep(0.0, 0.05, d.y)) : 0.6 * (1.0 - smoothstep(0.0, 0.25, -d.y))) * clamp(pow(10.0, -0.4 * (mag - 2.5)), 0.45, 1.0) * (1.0 - 0.8 * f); vC = col; }`,
+        vA = k * smoothstep(lim + 0.4, lim - 0.6, mag) * (d.y > 0.0 ? mix(0.6, 1.0, smoothstep(0.0, 0.05, d.y)) : 0.6 * (1.0 - smoothstep(0.15, 0.55, -d.y))) * clamp(pow(10.0, -0.4 * (mag - 2.5)), 0.45, 1.0) * (1.0 - 0.8 * f); vC = col; }`,
     fragmentShader: `varying vec3 vC; varying float vA; void main(){ gl_FragColor = vec4(mix(vec3(1.0), vC, 0.5), vA); } /* plain alpha: an alpha of 1 would print dark lines over the page backdrop */` }));
   trails.frustumCulled = false; trails.renderOrder = 1; trails.visible = false; sky.add(trails); }
 // planets: their directions from the county (already in the scene's frame, so this set's rot stays the identity)
@@ -744,4 +744,4 @@ const tab = { id: 'weather', label: 'Weather',
     if (left) left.before(labBtn); else slot.before(labBtn); showLabels(); },
   leave() { active = false; window.ccTempSig = 'off'; slotEl = null; if (labBtn) { labBtn.remove(); labBtn = null; } showLabels(); fadeOut(); } };
 if (window.ccTabs) window.ccTabs.add(tab); else addEventListener('cctabs-ready', () => window.ccTabs.add(tab), { once: true });
-window.ccWx = { get T() { return T; }, set T(v) { T = v; apply(); }, sat, rad, get obs() { return obs; }, get cover() { return cover; }, get sky() { return sk; }, cloudU, rainU, apply }; // for testing
+window.ccWx = { get T() { return T; }, set T(v) { T = v; apply(); }, sat, rad, get obs() { return obs; }, get cover() { return cover; }, get sky() { return sk; }, cloudU, rainU, starU, apply }; // for testing

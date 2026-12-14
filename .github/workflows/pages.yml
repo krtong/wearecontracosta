@@ -1,0 +1,41 @@
+# Publishes the site to GitHub Pages on every push to main. Before publishing it runs make_sizes.py, which writes sizes.json
+# (the loading bar's file sizes) and hashes.json (fingerprints of each file's contents, used by sw.js so a repeat visit
+# downloads only the files that changed), so both always match exactly what is online.
+# Needs Settings > Pages > Build and deployment > Source = "GitHub Actions". Until that is set, the site keeps publishing from
+# the branch as before and this workflow checks the setting and stops without doing anything (no failed runs).
+name: Publish site
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+concurrency:
+  group: pages
+  cancel-in-progress: false
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: src
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: echo "type=$(gh api repos/${{ github.repository }}/pages --jq .build_type 2>/dev/null || true)" >> "$GITHUB_OUTPUT"
+      - if: steps.src.outputs.type == 'workflow'
+        uses: actions/checkout@v4
+      - if: steps.src.outputs.type == 'workflow'
+        run: python3 make_sizes.py
+      - if: steps.src.outputs.type == 'workflow'
+        uses: actions/configure-pages@v5
+      - if: steps.src.outputs.type == 'workflow'
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: .
+      - id: deployment
+        if: steps.src.outputs.type == 'workflow'
+        uses: actions/deploy-pages@v4

@@ -748,7 +748,11 @@ class OrbitControls extends Controls {
 
 		this._panDelta.subVectors( this._panEnd, this._panStart ).multiplyScalar( this.panSpeed );
 
-		this._pan( this._panDelta.x, this._panDelta.y );
+		if ( ! this.panGround?.( this._panStart, this._panEnd ) ) {
+
+			this._pan( this._panDelta.x, this._panDelta.y );
+
+		}
 
 		this._panStart.copy( this._panEnd );
 
@@ -969,7 +973,11 @@ class OrbitControls extends Controls {
 
 		this._panDelta.subVectors( this._panEnd, this._panStart ).multiplyScalar( this.panSpeed );
 
-		this._pan( this._panDelta.x, this._panDelta.y );
+		if ( ! this.panGround?.( this._panStart, this._panEnd ) ) {
+
+			this._pan( this._panDelta.x, this._panDelta.y );
+
+		}
 
 		this._panStart.copy( this._panEnd );
 

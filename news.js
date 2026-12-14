@@ -165,7 +165,7 @@ const idle = async () => { await new Promise(r => setTimeout(r, 60)); for (let k
 async function setPic(li, wantNb) {
   if (!li) return; if (li.getAttribute('aria-selected') !== 'true') { li.click(); await idle(); }
   const nb = document.getElementById('nb'); if (nb && !nb.hidden && (nb.getAttribute('aria-pressed') === 'true') !== wantNb) { nb.click(); await idle(); } }
-async function histPicture(on) {} // the map-style picker is gone (Kevin 2026-12-08): History never switches pictures
+function histPicture(on) { window.cc?.historyDrag?.(on); }
 
 // ---- card
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));

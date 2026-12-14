@@ -41,10 +41,13 @@ export async function setupTiles({ THREE, model, camera, renderer, maskT, shadeT
   const has = k => k in man.tiles && (!allow || allow(k)); // allow: a set may stop short of the finest level except where it has detail
   const SKIRT = true; // the tiles are the whole top surface: skirts hide cracks between levels
   const cache = new Map(); // key -> { mesh, state: 'loading'|'ready'|'failed', used }
-  let drawE = [], frame = 0, active = false, inflight = 0, fresh = 0, gen = 0, stale = 0;
-  // fadeNext (ms): the next full repaint fades in over the old pictures instead of switching at once (the History rewind's ending:
-  // the tribe borders fade in with their names, Kevin 2026-12-13). The old tiles are drawn on top, thinning out, then thrown away
-  let fadeNext = 0, outgoing = [];
+  let drawE = [], frame = 0, active = false, inflight = 0, fresh = 0, gen = 0;
+  // a repaint (refresh(), History's dial) changes the whole map at once, gradually (Kevin 2026-12-14: never in tile-shaped patches;
+  // "if a map changes it happens gradually"): the pictures on screen are held while every tile the view needs gets its new
+  // picture out of sight; then all switch together, the old map drawn on top and fading out over FADE ms (or the ms given,
+  // e.g. the History rewind's ending, where the tribe borders fade in with their names). hold = the meshes shown when it began
+  const FADE = 1500;
+  let hold = null, holdS = new Set(), holdT = 0, fadeMs = FADE, outgoing = [];
   const MAXQ = lite ? 4 : 16, SHARP = 1.0, KEEP = lite ? 180 : 1400; // phones: about 60 MB of tile pictures at most // phones: fewer parallel loads and a smaller cache, same sharpness
   const queue = [], PR = Math.min(devicePixelRatio, 2);
 
@@ -64,7 +67,8 @@ export async function setupTiles({ THREE, model, camera, renderer, maskT, shadeT
         // water (at or below sea level) a black spot takes a plain bay-water colour like the photo's nearby water instead
         .replace('#include <map_fragment>', '#include <map_fragment>\n' + (water ? '' : '{ float nd = (1.0 - clamp(max(diffuseColor.r, max(diffuseColor.g, diffuseColor.b)) / 0.2, 0.0, 1.0)) * (1.0 - smoothstep(1.0, 6.0, vWxP.y)); diffuseColor.rgb += vec3(0.37, 0.5, 0.44) * nd; }\n' /* edge texels, part black, get only the missing part added, so no dark seam */) + 'bool pk = cUse > 0.5; if (pk) { diffuseColor.rgb = texture2D(cPic, vMaskUv).rgb; if (cMix > 0.0) diffuseColor.rgb = mix(diffuseColor.rgb, texture2D(cPic2, vMaskUv).rgb, cMix); }\n' + (shaded ? 'if (pk) ' : '') + 'diffuseColor.rgb *= mix(texture2D(cShade, vMaskUv).r * 1.4, 1.0, cWxOn);' + (water ?
           // picture alpha = water code: bay < 0.75, creek ~0.784, land 1 (glossy water with the sky reflected, as hist_ground.js had it)
-          '\nfloat bay = clamp((0.75 - sampledDiffuseColor.a) * 4.0, 0.0, 1.0); float river = clamp(1.0 - abs(sampledDiffuseColor.a - 0.784) * 8.0, 0.0, 1.0) * (1.0 - bay); diffuseColor.a = 1.0;' :
+          // (so the drawn alpha is the material's opacity, not the picture's: a fading tile of a map change thins out)
+          '\nfloat bay = clamp((0.75 - sampledDiffuseColor.a) * 4.0, 0.0, 1.0); float river = clamp(1.0 - abs(sampledDiffuseColor.a - 0.784) * 8.0, 0.0, 1.0) * (1.0 - bay); diffuseColor.a = opacity;' :
           // History rewind (weather.js, Kevin 2026-12-13): today's map is kept only inside circles around each town's centre that shrink
           // as time runs back, so the old map shows first in the open country and last in the town centres; near each circle's edge the
           // picture turns green first (Kevin 2026-12-13: the areas fade to green, then to the old map)
@@ -126,16 +130,17 @@ export async function setupTiles({ THREE, model, camera, renderer, maskT, shadeT
     mesh.visible = false;  mesh.matrixAutoUpdate = false; group.add(mesh); return mesh;
   };
 
-  const fadeOld = (m, ms) => { const t = m.material; t.transparent = true; t.depthWrite = false; t.polygonOffset = true; t.polygonOffsetFactor = -1; t.polygonOffsetUnits = -4; t.needsUpdate = true;
+  const fadeOld = (m, ms, own = true) => { if (!own) { const f = new THREE.Mesh(m.geometry, m.material.clone()); f.matrix.copy(m.matrix); f.matrixAutoUpdate = false; group.add(f); f.userData.ccBorrowed = true; m = f; } /* a tile still in use elsewhere fades as a copy sharing its shape and picture */
+    const t = m.material; t.transparent = true; t.depthWrite = false; t.polygonOffset = true; t.polygonOffsetFactor = -1; t.polygonOffsetUnits = -4; t.needsUpdate = true;
     outgoing.push({ m, t0: performance.now(), ms }); };
-  const kill = m => { m.visible = false; group.remove(m); m.geometry.dispose(); m.userData.baseMap?.dispose(); m.material.map.dispose(); m.material.dispose(); };
+  const kill = m => { m.visible = false; group.remove(m); if (!m.userData.ccBorrowed) { m.geometry.dispose(); m.userData.baseMap?.dispose(); m.material.map.dispose(); } m.material.dispose(); };
   const load = (key, pre = false) => {
     if (cache.has(key)) return; cache.set(key, { state: 'queued', used: frame, pre }); queue.push(key);
   };
   // tiles that have arrived are built and sent to the graphics chip a few per frame (update() lets them through), so a zoom that
   // needs many new tiles at once spreads the work over frames instead of freezing the page for a few hundred ms (Kevin 2026-12-10:
   // the intro's zoom stuttered while dozens of tiles were built in one go)
-  const waiting = [], PER = bounds ? (lite ? 2 : 3) : (lite ? 1 : 2), turn = () => new Promise(r => waiting.push(r));
+  const waiting = [], PER = bounds ? (lite ? 2 : 3) : (lite ? 1 : 2), PERH = lite ? 3 : 8, turn = () => new Promise(r => waiting.push(r));
   const pump = () => {
     const pri = k => { const c = cache.get(k); return (c && c.pre ? 100 : 0) + +k.split('/')[0]; }; queue.sort((a, b) => pri(a) - pri(b)); // what the view needs first, coarse to fine; look-ahead tiles after
     while (inflight < MAXQ && queue.length) {
@@ -149,10 +154,10 @@ export async function setupTiles({ THREE, model, camera, renderer, maskT, shadeT
           if (!man.atlas || paint) await turn();
           const cc = cache.get(key);
           if (cc !== c) { pt?.tex.dispose(); return; }
-          const m = build(z, x, y, hIm, img, pt); fresh++;
+          const m = build(z, x, y, hIm, img, pt); m.userData.ccTile = key; fresh++;
           if (cc.mesh) { if (g0 < cc.gen || (cc.next && cc.next.gen > g0)) kill(m); else { if (cc.next) kill(cc.next.mesh); cc.next = { mesh: m, gen: g0 }; } } // repainted: held until every tile on screen has its new picture, then all switch together
           else { cc.mesh = m; cc.gen = g0; cc.state = 'ready'; } })
-        .catch(() => { const cc = cache.get(key); if (cc === c) cc.state = cc.mesh ? 'ready' : 'failed'; })
+        .catch(() => { const cc = cache.get(key); if (cc === c) { cc.state = cc.mesh ? 'ready' : 'failed'; cc.bad = gen; } }) // a repaint that failed keeps its old picture rather than hold the whole change up
         .finally(() => { inflight--; });
     }
   };
@@ -247,18 +252,22 @@ export async function setupTiles({ THREE, model, camera, renderer, maskT, shadeT
   let changed = true, photoChange = false;
   let shown = [], viewOk = false; // viewOk: every part of the view has a built tile to draw (finer ones may still be coming)
   const update = () => { fresh = 0;
-    for (let i = 0; i < PER && waiting.length; i++) waiting.shift()();
+    for (let i = 0, n = hold ? PERH : PER; i < n && waiting.length; i++) waiting.shift()(); // while a map change is held the screen is still, so more pieces are built per frame
     if (!active) return false; frame++;
     // Use the screen resolution for LOD, independently of the drawing buffer.
     focalPixels = renderer.domElement.clientHeight * PR / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2));
     pm.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse); frustum.setFromProjectionMatrix(pm);
     let draw = [], ok; drawE = []; ok = visit(0, 0, 0, draw); viewOk = ok && draw.length > 0;
-    if (gen && !drawE.some(c => c.gen !== gen && !(c.next && c.next.gen === gen))) { let sw = false; stale = 0;
-      for (const c of cache.values()) if (c.next && c.next.gen === gen) { if (fadeNext && c.mesh.visible) fadeOld(c.mesh, fadeNext); else kill(c.mesh); /* only tiles on screen fade out */ c.mesh = c.next.mesh; c.gen = gen; c.next = null; sw = true; }
-      if (sw) { draw = drawE.map(c => c.mesh); fresh++; fadeNext = 0; } }
-    else if (stale && performance.now() - stale > (fadeNext ? 4000 : 200)) { let sw = false; /* a fading repaint waits for the whole view (up to 4 s) */ // still changing (dial being dragged): each tile shows its newest picture as soon as it has one
-      for (const c of drawE) if (c.next && c.next.gen > c.gen) { if (fadeNext && c.mesh.visible) fadeOld(c.mesh, fadeNext); else kill(c.mesh); /* only tiles on screen fade out */ c.mesh = c.next.mesh; c.gen = c.next.gen; c.next = null; sw = true; }
-      if (sw) { draw = drawE.map(c => c.mesh); fresh++; } }
+    if (hold) { const now = performance.now(), ok2 = c => c.gen === gen || (c.next && c.next.gen === gen) || c.bad === gen || c.state === 'failed';
+      for (const m of hold) { const c = m.userData.ccTile && cache.get(m.userData.ccTile); if (c) c.used = frame; } // held pictures stay in memory
+      if ((viewOk && drawE.every(ok2)) || now - holdT > 60000) { // every tile of the view has its new picture (a stalled change gives up after a minute)
+        const fadeIt = group.visible && fadeMs > 0, swapped = new Set();
+        for (const c of cache.values()) if (c.next && c.next.gen > c.gen) { const old = c.mesh; c.mesh = c.next.mesh; c.gen = c.next.gen; c.next = null; swapped.add(old);
+          if (fadeIt && holdS.has(old)) fadeOld(old, fadeMs); else kill(old); }
+        draw = drawE.map(c => c.mesh); const inNew = new Set(draw);
+        if (fadeIt) for (const m of hold) if (!swapped.has(m) && !inNew.has(m) && m.parent) fadeOld(m, fadeMs, false); // e.g. a coarser tile the new view draws as finer ones
+        hold = null; holdS = new Set(); fresh++; }
+      else draw = hold; } // until then the old map stays exactly as it was
     for (const m of shown) m.visible = false;
     for (const m of draw) m.visible = true;
     if (detail) {
@@ -271,7 +280,7 @@ export async function setupTiles({ THREE, model, camera, renderer, maskT, shadeT
     if (outgoing.length) { const now = performance.now(); outgoing = outgoing.filter(o => { const u = (now - o.t0) / o.ms; if (u >= 1) { kill(o.m); return false; }
       o.m.visible = true; o.m.material.opacity = 1 - u * u * (3 - 2 * u); return true; }); if (outgoing.length) fresh++; }
     pump();
-    if (cache.size > KEEP) for (const [key, c] of cache) if (frame - c.used > 120 && c.state !== 'loading') {
+    if (cache.size > KEEP) for (const [key, c] of cache) if (frame - c.used > 120 && c.state !== 'loading' && !holdS.has(c.mesh)) {
       if (c.mesh) kill(c.mesh); if (c.next) kill(c.next.mesh);
       cache.delete(key); if (cache.size < KEEP * 0.78) break;
     }
@@ -282,7 +291,7 @@ export async function setupTiles({ THREE, model, camera, renderer, maskT, shadeT
   // prune: throw away tiles whose picture is from an earlier repaint round and not yet redone (History: tiles left over from
   // another era's preparation, or out of view when the dial moved). Kept, they showed the wrong map for a moment when they came
   // back into view (Kevin 2026-12-12: a 1900s map before the ancient one); without them the coarser, current tile is drawn
-  const prune = () => { for (const [key, c] of cache) { if (c.state === 'loading' || c.gen === gen || (c.next && c.next.gen === gen)) continue; if (c.mesh) kill(c.mesh); if (c.next) kill(c.next.mesh); cache.delete(key); } };
+  const prune = () => { for (const [key, c] of cache) { if (c.state === 'loading' || c.gen === gen || (c.next && c.next.gen === gen) || holdS.has(c.mesh)) continue; if (c.mesh) kill(c.mesh); if (c.next) kill(c.next.mesh); cache.delete(key); } };
   // Camera clearance over reconstructed hills and former reservoir floors.
   // Use the visible surface, including while an era change is still loading.
   const localFloor = (x, z) => {
@@ -299,5 +308,5 @@ export async function setupTiles({ THREE, model, camera, renderer, maskT, shadeT
     }
     return null;
   };
-  return { changed: () => changed, localFloor: bounds ? localFloor : null, prune, refresh: ms => { gen++; if (!stale) stale = performance.now(); fadeNext = ms > 0 ? ms : 0; }, drop: () => { for (const c of cache.values()) { if (c.mesh) kill(c.mesh); if (c.next) kill(c.next.mesh); } cache.clear(); queue.length = 0; }, warm, group, label: man.imagery, texel: S0 / 2 ** LMAX / (man.px || 256), ready: () => active && viewOk, busy: () => active && (pending || decoding || inflight > 0 || queue.length > 0 || fresh > 0), prog: () => { let n = 0, r = 0; for (const c of cache.values()) if (c.used === frame) { n++; if (c.state === 'ready' || c.state === 'failed') r++; } return n ? r / n : 0; }, /* share of the tiles the view needs that are built (loading bar) */ setActive: v => { active = v; group.visible = v; if (!v) for (const m of shown) m.visible = false; }, update };
+  return { changed: () => changed, localFloor: bounds ? localFloor : null, prune, refresh: ms => { gen++; fadeMs = ms > 0 ? ms : FADE; if (!hold) { hold = active ? shown.slice() : []; holdS = new Set(hold); holdT = performance.now(); } }, drop: () => { hold = hold && []; holdS = new Set(); for (const c of cache.values()) { if (c.mesh) kill(c.mesh); if (c.next) kill(c.next.mesh); } cache.clear(); queue.length = 0; }, warm, group, label: man.imagery, texel: S0 / 2 ** LMAX / (man.px || 256), ready: () => active && viewOk && !hold, busy: () => active && (pending || decoding || inflight > 0 || queue.length > 0 || fresh > 0 || !!hold), prog: () => { let n = 0, r = 0; for (const c of cache.values()) if (c.used === frame) { n++; if (c.state === 'ready' || c.state === 'failed') r++; } return n ? r / n : 0; }, /* share of the tiles the view needs that are built (loading bar) */ setActive: v => { active = v; group.visible = v; if (!v) for (const m of shown) m.visible = false; }, update };
 }

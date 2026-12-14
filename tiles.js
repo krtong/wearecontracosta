@@ -119,6 +119,7 @@ export async function setupTiles({ THREE, model, camera, renderer, maskT, shadeT
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.BufferAttribute(P, 3)); g.setAttribute('uv', new THREE.BufferAttribute(U, 2)); g.setAttribute('normal', new THREE.BufferAttribute(Nn, 3));
     g.setIndex(new THREE.BufferAttribute(I.subarray(0, t), 1)); g.computeBoundingSphere(); g.computeBoundingBox();
+    g.boundingSphere.radius += maxDrop(x0, z0, S);
     let tex; if (pt) tex = pt.tex; else { tex = new THREE.Texture(img); tex.flipY = true; tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 8; tex.needsUpdate = true; }
     tex.onUpdate = () => { const im = tex.image; if (im && im.getContext) im.width = im.height = 1; else if (im && im.data) im.data = null; }; // once on the GPU, drop the CPU copy (memory)
     const mesh = new THREE.Mesh(g, makeMat(tex, man.shaded || !!pt?.height)); mesh.userData.earlyRelief = !!pt?.height;
@@ -200,9 +201,15 @@ export async function setupTiles({ THREE, model, camera, renderer, maskT, shadeT
   }
 
   const frustum = new THREE.Frustum(), pm = new THREE.Matrix4(), bb = new THREE.Box3(), v3 = new THREE.Vector3();
+  // The shader lowers the vertices. Include the most distant corner in
+  // both the tile traversal and Three.js's own visibility check.
+  function maxDrop(x0, z0, S) {
+    return window.ccDrop?.(Math.max(Math.abs(x0), Math.abs(x0 + S)),
+                          Math.max(Math.abs(z0), Math.abs(z0 + S))) ?? 0;
+  }
   function inView(key, { S, x0, z0 }) {
     const [lo, hi] = bounds?.[key] || man.tiles[key];
-    bb.min.set(x0, lo - S / 30, z0);
+    bb.min.set(x0, lo - S / 30 - maxDrop(x0, z0, S), z0);
     bb.max.set(x0 + S, hi, z0 + S);
     return frustum.intersectsBox(bb);
   }

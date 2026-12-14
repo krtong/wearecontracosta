@@ -186,9 +186,10 @@ for (const k of ['tpk_naip/manifest.json', ...Object.keys(SIZES).filter(k => /^t
 for (const k of [P + 'shade' + (PHONE ? '_2k' : '') + '.jpg', P + 'g120.png']) want(k, 'late');
 for (const k of [...WARM, ...Object.keys(SIZES).filter(k => /^bounds\/prec_/.test(k))]) want(k, 'tabs');
 // Kevin 2026-12-11: the sharper map pieces too, so zooming in or the camera flying low never shows a blurry map waiting to
-// sharpen: every level of today's photo map and of every History era, on every device, kept on the device (sw.js cache) so a
-// repeat visit only checks they are there. A device short on storage stops one level before the sharpest (0.6 m photo, 5 m old maps).
-const DEEP = Object.keys(SIZES).filter(k => /^(tpk_naip\/[hp]_3_\d+_\d+_[67]|hist\/a_[56]_)/.test(k) && k.endsWith('.webp'));
+// sharpen: every level of today's photo map and of every History era (the 1500s ground's finest level 7 and its close-up
+// photo squares included), on every device, kept on the device (sw.js cache) so a repeat visit only checks they are there.
+// A device short on storage stops one level before the sharpest (0.6 m photo, 5 m old maps).
+const DEEP = Object.keys(SIZES).filter(k => /^(tpk_naip\/[hp]_3_\d+_\d+_[67]|hist\/a_[567]_|hist\/photo_)/.test(k) && k.endsWith('.webp'));
 for (const k of DEEP) want(k, 'deep');
 // only into the browser's cache, four at a time: each file is read and let go, nothing is decoded or kept in memory
 let mapGo; const mapIn = new Promise(r => { mapGo = r; });   // the map's own pictures go first; this waits for them
@@ -198,7 +199,7 @@ let HV = null; const warm = (async () => { await mapIn; const q = WARM.slice(); 
     if (u === 'bounds/precincts.json') { const j = await r.json(); for (const x of j.sets || []) q.push('bounds/' + x.f); } else await r.arrayBuffer(); } catch (e) { } } })); })();
 const TC = 'cc-tiles-v1', TILE_SW = !LOCAL0 && 'serviceWorker' in navigator;
 const deep = (async () => { await warm; if (!window.caches) { for (const k of DEEP) fin(want(k)); return; }
-  let q = DEEP.slice(); const fine = k => /^(tpk_naip\/[hp]_3_\d+_\d+_7|hist\/a_6_)/.test(k);
+  let q = DEEP.slice(); const fine = k => /^(tpk_naip\/[hp]_3_\d+_\d+_7|hist\/a_[67]_|hist\/photo_)/.test(k);
   let room = Infinity; try { const e = await navigator.storage.estimate(); room = (e.quota || 0) - (e.usage || 0); } catch (e) { }
   const need = q.reduce((a, k) => a + (SIZES[k] || 0), 0);
   if (room < need * 1.2) { for (const k of q) if (fine(k)) fin(want(k)); q = q.filter(k => !fine(k)); }
@@ -576,6 +577,8 @@ let gF = null;
 const loadFloor = () => bitmap(P + 'g120.png').then(im => { const p = pixels(im), A = new Float32Array(im.width * im.height);
   for (let i = 0; i < A.length; i++) A[i] = (p[i * 4] * 256 + p[i * 4 + 1]) / 50 - 60; gF = { A, w: im.width, h: im.height }; }).catch(() => null);
 const ground = (x, z) => {
+  const local = zoom?.localFloor?.(x, z);
+  if (local != null) return local - window.ccDrop(x, z);
   if (!gF) return null; const { A, w, h } = gF, c = (x + cx) / 120, r = (z + cy) / 120;
   if (c < 0 || r < 0 || c >= w - 1 || r >= h - 1) return null;
   const a = (r | 0) * w + (c | 0), g = Math.max(A[a], A[a + 1], A[a + w], A[a + w + 1]);
@@ -619,10 +622,16 @@ renderer.setAnimationLoop(t => { if (covered && t - lastDraw < 2500) { lastT = 0
   const moving = covered || controls.autoRotate || t - lastMove < 400 || t - lastIn < 400, top = PHONE && moving ? PRMOVE : PRMAX;
   if (pr > top || (PHONE && wasMoving && !moving && pr < PRMAX)) { pr = top; renderer.setPixelRatio(pr); size(); dirty = Math.max(dirty, 2); } wasMoving = moving;
   if (!(dirty > 0 || zb || t - lastDraw > 500)) { lastT = 0; return; }
+  // Continue draining the History tile queue at animation-frame speed.
+  // A stationary view needs no extra draw just because a request is pending.
+  const waitingOnly = !dirty && zb && zoom.localFloor && !moving && t - lastDraw < 500;
   if (dirty > 0) dirty--;
   if (lastT) { const dt = t - lastT; acc += dt; gapMax = Math.max(gapMax, dt); if (++cnt === 20) { const ms = acc / cnt; acc = cnt = 0; if (!covered && moving && gapMax < 250 && document.visibilityState === 'visible') fmsNote(ms); gapMax = 0; /* this device's frame time while moving and on screen (no stall or hidden-tab gap in the sample), for later visits' quality level */
     const np = ms > 25 ? Math.max(PRMIN, pr - 0.25) : ms < 14 ? Math.min(top, pr + 0.25) : pr; if (np !== pr) { pr = np; renderer.setPixelRatio(pr); size(); } } }
-  lastT = t; lastDraw = t; fitDepth(); if (zoom && !hold) zoom.update(); underView(); renderer.render(scene, camera); });
+  fitDepth();
+  if (zoom && !hold) zoom.update();
+  if (waitingOnly && !zoom.changed()) { lastT = 0; return; }
+  lastT = t; lastDraw = t; underView(); renderer.render(scene, camera); });
 // the loading screen stays until the map's own pictures are in and the coin has started
 // (if the coin's own files never arrived, it does not hold the page up). Then the coin's landscape fades, the camera flies
 // through the coin into the county, and the county turns slowly until the visitor touches it.
@@ -706,6 +715,7 @@ const barDone = () => { clearTimeout(barTimer); saveSteps(); LD.on = false; wind
     barDone(); covered = false; dirty = 60; L.style.transition = 'opacity .6s'; L.style.opacity = 0; await new Promise(r => setTimeout(r, 650)); }
   // the view the intro lands on (centre, distance, tilt): the seal button flies back to exactly this composition (Kevin 2026-12-11)
   { const o = camera.position.clone().sub(controls.target), r = o.length(); if (!window.ccHome) window.ccHome = { t: controls.target.clone(), r, p: Math.acos(Math.max(-1, Math.min(1, o.y / r))), az: Math.atan2(o.x, o.z) }; }
+  if (location.hash === '#history') document.querySelector('#mode [data-m="hist"]')?.click();
   L.remove(); window.coinStop && window.coinStop(); hold = false; dirty = Math.max(dirty, 3);
   document.body.classList.replace('intro', 'uiin'); setTimeout(() => document.body.classList.remove('uiin'), 800);
   if (!LIGHT) { controls.autoRotate = true; controls.autoRotateSpeed = .45; }

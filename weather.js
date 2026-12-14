@@ -127,7 +127,7 @@ function orientMoon(toUs, north, lon, lat) { const L = lon * D2R, B = lat * D2R;
 // clouds are in front. Brightness sets each point's size and strength (planets by astronomy-engine's magnitudes). Stars come out
 // through twilight as the sun sinks (brightest first), a bright moon hides the faintest, and cloud cover dims them.
 const starsBuf = await fetch('stars.bin').then(r => r.ok ? r.arrayBuffer() : null).catch(() => null);
-const starU = { rot: { value: new THREE.Matrix3() }, D: { value: 1e6 }, lim: { value: 6.5 }, k: { value: 0 }, px: { value: Math.min(2, devicePixelRatio || 1) }, hb: { value: 1 } };
+const starU = { rot: { value: new THREE.Matrix3() }, D: { value: 1e6 }, lim: { value: 6.5 }, k: { value: 0 }, px: { value: Math.min(2, devicePixelRatio || 1) }, hb: { value: 1.5 } };
 // Kevin 2026-12-13: stars also show a little below the horizon line, so looking down at the county still shows some around it; they fade out
 // between about 9 and 33 degrees down (Kevin 2026-12-14: zoomed out, stars showed all the way under the county)
 const starVS = `attribute float mag; attribute vec3 col; uniform mat3 rot; uniform float D, lim, k, px, hb; varying vec3 vC; varying float vA;
@@ -137,9 +137,9 @@ const starVS = `attribute float mag; attribute vec3 col; uniform mat3 rot; unifo
 const starFS = `varying vec3 vC; varying float vA; void main(){ vec2 q = gl_PointCoord * 2.0 - 1.0; float r = dot(q, q); if (r > 1.0) discard;
   gl_FragColor = vec4(mix(vec3(1.0), vC, 0.55), vA * exp(-r * 2.6)); }`;
 const starMat = () => new THREE.ShaderMaterial({ uniforms: starU, vertexShader: starVS, fragmentShader: starFS, transparent: true, depthWrite: false, fog: false });
-// Kevin 2026-12-14: today's sky (News, Weather) shows fewer stars, washed out by the towns' light (about magnitude 4.6, a suburban sky);
+// Kevin 2026-12-14: today's sky (News, Weather) shows fewer stars, washed out by the towns' light (about magnitude 5.5, a bright suburban sky, drawn a bit brighter; Kevin 2026-12-14: 4.6 showed too few);
 // the History sky shows the full dark sky (6.5), brighter, as it was before the light pollution
-const LP_LIM = 4.6;
+const LP_LIM = 5.5;
 let trails = null; const trailU = { rot: starU.rot, D: starU.D, lim: starU.lim, k: starU.k, spin: { value: 0 } };
 let stars = null; if (starsBuf) { const n = starsBuf.byteLength / 10, dv = new DataView(starsBuf), P = new Float32Array(n * 3), M = new Float32Array(n), Cc = new Float32Array(n * 3);
   for (let i = 0; i < n; i++) { const o = i * 10; for (let j = 0; j < 3; j++) { P[i * 3 + j] = dv.getInt16(o + j * 2, true) / 32767; Cc[i * 3 + j] = dv.getUint8(o + 7 + j) / 255; } M[i] = dv.getUint8(o + 6) / 30 - 2; }
@@ -254,16 +254,17 @@ function skyGlowBuild() { const n = TW * TH, a = new Float32Array(n), b = new Fl
   for (let i = 0; i < n; i++) { glowArr[i * 2] = Math.round(255 * Math.min(1, a[i] / ma)); glowArr[i * 2 + 1] = Math.round(255 * Math.min(1, b[i] / mb)); } glowT.needsUpdate = true; }
 // v2 (Kevin 2026-12-14: the haze spread past the county as flat blobs lying on the map; it must be in the air): a volume of air over the
 // county only, marched like the clouds. At each point the light comes from the towns below (near blur low down, the wide one higher
-// up, so each town's glow widens into a dome as it rises) and thins with height (about 1.1 km scale height, as tall as before; Kevin 2026-12-14: only the opacity was too thick). The ground and the
+// up, so each town's glow widens into a dome as it rises) and thins with height (about 2.2 km scale height, up to 7 km; Kevin 2026-12-14: taller, same opacity). The ground and the
 // county's sides hide what is behind them, and nothing is drawn outside the county's edge
-const GLOW_TOP = 3500, GLOW_ST = LIGHT ? 0 : PHONE ? 24 : 48;
+const GLOW_TOP = 7000, GLOW_ST = LIGHT ? 0 : PHONE ? 28 : 64;
 const glowU = { gT: { value: glowT }, mT: { value: maskT }, hT: { value: hT }, hN: { value: new THREE.Vector2(HC, HR) }, box: wx.box, nk: wx.nk, on: wx.on, cov: { value: 0 },
   bmin: { value: new THREE.Vector3(-cx, 0, -cy) }, bmax: { value: new THREE.Vector3(W - cx, GLOW_TOP, H - cy) } };
 const glowG = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.ShaderMaterial({ uniforms: glowU, transparent: true, depthWrite: false, depthTest: false, side: THREE.BackSide, premultipliedAlpha: true,
   vertexShader: `uniform vec3 bmin, bmax; varying vec3 vW; void main(){ vW = mix(bmin, bmax, position + 0.5); gl_Position = projectionMatrix * viewMatrix * vec4(vW, 1.0); }`,
   fragmentShader: `${HGL} uniform sampler2D gT, mT; uniform vec4 box; uniform vec3 bmin, bmax; uniform float nk, on, cov; varying vec3 vW;
   vec2 muOf(vec2 xz){ return vec2((xz.x + ${cx.toFixed(1)}) / ${W.toFixed(1)}, 1.0 - (xz.y + ${cy.toFixed(1)}) / ${H.toFixed(1)}); }
-  void main(){ float K = nk * on; if (K < 0.002) discard; vec3 ro = cameraPosition, rd = normalize(vW - ro);
+  void main(){ float K = nk * on * smoothstep(-800.0, 200.0, cameraPosition.y); if (K < 0.002) discard; vec3 ro = cameraPosition,   /* Kevin 2026-12-14: seen from beside the block's walls (camera below the ground's level) the air over the county showed as a grainy patch: it fades out there */
+     rd = normalize(vW - ro);
     vec3 ia = 1.0 / rd, t0 = (bmin - ro) * ia, t1 = (bmax - ro) * ia, tmn = min(t0, t1), tmx = max(t0, t1);
     float tn = max(max(max(tmn.x, tmn.y), tmn.z), 0.0), tf = min(min(tmx.x, tmx.y), tmx.z); tf = min(tf, length(vW - ro)); if (!(tf > tn + 1.0)) discard;
     // the county block between the camera and the air hides it (seen from the side or from underneath)
@@ -275,8 +276,8 @@ const glowG = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.ShaderMat
       // inside the county only, softly toward its edge
       if (texture2D(mT, mu).r < 0.5) continue; float m = smoothstep(0.5, 1.0, 0.25 * (texture2D(mT, mu + vec2(e.x, 0.0)).r + texture2D(mT, mu - vec2(e.x, 0.0)).r + texture2D(mT, mu + vec2(0.0, e.y)).r + texture2D(mT, mu - vec2(0.0, e.y)).r)); if (m < 0.01) continue;   /* the air thins out over the last 2-3 km to the county's edge, so it has no hard walls (Kevin 2026-12-14: sheets sticking out past the block) */
       vec2 g = texture2D(gT, (p.xz - box.xy) / box.zw).rg; float h = clamp(p.y / ${GLOW_TOP}.0, 0.0, 1.0);
-      float v = mix(g.r, g.g, smoothstep(0.0, 0.5, h)), d = m * pow(v, 1.6) * exp(-p.y / 1100.0) * (1.0 - smoothstep(0.8, 1.0, h));
-      float a = d * dt * 0.00009; sum += a; col += a * mix(vec3(1.0, 0.62, 0.34), vec3(0.92, 0.58, 0.48), h); }
+      float v = mix(g.r, g.g, smoothstep(0.0, 0.5, h)), d = m * pow(v, 1.6) * exp(-p.y / 2200.0) * (1.0 - smoothstep(0.8, 1.0, h));
+      float a = d * dt * 0.00006; sum += a; col += a * mix(vec3(1.0, 0.62, 0.34), vec3(0.92, 0.58, 0.48), h); }
     float A = 0.35 * (1.0 - exp(-2.0 * sum * K * (1.0 + 0.8 * cov)));   /* thin from above, never more than half-covering edge-on */ if (A < 0.003) discard; gl_FragColor = vec4(col / max(sum, 1e-5) * A, A); }` }));
 glowG.frustumCulled = false; glowG.renderOrder = 2; glowG.visible = false; scene.add(glowG);
 { const was = scene.onBeforeRender; scene.onBeforeRender = function (...a) { glowG.visible = wx.nk.value * wx.on.value > .002 && !LIGHT; if (was) was.apply(this, a); }; }
@@ -719,7 +720,7 @@ document.addEventListener('click', e => { const b = e.target.closest && e.target
 // with the labels). Only the stars and planets: the map keeps its usual light and the background stays as it is
 let hs = null;
 function histStars(on, cont) { if (hs && hs.raf) cancelAnimationFrame(hs.raf);
-  if (!on) { if (hs) { hs = null; starU.hb.value = 1; if (!active && !rw && !gl) sky.visible = false; } return; }
+  if (!on) { if (hs) { hs = null; starU.hb.value = 1.5; if (!active && !rw && !gl) sky.visible = false; } return; }
   if (LIGHT || active || !stars) return; const k0 = cont ? starU.k.value : 0, l0 = cont ? starU.lim.value : 6.5, h0 = starU.hb.value; /* cont: straight on from the rewind's last sky, no jump */
   if (!cont) nightSky(Date.now(), -30, -30, 0, 0); sunBall.visible = moonBall.visible = false; if (trails) trails.visible = false;
   sky.visible = true; stars.visible = planets.visible = true; hs = {};

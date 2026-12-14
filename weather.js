@@ -252,17 +252,33 @@ function boxBlur(a, r) { const t = new Float32Array(a.length); for (let pass = 0
 function skyGlowBuild() { const n = TW * TH, a = new Float32Array(n), b = new Float32Array(n); for (let i = 0; i < n; i++) a[i] = b[i] = nightArr[i] / 255;
   boxBlur(a, Math.max(1, Math.round(500 / RES))); boxBlur(b, Math.max(2, Math.round(1700 / RES))); let ma = 1e-3, mb = 1e-3; for (let i = 0; i < n; i++) { if (a[i] > ma) ma = a[i]; if (b[i] > mb) mb = b[i]; }
   for (let i = 0; i < n; i++) { glowArr[i * 2] = Math.round(255 * Math.min(1, a[i] / ma)); glowArr[i * 2 + 1] = Math.round(255 * Math.min(1, b[i] / mb)); } glowT.needsUpdate = true; }
-const GLOW_N = 12, glowU = { gT: { value: glowT }, box: wx.box, nk: wx.nk, on: wx.on, cov: { value: 0 } };
-const glowMat = new THREE.ShaderMaterial({ uniforms: glowU, transparent: true, depthWrite: false, fog: false, side: THREE.DoubleSide,
-  vertexShader: `attribute float lay; varying vec3 vP; varying float vL; void main(){ vec4 w = modelMatrix * vec4(position, 1.0); vP = w.xyz; vL = lay; gl_Position = projectionMatrix * viewMatrix * w; }`,
-  fragmentShader: `uniform sampler2D gT; uniform vec4 box; uniform float nk, on, cov; varying vec3 vP; varying float vL;
-    void main(){ vec2 u = (vP.xz - box.xy) / box.zw; vec2 g = texture2D(gT, u).rg; float e = smoothstep(0.0, 0.06, u.x) * smoothstep(1.0, 0.94, u.x) * smoothstep(0.0, 0.06, u.y) * smoothstep(1.0, 0.94, u.y);
-      float f = vL, v = mix(g.r, g.g, smoothstep(0.0, 0.7, f)) * (1.0 - 0.55 * f), a = nk * on * e * pow(v, 1.7) * 0.075 * (1.0 + 0.8 * cov) * (1.0 - smoothstep(0.75, 1.0, f));
-      if (a < 0.002) discard; gl_FragColor = vec4(mix(vec3(1.0, 0.64, 0.36), vec3(0.95, 0.6, 0.5), f), a); }` });
-const glowG = new THREE.Group(); glowG.visible = false; scene.add(glowG);
-{ const pg = new THREE.PlaneGeometry(BW, BH, 1, 1); pg.rotateX(-Math.PI / 2);
-  for (let i = 0; i < GLOW_N; i++) { const f = i / (GLOW_N - 1), g = pg.clone(); g.setAttribute('lay', new THREE.BufferAttribute(new Float32Array(4).fill(f), 1));
-    const m = new THREE.Mesh(g, glowMat); m.position.set(BX + BW / 2, 60 + 2440 * f * f, BZ + BH / 2); m.renderOrder = 2; m.frustumCulled = false; glowG.add(m); } }
+// v2 (Kevin 2026-12-14: the haze spread past the county as flat blobs lying on the map; it must be in the air): a volume of air over the
+// county only, marched like the clouds. At each point the light comes from the towns below (near blur low down, the wide one higher
+// up, so each town's glow widens into a dome as it rises) and thins with height (about 1.1 km scale height). The ground and the
+// county's sides hide what is behind them, and nothing is drawn outside the county's edge
+const GLOW_TOP = 3500, GLOW_ST = LIGHT ? 0 : PHONE ? 20 : 36;
+const glowU = { gT: { value: glowT }, mT: { value: maskT }, hT: { value: hT }, hN: { value: new THREE.Vector2(HC, HR) }, box: wx.box, nk: wx.nk, on: wx.on, cov: { value: 0 },
+  bmin: { value: new THREE.Vector3(-cx, 0, -cy) }, bmax: { value: new THREE.Vector3(W - cx, GLOW_TOP, H - cy) } };
+const glowG = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.ShaderMaterial({ uniforms: glowU, transparent: true, depthWrite: false, depthTest: false, side: THREE.BackSide, premultipliedAlpha: true,
+  vertexShader: `uniform vec3 bmin, bmax; varying vec3 vW; void main(){ vW = mix(bmin, bmax, position + 0.5); gl_Position = projectionMatrix * viewMatrix * vec4(vW, 1.0); }`,
+  fragmentShader: `${HGL} uniform sampler2D gT, mT; uniform vec4 box; uniform vec3 bmin, bmax; uniform float nk, on, cov; varying vec3 vW;
+  vec2 muOf(vec2 xz){ return vec2((xz.x + ${cx.toFixed(1)}) / ${W.toFixed(1)}, 1.0 - (xz.y + ${cy.toFixed(1)}) / ${H.toFixed(1)}); }
+  void main(){ float K = nk * on; if (K < 0.002) discard; vec3 ro = cameraPosition, rd = normalize(vW - ro);
+    vec3 ia = 1.0 / rd, t0 = (bmin - ro) * ia, t1 = (bmax - ro) * ia, tmn = min(t0, t1), tmx = max(t0, t1);
+    float tn = max(max(max(tmn.x, tmn.y), tmn.z), 0.0), tf = min(min(tmx.x, tmx.y), tmx.z); tf = min(tf, length(vW - ro)); if (!(tf > tn + 1.0)) discard;
+    // the county block between the camera and the air hides it (seen from the side or from underneath)
+    if (ro.y < bmax.y) for (int k = 0; k < 16; k++) { vec3 q = ro + rd * (tn * (float(k) + 0.5) / 16.0); if (q.y > ${meta.zmin.toFixed(1)} && texture2D(mT, muOf(q.xz)).r > 0.5 && q.y < hAt(q.xz)) discard; }
+    float jit = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453), dt = (tf - tn) / ${GLOW_ST}.0, sum = 0.0; vec3 col = vec3(0.0);
+    vec2 e = vec2(${(600 / W).toFixed(6)}, ${(600 / H).toFixed(6)});
+    for (int i = 0; i < ${GLOW_ST}; i++){ vec3 p = ro + rd * (tn + (float(i) + jit) * dt); vec2 mu = muOf(p.xz);
+      if (p.y < hAt(p.xz) && texture2D(mT, mu).r > 0.5) break;   // reached the ground
+      // inside the county only, softly toward its edge
+      float m = 0.2 * (texture2D(mT, mu).r + texture2D(mT, mu + vec2(e.x, 0.0)).r + texture2D(mT, mu - vec2(e.x, 0.0)).r + texture2D(mT, mu + vec2(0.0, e.y)).r + texture2D(mT, mu - vec2(0.0, e.y)).r); if (m < 0.05) continue;
+      vec2 g = texture2D(gT, (p.xz - box.xy) / box.zw).rg; float h = clamp(p.y / ${GLOW_TOP}.0, 0.0, 1.0);
+      float v = mix(g.r, g.g, smoothstep(0.0, 0.5, h)), d = m * pow(v, 1.6) * exp(-p.y / 1100.0) * (1.0 - smoothstep(0.8, 1.0, h));
+      float a = d * dt * 0.0002; sum += a; col += a * mix(vec3(1.0, 0.62, 0.34), vec3(0.92, 0.58, 0.48), h); }
+    float A = 0.5 * (1.0 - exp(-2.0 * sum * K * (1.0 + 0.8 * cov)));   /* thin from above, never more than half-covering edge-on */ if (A < 0.003) discard; gl_FragColor = vec4(col / max(sum, 1e-5) * A, A); }` }));
+glowG.frustumCulled = false; glowG.renderOrder = 2; glowG.visible = false; scene.add(glowG);
 { const was = scene.onBeforeRender; scene.onBeforeRender = function (...a) { glowG.visible = wx.nk.value * wx.on.value > .002 && !LIGHT; if (was) was.apply(this, a); }; }
 // sample a lat/lon picture (north-up, the request's box) at a texel's place, moved by dE/dN metres
 const MLAT = 111320, MLON = 111320 * Math.cos(LAT * D2R);

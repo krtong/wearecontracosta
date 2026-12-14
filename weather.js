@@ -254,9 +254,9 @@ function skyGlowBuild() { const n = TW * TH, a = new Float32Array(n), b = new Fl
   for (let i = 0; i < n; i++) { glowArr[i * 2] = Math.round(255 * Math.min(1, a[i] / ma)); glowArr[i * 2 + 1] = Math.round(255 * Math.min(1, b[i] / mb)); } glowT.needsUpdate = true; }
 // v2 (Kevin 2026-12-14: the haze spread past the county as flat blobs lying on the map; it must be in the air): a volume of air over the
 // county only, marched like the clouds. At each point the light comes from the towns below (near blur low down, the wide one higher
-// up, so each town's glow widens into a dome as it rises) and thins with height (about 1.1 km scale height). The ground and the
+// up, so each town's glow widens into a dome as it rises) and thins with height (about 550 m scale height; Kevin 2026-12-14: 1.1 km was too thick). The ground and the
 // county's sides hide what is behind them, and nothing is drawn outside the county's edge
-const GLOW_TOP = 3500, GLOW_ST = LIGHT ? 0 : PHONE ? 20 : 36;
+const GLOW_TOP = 2200, GLOW_ST = LIGHT ? 0 : PHONE ? 24 : 48;
 const glowU = { gT: { value: glowT }, mT: { value: maskT }, hT: { value: hT }, hN: { value: new THREE.Vector2(HC, HR) }, box: wx.box, nk: wx.nk, on: wx.on, cov: { value: 0 },
   bmin: { value: new THREE.Vector3(-cx, 0, -cy) }, bmax: { value: new THREE.Vector3(W - cx, GLOW_TOP, H - cy) } };
 const glowG = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.ShaderMaterial({ uniforms: glowU, transparent: true, depthWrite: false, depthTest: false, side: THREE.BackSide, premultipliedAlpha: true,
@@ -268,16 +268,16 @@ const glowG = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.ShaderMat
     float tn = max(max(max(tmn.x, tmn.y), tmn.z), 0.0), tf = min(min(tmx.x, tmx.y), tmx.z); tf = min(tf, length(vW - ro)); if (!(tf > tn + 1.0)) discard;
     // the county block between the camera and the air hides it (seen from the side or from underneath)
     if (ro.y < bmax.y) for (int k = 0; k < 16; k++) { vec3 q = ro + rd * (tn * (float(k) + 0.5) / 16.0); if (q.y > ${meta.zmin.toFixed(1)} && texture2D(mT, muOf(q.xz)).r > 0.5 && q.y < hAt(q.xz)) discard; }
-    float jit = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453), dt = (tf - tn) / ${GLOW_ST}.0, sum = 0.0; vec3 col = vec3(0.0);
-    vec2 e = vec2(${(600 / W).toFixed(6)}, ${(600 / H).toFixed(6)});
+    float jit = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))), dt = (tf - tn) / ${GLOW_ST}.0, sum = 0.0; vec3 col = vec3(0.0);
+    vec2 e = vec2(${(2500 / W).toFixed(6)}, ${(2500 / H).toFixed(6)});
     for (int i = 0; i < ${GLOW_ST}; i++){ vec3 p = ro + rd * (tn + (float(i) + jit) * dt); vec2 mu = muOf(p.xz);
       if (p.y < hAt(p.xz) && texture2D(mT, mu).r > 0.5) break;   // reached the ground
       // inside the county only, softly toward its edge
-      float m = 0.2 * (texture2D(mT, mu).r + texture2D(mT, mu + vec2(e.x, 0.0)).r + texture2D(mT, mu - vec2(e.x, 0.0)).r + texture2D(mT, mu + vec2(0.0, e.y)).r + texture2D(mT, mu - vec2(0.0, e.y)).r); if (m < 0.05) continue;
+      if (texture2D(mT, mu).r < 0.5) continue; float m = smoothstep(0.5, 1.0, 0.25 * (texture2D(mT, mu + vec2(e.x, 0.0)).r + texture2D(mT, mu - vec2(e.x, 0.0)).r + texture2D(mT, mu + vec2(0.0, e.y)).r + texture2D(mT, mu - vec2(0.0, e.y)).r)); if (m < 0.01) continue;   /* the air thins out over the last 2-3 km to the county's edge, so it has no hard walls (Kevin 2026-12-14: sheets sticking out past the block) */
       vec2 g = texture2D(gT, (p.xz - box.xy) / box.zw).rg; float h = clamp(p.y / ${GLOW_TOP}.0, 0.0, 1.0);
-      float v = mix(g.r, g.g, smoothstep(0.0, 0.5, h)), d = m * pow(v, 1.6) * exp(-p.y / 1100.0) * (1.0 - smoothstep(0.8, 1.0, h));
-      float a = d * dt * 0.0002; sum += a; col += a * mix(vec3(1.0, 0.62, 0.34), vec3(0.92, 0.58, 0.48), h); }
-    float A = 0.5 * (1.0 - exp(-2.0 * sum * K * (1.0 + 0.8 * cov)));   /* thin from above, never more than half-covering edge-on */ if (A < 0.003) discard; gl_FragColor = vec4(col / max(sum, 1e-5) * A, A); }` }));
+      float v = mix(g.r, g.g, smoothstep(0.0, 0.5, h)), d = m * pow(v, 1.6) * exp(-p.y / 550.0) * (1.0 - smoothstep(0.8, 1.0, h));
+      float a = d * dt * 0.00018; sum += a; col += a * mix(vec3(1.0, 0.62, 0.34), vec3(0.92, 0.58, 0.48), h); }
+    float A = 0.35 * (1.0 - exp(-2.0 * sum * K * (1.0 + 0.8 * cov)));   /* thin from above, never more than half-covering edge-on */ if (A < 0.003) discard; gl_FragColor = vec4(col / max(sum, 1e-5) * A, A); }` }));
 glowG.frustumCulled = false; glowG.renderOrder = 2; glowG.visible = false; scene.add(glowG);
 { const was = scene.onBeforeRender; scene.onBeforeRender = function (...a) { glowG.visible = wx.nk.value * wx.on.value > .002 && !LIGHT; if (was) was.apply(this, a); }; }
 // sample a lat/lon picture (north-up, the request's box) at a texel's place, moved by dE/dN metres

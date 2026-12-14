@@ -185,12 +185,11 @@ for (const k of [P + 'meta.json', P + 'ringz.json', PHONE ? P + 'mask.png' : 'ma
 for (const k of ['tpk_naip/manifest.json', ...Object.keys(SIZES).filter(k => /^tpk_naip\/[hp]_t_[0-3]\.webp$/.test(k))]) want(k, 'photo');
 for (const k of [P + 'shade' + (PHONE ? '_2k' : '') + '.jpg', P + 'g120.png']) want(k, 'late');
 for (const k of [...WARM, ...Object.keys(SIZES).filter(k => /^bounds\/prec_/.test(k))]) want(k, 'tabs');
-// Keep the existing preload for the later maps and today's photo. The
-// reconstructed ground (layer 0) has its own overview in WARM. Request its
-// larger levels 5–7 only as the camera approaches their footprint.
-const DEEP = Object.keys(SIZES).filter(k =>
-  /^(tpk_naip\/[hp]_3_\d+_\d+_[67]|hist\/a_[56]_)/.test(k) &&
-  k.endsWith('.webp') && !/^hist\/a_[56]_\d+_\d+_0\.webp$/.test(k));
+// Kevin 2026-12-11: the sharper map pieces too, so zooming in or the camera flying low never shows a blurry map waiting to
+// sharpen: every level of today's photo map and of every History era (the 1500s ground's finest level 7 and its close-up
+// photo squares included), on every device, kept on the device (sw.js cache) so a repeat visit only checks they are there.
+// A device short on storage stops one level before the sharpest (0.6 m photo, 5 m old maps).
+const DEEP = Object.keys(SIZES).filter(k => /^(tpk_naip\/[hp]_3_\d+_\d+_[67]|hist\/a_[567]_|hist\/photo_)/.test(k) && k.endsWith('.webp'));
 for (const k of DEEP) want(k, 'deep');
 // only into the browser's cache, four at a time: each file is read and let go, nothing is decoded or kept in memory
 let mapGo; const mapIn = new Promise(r => { mapGo = r; });   // the map's own pictures go first; this waits for them
@@ -200,7 +199,7 @@ let HV = null; const warm = (async () => { await mapIn; const q = WARM.slice(); 
     if (u === 'bounds/precincts.json') { const j = await r.json(); for (const x of j.sets || []) q.push('bounds/' + x.f); } else await r.arrayBuffer(); } catch (e) { } } })); })();
 const TC = 'cc-tiles-v1', TILE_SW = !LOCAL0 && 'serviceWorker' in navigator;
 const deep = (async () => { await warm; if (!window.caches) { for (const k of DEEP) fin(want(k)); return; }
-  let q = DEEP.slice(); const fine = k => /^(tpk_naip\/[hp]_3_\d+_\d+_7|hist\/a_6_)/.test(k);
+  let q = DEEP.slice(); const fine = k => /^(tpk_naip\/[hp]_3_\d+_\d+_7|hist\/a_[67]_|hist\/photo_)/.test(k);
   let room = Infinity; try { const e = await navigator.storage.estimate(); room = (e.quota || 0) - (e.usage || 0); } catch (e) { }
   const need = q.reduce((a, k) => a + (SIZES[k] || 0), 0);
   if (room < need * 1.2) { for (const k of q) if (fine(k)) fin(want(k)); q = q.filter(k => !fine(k)); }

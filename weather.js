@@ -128,14 +128,18 @@ function orientMoon(toUs, north, lon, lat) { const L = lon * D2R, B = lat * D2R;
 // through twilight as the sun sinks (brightest first), a bright moon hides the faintest, and cloud cover dims them.
 const starsBuf = await fetch('stars.bin').then(r => r.ok ? r.arrayBuffer() : null).catch(() => null);
 const starU = { rot: { value: new THREE.Matrix3() }, D: { value: 1e6 }, lim: { value: 6.5 }, k: { value: 0 }, px: { value: Math.min(2, devicePixelRatio || 1) }, hb: { value: 1 } };
-// Kevin 2026-12-13: stars also show below the horizon line (fading out toward straight down), so looking down at the county still shows them around it
+// Kevin 2026-12-13: stars also show a little below the horizon line, so looking down at the county still shows some around it; they fade out
+// between about 9 and 33 degrees down (Kevin 2026-12-14: zoomed out, stars showed all the way under the county)
 const starVS = `attribute float mag; attribute vec3 col; uniform mat3 rot; uniform float D, lim, k, px, hb; varying vec3 vC; varying float vA;
   void main(){ vec3 d = normalize(rot * position); vec4 w = vec4(cameraPosition + d * D, 1.0); gl_Position = projectionMatrix * viewMatrix * w;
-    float m = mag; vA = k * smoothstep(lim + 0.4, lim - 0.6, m) * (d.y > 0.0 ? mix(0.6, 1.0, smoothstep(0.0, 0.05, d.y)) : 0.6 * (1.0 - smoothstep(0.0, 0.8, -d.y))) * clamp(pow(10.0, -0.4 * (m - 2.5)), 0.42, 1.0); vA = min(1.0, vA * hb); /* hb: brighter, never bigger (Kevin 2026-12-13: bigger points looked blurry) */
+    float m = mag; vA = k * smoothstep(lim + 0.4, lim - 0.6, m) * (d.y > 0.0 ? mix(0.6, 1.0, smoothstep(0.0, 0.05, d.y)) : 0.6 * (1.0 - smoothstep(0.15, 0.55, -d.y))) * clamp(pow(10.0, -0.4 * (m - 2.5)), 0.42, 1.0); vA = min(1.0, vA * hb); /* hb: brighter, never bigger (Kevin 2026-12-13: bigger points looked blurry) */
     gl_PointSize = px * (1.8 + 1.1 * pow(max(0.0, 4.6 - m), 0.85)); vC = col; if (vA < 0.01) gl_Position = vec4(2.0, 2.0, 2.0, 1.0); }`;
 const starFS = `varying vec3 vC; varying float vA; void main(){ vec2 q = gl_PointCoord * 2.0 - 1.0; float r = dot(q, q); if (r > 1.0) discard;
   gl_FragColor = vec4(mix(vec3(1.0), vC, 0.55), vA * exp(-r * 2.6)); }`;
 const starMat = () => new THREE.ShaderMaterial({ uniforms: starU, vertexShader: starVS, fragmentShader: starFS, transparent: true, depthWrite: false, fog: false });
+// Kevin 2026-12-14: today's sky (News, Weather) shows fewer stars, washed out by the towns' light (about magnitude 4.6, a suburban sky);
+// the History sky shows the full dark sky (6.5), brighter, as it was before the light pollution
+const LP_LIM = 4.6;
 let trails = null; const trailU = { rot: starU.rot, D: starU.D, lim: starU.lim, k: starU.k, spin: { value: 0 } };
 let stars = null; if (starsBuf) { const n = starsBuf.byteLength / 10, dv = new DataView(starsBuf), P = new Float32Array(n * 3), M = new Float32Array(n), Cc = new Float32Array(n * 3);
   for (let i = 0; i < n; i++) { const o = i * 10; for (let j = 0; j < 3; j++) { P[i * 3 + j] = dv.getInt16(o + j * 2, true) / 32767; Cc[i * 3 + j] = dv.getUint8(o + 7 + j) / 255; } M[i] = dv.getUint8(o + 6) / 30 - 2; }
@@ -152,7 +156,7 @@ let stars = null; if (starsBuf) { const n = starsBuf.byteLength / 10, dv = new D
     vertexShader: `attribute float mag, f; attribute vec3 col; uniform mat3 rot; uniform float D, lim, k, spin; varying vec3 vC; varying float vA;
       void main(){ float a = spin * f, c = cos(a), s = sin(a); vec3 q = vec3(c * position.x - s * position.y, s * position.x + c * position.y, position.z);
         vec3 d = normalize(rot * q); gl_Position = projectionMatrix * viewMatrix * vec4(cameraPosition + d * D, 1.0);
-        vA = k * smoothstep(lim + 0.4, lim - 0.6, mag) * (d.y > 0.0 ? mix(0.6, 1.0, smoothstep(0.0, 0.05, d.y)) : 0.6 * (1.0 - smoothstep(0.0, 0.8, -d.y))) * clamp(pow(10.0, -0.4 * (mag - 2.5)), 0.45, 1.0) * (1.0 - 0.8 * f); vC = col; }`,
+        vA = k * smoothstep(lim + 0.4, lim - 0.6, mag) * (d.y > 0.0 ? mix(0.6, 1.0, smoothstep(0.0, 0.05, d.y)) : 0.6 * (1.0 - smoothstep(0.15, 0.55, -d.y))) * clamp(pow(10.0, -0.4 * (mag - 2.5)), 0.45, 1.0) * (1.0 - 0.8 * f); vC = col; }`,
     fragmentShader: `varying vec3 vC; varying float vA; void main(){ gl_FragColor = vec4(mix(vec3(1.0), vC, 0.5), vA); } /* plain alpha: an alpha of 1 would print dark lines over the page backdrop */` }));
   trails.frustumCulled = false; trails.renderOrder = 1; trails.visible = false; sky.add(trails); }
 // planets: their directions from the county (already in the scene's frame, so this set's rot stays the identity)
@@ -170,7 +174,7 @@ function nightSky(ms, sunAlt, moonAlt, moonFrac, cov) { const d = new Date(ms);
   starU.rot.value.set(col[0].x, col[1].x, col[2].x, col[0].y, col[1].y, col[2].y, col[0].z, col[1].z, col[2].z);
   // faintest star seen: 1 at sunset, 6.5 once the sun is 18 degrees down; a bright moon up washes out the faintest
   const dark = Math.max(0, Math.min(1, (-sunAlt - 3) / 15)), mUp = Math.max(0, Math.min(1, (moonAlt + 1) / 6));
-  starU.lim.value = 1 + 5.5 * dark - 2 * moonFrac * mUp * dark; starU.k.value = Math.min(1, (-sunAlt - 1) / 4) > 0 ? Math.min(1, (-sunAlt - 1) / 4) * (1 - .7 * cov) : 0;
+  starU.lim.value = Math.min(LP_LIM, 1 + 5.5 * dark - 2 * moonFrac * mUp * dark); /* LP_LIM: today's light-polluted sky */ starU.k.value = Math.min(1, (-sunAlt - 1) / 4) > 0 ? Math.min(1, (-sunAlt - 1) / 4) * (1 - .7 * cov) : 0;
   const P = planG.attributes.position.array, M = planG.attributes.mag.array;
   PLAN.forEach(([b], i) => { try { const h = horiz(A.Body[b], d), a = h.altitude * D2R, z = h.azimuth * D2R;
     hor2scene({ x: Math.cos(a) * Math.cos(z), y: -Math.cos(a) * Math.sin(z), z: Math.sin(a) }, pv); P[i * 3] = pv.x; P[i * 3 + 1] = pv.y; P[i * 3 + 2] = pv.z; M[i] = A.Illumination(A.Body[b], d).mag; } catch (e) { M[i] = 99; } });
@@ -703,7 +707,7 @@ function histStars(on, cont) { if (hs && hs.raf) cancelAnimationFrame(hs.raf);
   if (LIGHT || active || !stars) return; const k0 = cont ? starU.k.value : 0, l0 = cont ? starU.lim.value : 6.5, h0 = starU.hb.value; /* cont: straight on from the rewind's last sky, no jump */
   if (!cont) nightSky(Date.now(), -30, -30, 0, 0); sunBall.visible = moonBall.visible = false; if (trails) trails.visible = false;
   sky.visible = true; stars.visible = planets.visible = true; hs = {};
-  const t0 = performance.now(), step = () => { if (!hs) return; const u = Math.min(1, (performance.now() - t0) / 1800); starU.k.value = k0 + (1 - k0) * u; starU.lim.value = l0 + (6.5 - l0) * u; starU.hb.value = h0 + (1.8 - h0) * u; cc.kick(1); if (u < 1) hs.raf = requestAnimationFrame(step); }; step(); }
+  const t0 = performance.now(), step = () => { if (!hs) return; const u = Math.min(1, (performance.now() - t0) / 1800); starU.k.value = k0 + (1 - k0) * u; starU.lim.value = l0 + (6.5 - l0) * u; starU.hb.value = h0 + (2.6 - h0) * u; cc.kick(1); if (u < 1) hs.raf = requestAnimationFrame(step); }; step(); }
 
 // ---- leaving Weather (Kevin 2026-12-12): the light eases back to the map's usual light, the clouds and rain thin away and the sun,
 // moon and stars fade, over about a second and a half, instead of switching off at once
@@ -766,4 +770,4 @@ const tab = { id: 'weather', label: 'Weather',
     if (left) left.before(labBtn); else slot.before(labBtn); showLabels(); },
   leave() { active = false; window.ccTempSig = 'off'; slotEl = null; if (labBtn) { labBtn.remove(); labBtn = null; } showLabels(); fadeOut(); } };
 if (window.ccTabs) window.ccTabs.add(tab); else addEventListener('cctabs-ready', () => window.ccTabs.add(tab), { once: true });
-window.ccWx = { get T() { return T; }, set T(v) { T = v; apply(); }, sat, rad, get obs() { return obs; }, get cover() { return cover; }, get sky() { return sk; }, cloudU, rainU, apply }; // for testing
+window.ccWx = { get T() { return T; }, set T(v) { T = v; apply(); }, sat, rad, get obs() { return obs; }, get cover() { return cover; }, get sky() { return sk; }, cloudU, rainU, starU, apply }; // for testing

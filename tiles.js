@@ -148,7 +148,7 @@ export async function setupTiles({ THREE, model, camera, renderer, maskT, shadeT
   const visit = (z, x, y, draw) => {
     const key = `${z}/${x}/${y}`; if (!has(key)) return true;
     const { S, x0, z0 } = box(z, x, y), [lo, hi] = man.tiles[key];
-    bb.min.set(x0, lo - S / 30, z0); bb.max.set(x0 + S, hi, z0 + S);
+    bb.min.set(x0, lo - S / 30 - (window.ccDrop ? Math.max(window.ccDrop(x0, z0), window.ccDrop(x0 + S, z0), window.ccDrop(x0, z0 + S), window.ccDrop(x0 + S, z0 + S)) : 0), z0); // the ground there sits lower by Earth's curve bb.max.set(x0 + S, hi, z0 + S);
     if (!frustum.intersectsBox(bb)) return true;
     const c = cache.get(key); if (c) { c.used = frame; c.pre = false; }
     const ready = c && c.state === 'ready';

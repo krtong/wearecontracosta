@@ -130,10 +130,9 @@ export async function setupTiles({ THREE, model, camera, renderer, maskT, shadeT
     mesh.visible = false;  mesh.matrixAutoUpdate = false; group.add(mesh); return mesh;
   };
 
-  const fadeOld = (m, ms, own = true) => { if (!own) { const f = new THREE.Mesh(m.geometry, m.material.clone()); f.matrix.copy(m.matrix); f.matrixAutoUpdate = false; group.add(f); f.userData.ccBorrowed = true; m = f; } /* a tile still in use elsewhere fades as a copy sharing its shape and picture */
-    const t = m.material; t.transparent = true; t.depthWrite = false; t.polygonOffset = true; t.polygonOffsetFactor = -1; t.polygonOffsetUnits = -4; t.needsUpdate = true;
+  const fadeOld = (m, ms) => { const t = m.material; t.transparent = true; t.depthWrite = false; t.polygonOffset = true; t.polygonOffsetFactor = -1; t.polygonOffsetUnits = -4; t.needsUpdate = true;
     outgoing.push({ m, t0: performance.now(), ms }); };
-  const kill = m => { m.visible = false; group.remove(m); if (!m.userData.ccBorrowed) { m.geometry.dispose(); m.userData.baseMap?.dispose(); m.material.map.dispose(); } m.material.dispose(); };
+  const kill = m => { m.visible = false; group.remove(m); m.geometry.dispose(); m.userData.baseMap?.dispose(); m.material.map.dispose(); m.material.dispose(); };
   const load = (key, pre = false) => {
     if (cache.has(key)) return; cache.set(key, { state: 'queued', used: frame, pre }); queue.push(key);
   };
@@ -265,9 +264,13 @@ export async function setupTiles({ THREE, model, camera, renderer, maskT, shadeT
         for (const c of cache.values()) if (c.next && c.next.gen > c.gen) { const old = c.mesh; c.mesh = c.next.mesh; c.gen = c.next.gen; c.next = null; swapped.add(old);
           if (fadeIt && holdS.has(old)) fadeOld(old, fadeMs); else kill(old); }
         draw = drawE.map(c => c.mesh); const inNew = new Set(draw);
-        if (fadeIt) for (const m of hold) if (!swapped.has(m) && !inNew.has(m) && m.parent) fadeOld(m, fadeMs, false); // e.g. a coarser tile the new view draws as finer ones
+        // every tile still holding an earlier era is let go, so panning or zooming later never brings an old-era piece back into view
+        // (it is loaded afresh for this era when needed); those that were on screen fade out with the rest
+        for (const [key, c] of cache) if (c.gen !== gen && c.state !== 'loading' && c.mesh && !inNew.has(c.mesh)) {
+          if (c.next) kill(c.next.mesh); if (fadeIt && holdS.has(c.mesh)) fadeOld(c.mesh, fadeMs); else kill(c.mesh); cache.delete(key); }
         hold = null; holdS = new Set(); fresh++; }
       else draw = hold; } // until then the old map stays exactly as it was
+    else if (drawE.some(c => c.next && c.next.gen > c.gen)) { for (const c of drawE) if (c.next && c.next.gen > c.gen) { const old = c.mesh; c.mesh = c.next.mesh; c.gen = c.next.gen; c.next = null; if (group.visible) fadeOld(old, FADE); else kill(old); } draw = drawE.map(c => c.mesh); } // a late repaint outside a change (should not happen) still fades in
     for (const m of shown) m.visible = false;
     for (const m of draw) m.visible = true;
     if (detail) {

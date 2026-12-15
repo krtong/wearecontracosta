@@ -1,5 +1,4 @@
 {
- "_note": "News tab interest categories. Kevin 2026-12-07 list (industry, commerce, retail, education, public transportation, power, sanitation, population, urban density) plus the issues Contra Costa voters rank highest in the EMC Research Jan 2025 Bay Area voter poll (600 Contra Costa voters): affordable housing, drugs/crime, homelessness. Order: voters' top issues first. A story's categories: tags[id], else its 'cats' field, else topics[topic]. Colours (Kevin 2026-12-07: education purple, transit blue, industry yellow, disasters red, environment green, health care magenta): a story's dot takes the colour of its first category, or of the selected topic. Roads, bridges and tolls are part of Transportation (transit blue), Kevin 2026-12-07. Immigration is white like crime and justice (Kevin 2026-12-07). Housing is barn red and fire/disasters bright orange (Kevin 2026-12-07). Mass surveillance is light pink (Kevin 2026-12-09).",
  "categories": [
   [
    "housing",

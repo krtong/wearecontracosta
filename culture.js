@@ -1,3 +1,4 @@
+import { ground } from './terrain.js';
 // Culture tab: festivals, parades, theater, art exhibits, Native and Indigenous displays and music on the 3D county map, each with its source.
 // Data: culture.json, built by cutout/culture/build_culture.py from items.json (sourced items).
 // The bar is a day dial: the past year to about eight months out. Dated events sit on it as dots; the map shows what is on around the chosen day,
@@ -45,10 +46,9 @@ const css = document.createElement('style'); css.textContent = `
 
 const $ = s => document.querySelector(s);
 const esc = t => String(t).replace(/[&<>"]/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[m]);
-const meta = await fetch('lite/meta.json').then(r => r.json());
 let IT = [], KINDS = [], KC = {}, KL = {}, loading = null;
-const load = () => loading || (loading = fetch('culture.json').then(r => r.json()).then(d => {
-  KINDS = d.kinds; for (const [k, l, c] of KINDS) { KC[k] = c; KL[k] = l; } IT = d.items; hImg.src = 'lite/height.png'; }));
+const load = () => loading || (loading = window.cc.loadJSON('culture.json').then(d => {
+  KINDS = d.kinds; for (const [k, l, c] of KINDS) { KC[k] = c; KL[k] = l; } IT = d.items; }));
 const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'], DOW = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const PHONE = matchMedia('(pointer: coarse)').matches && Math.min(screen.width, screen.height) < 900, LW = PHONE ? .6 : 1;
 const D0 = -365, D1 = 240, DAYS = D1 - D0, WIN = 30, DAYMS = 864e5;
@@ -58,14 +58,6 @@ const dayAt = i => new Date(day0.getTime() + i * DAYMS);
 const idxOf = s => Math.round((new Date(s + 'T12:00:00') - day0) / DAYMS);
 const fmtLong = s => { const d = new Date(s + 'T12:00:00'); return DOW[d.getDay()] + ', ' + MON[d.getMonth()] + ' ' + d.getDate() + (d.getFullYear() !== day0.getFullYear() ? ', ' + d.getFullYear() : ''); };
 
-// ground height from the page's 60 m height picture (same as news.js / calendar.js)
-let hgt = null; const hImg = new Image();
-hImg.onload = () => { const c = document.createElement('canvas'); c.width = hImg.width; c.height = hImg.height; const g = c.getContext('2d', { willReadFrequently: true });
-  g.drawImage(hImg, 0, 0); hgt = g.getImageData(0, 0, c.width, c.height).data; for (const e of IT) e.p3 = null; lastKey = ''; };
-const W = meta.x1 - meta.x0, H = meta.y1 - meta.y0;
-const ground0 = (x, z) => { if (!hgt) return 0; const c = Math.round((x + W / 2) / meta.grid), r = Math.round((z + H / 2) / meta.grid);
-  if (c < 0 || r < 0 || c >= meta.cols || r >= meta.rows) return 0; const i = (r * meta.cols + c) * 4; return Math.max(0, (hgt[i] * 256 + hgt[i + 1]) / 50 - 60); };
-const ground = (x, z) => ground0(x, z) - (window.ccDrop ? window.ccDrop(x, z) : 0); // less Earth's curve, as the map draws it
 const drape = f => { const o = new Float32Array(f.length * 3); f.forEach(([x, z], i) => { o[i * 3] = x; o[i * 3 + 1] = ground(x, z) + 8; o[i * 3 + 2] = z; }); return o; };
 function prep(e) { if (e.p3) return; e.p3 = { rings: (e.rings || []).map(drape), lines: (e.lines || []).map(drape), y: ground(e.xz[0], e.xz[1]) + 8 }; }
 
@@ -164,7 +156,7 @@ let active = false, lastKey = '', pc = null, hits = [], dots = [];
 function draw() {
   const dpr = Math.min(devicePixelRatio, PHONE ? 3 : 2), w = innerWidth, h = innerHeight, cw = Math.round(w * dpr), ch = Math.round(h * dpr);
   if (cv.width !== cw || cv.height !== ch) { cv.width = cw; cv.height = ch; lastKey = ''; }
-  const { camera } = cc, key = (sel && sel.id) + kind + selDay + camera.matrixWorld.elements.join() + camera.projectionMatrix.elements[0] + w + h + !!hgt;
+  const { camera } = cc, key = (sel && sel.id) + kind + selDay + camera.matrixWorld.elements.join() + camera.projectionMatrix.elements[0] + w + h;
   if (key === lastKey) return; lastKey = key;
   g2.setTransform(dpr, 0, 0, dpr, 0, 0); g2.clearRect(0, 0, w, h); hits = []; dots = [];
   if (camera.position.y < ground(controlsTarget().x, controlsTarget().z)) return;

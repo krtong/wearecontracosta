@@ -117,7 +117,7 @@ window.ccTabs = { add(t) { if (tabs.has(t.id)) return; tabs.set(t.id, t); const 
   get active() { return extTab ? extTab.id : mode === 'now' ? 'news' : 'history'; } };
 // interest categories: one picker; only categories with stories are listed, with counts
 const catSel = $('#cat');
-{ const mq = matchMedia('(max-width: 700px)'), place = () => mq.matches ? document.body.append(catSel) : $('#mode').after(catSel); place(); mq.addEventListener('change', place); } // phones: top-right corner, out of the narrow bar
+{ const mq = matchMedia('(max-width: 700px)'), place = () => mq.matches ? document.body.append(catSel) : $('#bar').prepend(catSel); place(); mq.addEventListener('change', place); } // phones: top-right corner, out of the narrow bar
 function catVis() { catSel.style.display = (mode === 'hist' || CATS) && !extTab ? '' : 'none'; if (window.ccKeyPaint) window.ccKeyPaint(); }
 // colour key: a Key button opens the list of topic colours; pick one to show only that topic, or All
 { const kb = $('#keyb'), km = $('#keym'), esc2 = t => String(t).replace(/[&<>"]/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[m]);
@@ -773,12 +773,17 @@ import('./hist_ground.js'); // History tab: historic creeks and marshes painted 
   lst.onclick = e => { const b = e.target.closest('button'); if (!b) return; e.stopPropagation(); rows[+b.dataset.i](); };
   addEventListener('pointerdown', e => { if (!e.target.closest('#srch')) shut(); }, true);
   addEventListener('keydown', e => { if (e.key === '/' && !/INPUT|TEXTAREA/.test(document.activeElement.tagName)) { e.preventDefault(); if (!box.classList.contains('open')) srb.click(); } });
-  // sits just right of the tab buttons
-  const m = $('#mode'), place = () => { const r = m.getBoundingClientRect(); box.style.left = Math.round(r.right + (innerWidth < 700 ? 6 : 8)) + 'px'; box.style.top = Math.round(r.top + (r.height - srb.offsetHeight) / 2) + 'px';
-    const k = $('#cat'), kr = k && getComputedStyle(k).display !== 'none' ? k.getBoundingClientRect() : null, x0 = r.right + 8; // never run under the Key/Layers buttons on phones
-    srb.style.maxWidth = (kr && kr.top < r.bottom && kr.left > x0 ? Math.max(40, kr.left - x0 - 6) : 220) + 'px';
-    $('#srp').style.left = Math.min(0, innerWidth - 8 - x0 - Math.min(280, innerWidth - 16)) + 'px'; };
-  new ResizeObserver(place).observe(m); m.addEventListener('click', () => setTimeout(place, 60));
+  const m = $('#mode');
+  function place() {
+    const r = m.getBoundingClientRect();
+    const left = Math.round(r.right + (innerWidth <= 700 ? 6 : 8));
+    box.style.left = left + 'px';
+    box.style.top = Math.round(r.top + (r.height - srb.offsetHeight) / 2) + 'px';
+    srb.style.maxWidth = Math.min(220, innerWidth - left - 8) + 'px';
+    const panelWidth = Math.min(280, innerWidth - 16);
+    $('#srp').style.left = Math.min(0, innerWidth - 8 - left - panelWidth) + 'px';
+  }
+  new ResizeObserver(place).observe(m);
   // a tab switch that resets the view keeps the chosen town in view instead
   let tabbing = false; m.addEventListener('click', () => { tabbing = true; setTimeout(() => tabbing = false, 0); }, true);
   addEventListener('click', e => { if (tabbing && city && e.target.id === 'seal') { e.stopPropagation(); flyTo(city); } }, true); addEventListener('resize', place); setTimeout(place, 500); label(); place();

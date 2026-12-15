@@ -76,7 +76,7 @@ async function build() {
   const eraAt = y0 => { let e = null; for (const l of BASE) if (l.y <= y0) e = l; return e; };
   // painted tiles are kept per era (computers: up to ~150 MB), so moving the dial back to an era already drawn only re-sends the
   // picture; the loading screen draws every era for the opening view this way
-  const memo = new Map(), MEMO = phone ? 0 : 600;
+  const memo = new Map(), MEMO = phone ? 200 : 600;
   const tex0 = (out) => { const side=Math.sqrt(out.length/4); const tex = new THREE.DataTexture(out, side, side, THREE.RGBAFormat); tex.colorSpace = THREE.SRGBColorSpace; tex.magFilter = THREE.LinearFilter;
     tex.minFilter = THREE.LinearMipmapLinearFilter; tex.generateMipmaps = true; tex.anisotropy = 8; tex.needsUpdate = true; return tex; };
   // Early terrain is an absolute elevation lattice. Every zoom level samples
@@ -137,11 +137,11 @@ async function build() {
     return { height: h, normal };
   }
 
+  // Only the affected tiles need separate copies for the levee changes.
+  const memoKey = (key, z, x, y, y0) => { const stage = franksStage(y0); return key + '|' + state(y0, stage && intersectsFranks(frame(z, x, y)) ? stage : null); };
   const paint = async (key, z, x, y) => {
     const y0 = paintYear; if (y0 >= 2024) return null; // NAIP 2024: today's tile as it is
-    // Only the affected tiles need separate copies for the levee changes.
-    const stage = franksStage(y0);
-    const mk = key + '|' + state(y0, stage && intersectsFranks(frame(z, x, y)) ? stage : null);
+    const mk = memoKey(key, z, x, y, y0);
     const hit = memo.get(mk);
     const terrain = y0 < FIRSTMAP && cat.relief ? earlyRelief(z, x, y) : null;
     // Keep the large relief arrays out of the era cache. A cached colour tile
@@ -300,6 +300,24 @@ async function build() {
       rq = false;
       if (state(Y) !== shown) kick();
     }, w); } };
+  // Every era is drawn ahead for whatever is on screen (Kevin 2026-12-14: "they still need to load in before the moment that they
+  // need to be rendered"). The intro draws them all for the opening view (ccHistReady); after that, whenever the camera has been
+  // still for a moment and the view is built, the other eras' pictures for the tiles in view are painted into the memo, nearest
+  // ticks first, one tile at a time, so a click on the dial finds them ready. Any camera move, year change or new work stops it.
+  { let ck = '', ct = 0;
+    const camNow = () => { const p = window.cc.camera.position, t = window.cc.controls.target, q = Math.max(1, Math.abs(p.y - t.y) * .01); /* still = moved under 1% of the viewing height (the camera always drifts a hair) */ return [p.x, p.y, p.z, t.x, t.z].map(v => Math.round(v / q)).join(); };
+    const idle = () => want && camNow() === ck && !set.busy();
+    (async () => { for (;;) { await new Promise(r => setTimeout(r, 250));
+      try { if (!MEMO || !want) continue; const c = camNow(); if (c !== ck) { ck = c; ct = performance.now(); continue; }
+        if (performance.now() - ct < 400 || set.busy()) continue;
+        const ys = set.stops(), cur = state(Y); let i0 = 0; ys.forEach((y, i) => { if (y <= Y) i0 = i; });
+        const order = ys.map((y, i) => [Math.abs(i - i0), y]).sort((a, b) => a[0] - b[0]).map(q => q[1]).filter(y => state(y) !== cur);
+        const keys = set.viewKeys().slice(0, Math.max(1, Math.floor(MEMO / (order.length + 1))));
+        run: for (const y of order) { for (const k of keys) { const [z, x, yy] = k.split('/').map(Number), mk = memoKey(k, z, x, yy, y); if (memo.has(mk)) continue;
+          const r = await paint1(k, z, x, yy, y);
+          if (r && r.out.length === 256 * 256 * 4) { memo.set(mk, { out: r.out, dz: r.dz }); while (memo.size > MEMO) memo.delete(memo.keys().next().value); }
+          await new Promise(r => setTimeout(r, 0)); if (!idle() || state(Y) !== cur) break run; } }
+      } catch (e) { } } })(); }
   addEventListener('cclayers', () => { if (state(Y) !== shown) kick(); }); // the Towns switch turns the tribe borders on and off, the Ranchos switch the grants; other layer switches (and news.js announcing its layers) leave the ground as it is
   // the History rewind (weather.js) has no tribe borders while it runs; at its end they fade in with the tribe names
   addEventListener('ccrwtribes', e => { if (state(Y) !== shown) kick(e.detail || 0); });

@@ -649,7 +649,7 @@ function updatePins(rebuild) {
 drawTrack(); $('#head').style.display = 'none'; addEventListener('resize', drawTrack);
 // redraw the dots whenever the track's width changes (a tab button or the topic picker joining the bar), so none run off the bar
 { let tw0 = track.clientWidth; new ResizeObserver(() => { const tw = track.clientWidth; if (tw && tw !== tw0) { tw0 = tw; drawTrack(); if (sel && $('#head').style.display !== 'none') setHead(sel); } }).observe(track); }
-import('./hist_ground.js'); // History tab: historic creeks and marshes painted into the terrain, not an overlay
+import('./hist_ground.js?v=2'); // History tab: historic creeks and marshes painted into the terrain, not an overlay
 
 // Seal reset button: top left; closes the card, eases the camera back to the overview and resumes the slow spin.
 // Quiet (75%) while the map turns on its own, brighter with a "Reset view" tip once the visitor has moved the map or opened a card.

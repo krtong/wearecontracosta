@@ -1,3 +1,4 @@
+import { createHistoricWater, waterPixel, historyURL } from './hist_water.js?v=1';
 import { franksStage, intersectsFranks, paintFranks, tractYears } from './hist_franks.js';
 // The catalog supplies dated county maps. Earlier years use the reconstructed
 // ground with land grants and language areas selected by the History dial.
@@ -9,7 +10,8 @@ async function build() {
   const bmp = async u => createImageBitmap(await (await fetch(u)).blob(), { colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
   const px = im => { const cv = document.createElement('canvas'); cv.width = im.width; cv.height = im.height;
     const x = cv.getContext('2d', { willReadFrequently: true }); x.drawImage(im, 0, 0); return x.getImageData(0, 0, cv.width, cv.height).data; };
-  const [cat, meta, dzIm, cdIm] = await Promise.all([cc.historyCatalog(), cc.meta, bmp('hist_dz.png'), bmp('map1900_2k.png')]);
+  const [cat, meta, dzIm, cdIm, waterData] = await Promise.all([cc.historyCatalog(), cc.meta, bmp('hist_dz.png'), bmp('map1900_2k.png'), cc.loadJSON('hist_water.json').catch(() => null)]);
+  const historicWater = waterData ? createHistoricWater(waterData, cat) : null;
   // height change to the pre-colonial ground (60 m cells, whole metres + 100) and where the 1900 sheets map anything (2048-wide codes)
   const dzW = dzIm.width, dzH = dzIm.height, dzP = px(dzIm), DZ = new Int8Array(dzW * dzH); for (let i = 0; i < DZ.length; i++) DZ[i] = dzP[i * 4] - 100;
   const cdW = cdIm.width, cdH = cdIm.height, cdP = px(cdIm), CD = new Uint8Array(cdW * cdH); for (let i = 0; i < CD.length; i++) { const v = cdP[i * 4]; CD[i] = v > 0 && v < 255 ? 1 : 0; }
@@ -33,7 +35,7 @@ async function build() {
     const n = N(z), key = `a_${z}_${Math.floor(x/n)}_${Math.floor(y/n)}_${li}`;
     const id = resolveAtlas(key);
     if (!AT.has(id)) return null;
-    let p = atlases.get(id); if (p) atlases.delete(id); else p = fetch('hist/' + id + '.webp' + (cat.v ? '?v=' + cat.v : '')).then(r => r.ok ? r.blob() : null)
+    let p = atlases.get(id); if (p) atlases.delete(id); else p = fetch(historyURL('hist/' + id + '.webp', cat)).then(r => r.ok ? r.blob() : null)
       .then(b => b && createImageBitmap(b, { premultiplyAlpha: 'none', colorSpaceConversion: 'none' })).catch(() => null);
     atlases.set(id, p); while (atlases.size > KEEP) { const [k, q] = atlases.entries().next().value; atlases.delete(k); q.then(im => im && im.close && setTimeout(() => im.close(), 4000)); }
     return p.then(im => im && { im, sx: (x % n) * 256, sy: (y % n) * 256 }); };
@@ -86,7 +88,7 @@ async function build() {
   function readSheet(id) {
     let job = reliefSheets.get(id);
     if (job) reliefSheets.delete(id);
-    else job = bmp('hist/relief_' + id + '.webp?v=' + cat.v).then(im => {
+    else job = bmp(historyURL('hist/relief_' + id + '.webp', cat)).then(im => {
       try {
         const { width, height } = im;
         const size = cat.relief.samples + 3;
@@ -186,11 +188,11 @@ async function build() {
       if (!id) return null;
       let bmp;
       try {
-        const response = await fetch('hist/'+id+'.webp?v='+cat.v);
+        const response = await fetch(historyURL('hist/'+id+'.webp',cat));
         if (!response.ok) throw Error('Photo unavailable');
         // These photo tiles already cover the whole square, including water
         // codes. Without overlays, skip canvas readback and pixel loops.
-        const direct = !tribeMask(7,x,y,year) && !ranchoTint(7,x,y,year);
+        const direct = !tribeMask(7,x,y,year) && !ranchoTint(7,x,y,year) && !historicWater?.covers(frame(7,x,y));
         bmp = await createImageBitmap(await response.blob(), {
           premultiplyAlpha:'none', colorSpaceConversion:'none', imageOrientation:direct?'flipY':'none'
         });
@@ -235,6 +237,8 @@ async function build() {
     // there the pre-colonial bay water shows
     const side = photo ? Math.sqrt(photo.length/4) : 256;
     const shift = Math.log2(side/256);
+    const wm = y0 < FIRSTMAP ? historicWater?.mask(frame(z,x,y),side) : null;
+    const np = !photo && y0 < FIRSTMAP && historicWater ? await historicWater.patch(frame(z,x,y),side).catch(() => null) : null;
     const out = new Uint8Array(side * side * 4), lm = tribeMask(z, x, y, y0), rt = E ? null : ranchoTint(z, x, y, y0), sheet = era && era.kind === 'era' && era.y < 1950;
     for (let r=0; r<side; r++) {
       if (photo && r && !(r % 128)) await new Promise(resolve => setTimeout(resolve,0));
@@ -244,6 +248,11 @@ async function build() {
         const source=photo||P, index=photo ? (r*side+c)*4 : k;
         let R=0,G=0,B=0,A=0;
         if(source){R=source[index]; G=source[index+1]; B=source[index+2]; A=source[index+3];}
+        if (np && A >= 250 && np[(r*side+c)*4+3]) {
+          const i = (r*side+c)*4, amount = np[i+3] / 255;
+          R += (np[i] - R) * amount; G += (np[i+1] - G) * amount; B += (np[i+2] - B) * amount;
+        }
+        if (wm && A >= 192 && wm[(r*side+c)*4+3]) [R,G,B,A] = waterPixel(R,G,B,A,wm,(r*side+c)*4);
         if (U) { const a = U[k + 3] / 255; R = R * (1 - a) + U[k] * a; G = G * (1 - a) + U[k + 1] * a; B = B * (1 - a) + U[k + 2] * a; A = A * (1 - a) + 255 * a; }
         if (E) { let a = E[k + 3] / 255; if (sheet && P) a *= Math.min(1, Math.max(0, (P[k + 3] - 150) / 41));
           R = R * (1 - a) + E[k] * a; G = G * (1 - a) + E[k + 1] * a; B = B * (1 - a) + E[k + 2] * a; A = A * (1 - a) + 255 * a; }

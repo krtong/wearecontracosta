@@ -112,7 +112,6 @@ export async function setupTiles({ THREE, model, camera, renderer, maskT, shadeT
     // skirts: a short wall hanging from each edge hides cracks against neighbours at other levels
     const edge = []; for (let i = 0; i < NV; i++) edge.push(i); for (let j = 0; j < NV; j++) edge.push(j * NV + NV - 1);
     for (let i = NV - 1; i >= 0; i--) edge.push((NV - 1) * NV + i); for (let j = NV - 1; j >= 0; j--) edge.push(j * NV);
-    const mx = x0 + S / 2, mz = z0 + S / 2;
     edge.forEach((k, e) => { const v = N + e; P[v * 3] = P[k * 3]; P[v * 3 + 1] = P[k * 3 + 1] - sk; P[v * 3 + 2] = P[k * 3 + 2]; /* straight down, so it fills any crack against a neighbour at another level */ U[v * 2] = U[k * 2]; U[v * 2 + 1] = U[k * 2 + 1]; Nn.set(Nn.subarray(k * 3, k * 3 + 3), v * 3); });
     const I = new Uint32Array((NV - 1) * (NV - 1) * 6 + nE * 6); let t = 0;
     for (let j = 0; j < NV - 1; j++) for (let i = 0; i < NV - 1; i++) { const a = j * NV + i, b = a + 1, d = a + NV, f = d + 1; I[t++] = a; I[t++] = d; I[t++] = b; I[t++] = b; I[t++] = d; I[t++] = f; } // same winding as the 20 m surface: up normals face front
@@ -199,7 +198,7 @@ export async function setupTiles({ THREE, model, camera, renderer, maskT, shadeT
     }).finally(() => { decoding = false; });
   }
 
-  const frustum = new THREE.Frustum(), pm = new THREE.Matrix4(), bb = new THREE.Box3(), v3 = new THREE.Vector3();
+  const frustum = new THREE.Frustum(), pm = new THREE.Matrix4(), bb = new THREE.Box3();
   // The shader lowers the vertices. Include the most distant corner in
   // both the tile traversal and Three.js's own visibility check.
   function maxDrop(x0, z0, S) {

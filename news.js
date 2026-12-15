@@ -6,6 +6,10 @@ const ui = document.createElement('div'); ui.innerHTML = '<div id="pins"></div>\
 
 const $ = s => document.querySelector(s);
 const data = await window.cc.loadJSON('news.json');
+for (const item of data.items) {
+  if (item.shapes) item.shapes = item.shapes.map(shape => typeof shape === 'number' ? structuredClone(data.sharedShapes[shape]) : shape);
+}
+delete data.sharedShapes;
 // Layers menu: labels, town boundaries and the story overlays can each be turned off; saved in this browser
 window.ccLayers = Object.assign({ towns: true, rail: false, creeks: false, freeways: false, dots: true, areas: true, sites: true, tribes: true, ranchos: true, oldmaps: true }, (() => { try { const o = JSON.parse(localStorage.getItem('cc-layers2') || '{}'); return o; } catch (e) { return {}; } })());
 window.ccLabels = window.ccLayers.towns; // town names go with town boundaries
@@ -75,7 +79,7 @@ addEventListener('histeras', () => drawTrack());
 // quiet era title top left in History: the era of the latest event at or before the dial, from the events' own era names
 const ERAS = (() => { const m = new Map(); for (const d of data.items) if (d.kind === 'history' && d.era && !m.has(d.era)) m.set(d.era, +d.y); for (const d of data.items) if (d.kind === 'history' && d.era && +d.y < m.get(d.era)) m.set(d.era, +d.y); return [...m].sort((a, b) => a[1] - b[1]); })();
 function eraTitle(y) { const el = document.getElementById('era'); if (!el) return; if (mode !== 'hist' || y == null) { el.style.display = 'none'; return; }
-  let e = ERAS[0]; for (const q of ERAS) if (q[1] <= y) e = q; const i = ERAS.indexOf(e), nx = ERAS[i + 1];
+  let e = ERAS[0]; for (const q of ERAS) if (q[1] <= y) e = q;
   const [t, sub] = e[0].split(/\s*[(:]\s*/); const E = s => String(s).replace(/[&<>"]/g, c => '&#' + c.charCodeAt(0) + ';'); el.innerHTML = `<b>${E(t)}</b><span>${y < 1769 ? (y < -200000 ? agoTxt(y) : y < -9700 ? 'before 9700 BCE' : 'before 1769') : Math.round(y)}${sub ? ' · ' + E(sub.replace(/\)$/, '')) : ''}</span>`; el.style.display = ''; }
 function setNow(y) { const nw = $('#now'); nw.style.display = mode === 'now' || mode === 'hist' ? '' : 'none'; nw.style.left = pos(y) * 100 + '%';
   if (mode === 'hist') { histYear(y); nw.firstChild.textContent = y < -200000 ? 'Deep time' : y < -9700 ? 'Ice Age' : y < 1769 ? 'Native homelands' : String(Math.round(y)); eraTitle(y); }
@@ -85,7 +89,6 @@ let dotEls = new Map();
 function clearSel() { sel = null; $('#card').classList.remove('show'); regionTerrain(false); $('#head').style.display = 'none'; for (const e of dotEls.values()) e.classList.remove('on'); }
 function setHead(d) { $('#head').style.display = ''; for (const [k, e] of dotEls) e.classList.toggle('on', k === d); const x = pos(d.y) * 100; $('#head').style.left = x + '%'; $('#yr').textContent = d.kind === 'issue' ? MON[+d.date.slice(5, 7) - 1] + ' ' + +d.date.slice(8, 10) + ', ' + d.date.slice(0, 4) : fmtY(d.y);
   const tw = track.clientWidth, px = pos(d.y) * tw, hw = $('#yr').offsetWidth / 2; $('#yr').style.transform = `translateX(calc(-50% + ${Math.min(0, tw - px - hw) + Math.max(0, hw - px)}px))`; } // date label kept on the track
-const nearest = fx => list.reduce((b, d) => Math.abs(pos(d.y) - fx) < Math.abs(pos(b.y) - fx) ? d : b, list[0]);
 let dragging = false;
 let picked = null; // scrubbing only selects a story when the pointer is on or next to its dot (an empty stretch of the track selects nothing)
 const pick = e => { const r = track.getBoundingClientRect(), fx = (e.clientX - r.left) / r.width;
@@ -166,7 +169,6 @@ function placeOf(d) {
   const pick = k => (sh.find(s => k.includes(s.kind) && s.label) || {}).label;
   return pick(['site', 'fire', 'road', 'water', 'toll']) || pick(['area', 'city']) || pick(['venue']) || (d.where === 'county' || sh.some(s => s.kind === 'county') ? 'Contra Costa County' : d.kind === 'history' ? 'Approximate area' : 'On the map');
 }
-const WHERE = { site: 'Location: the site', town: 'Location: town (approximate)', area: 'Location: general area', county: 'Countywide', venue: 'Location: where it was decided' };
 function select(d) { dispatchEvent(new Event('ccselect'));
   if (!d) return; sel = d; if (d.kind === 'landmark') { $('#head').style.display = 'none'; for (const e of dotEls.values()) e.classList.remove('on'); } else setHead(d); if (mode === 'hist' && d.kind === 'history') setNow(d.y);
   const isI = d.kind === 'issue', S = d.src || {}, sents = ((d.text || '').match(/(?:[^.!?]|[.!?](?=[^\s.!?]))+(?:[.!?]+(?=\s|$)|$)/g) || []).reduce((o, t) => { if (o.length && (/\b(Mt|Mr|Mrs|Ms|Lt|Sgt|Gov|Sen|Rep|Ft|Supv|Props?|No|Nos|St|Ave|Blvd|Rd|Dr|Inc|Co|Corp|Jr|Sr|U\.S|a\.m|p\.m)\.$/i.test(o[o.length - 1].trim()) || /^\s*[0-9a-z]/.test(t))) o[o.length - 1] += t; else o.push(t); return o; }, []), lead = sents.slice(0, 2).join(' ').trim(), rest = sents.slice(2).join(' ').trim();
@@ -300,7 +302,7 @@ function framing(d) {
 function fly(d) {
   if (!cc) return; const { camera, controls, THREE } = cc;
   const { P, T: F, fitted } = framing(d), t1 = F.clone(), p1 = P.clone();
-  if (!fitted && innerWidth < 700 && $('#card').classList.contains('show')) { const off = p1.clone().sub(t1).setY(0).multiplyScalar(-.0), dist = p1.distanceTo(t1); // phones: keep the spot above the card
+  if (!fitted && innerWidth < 700 && $('#card').classList.contains('show')) { const dist = p1.distanceTo(t1); // phones: keep the spot above the card
     const hz = p1.clone().sub(t1).setY(0).normalize(); t1.addScaledVector(hz, dist * .05); p1.addScaledVector(hz, dist * .05); }
   if (!fitted && innerWidth >= 700 && $('#card').classList.contains('show')) { // desktop: centre the spot in the space left of the card
     const dist = p1.distanceTo(t1), mpp = 2 * dist * Math.tan(camera.fov * Math.PI / 360) / innerHeight, shift = ($('#card').offsetWidth + 12) / 2 * mpp;
@@ -360,10 +362,12 @@ async function regionTerrain(show) {
   if (!show) { if (regionMesh) regionMesh.visible = false; return; }
   if (regionMesh) { regionShow(); return; }
   if (regionLoading) return; regionLoading = true;
-  const RT = await (await fetch('region_tin.json')).json(), { THREE } = cc, V = RT.v, T = RT.t;
+  const response = await fetch('region_tin.json.gz');
+  if (!response.ok) { regionLoading = false; throw Error('Regional terrain returned ' + response.status); }
+  const RT = await new Response(response.body.pipeThrough(new DecompressionStream('gzip'))).json(), { THREE } = cc, V = RT.v, T = RT.t;
   const P = i => [RT.x0 + V[i * 3] * RT.step, V[i * 3 + 2] / 10, RT.z0 + V[i * 3 + 1] * RT.step];
   const sun = new THREE.Vector3(-Math.sin(240 * Math.PI / 180), Math.tan(28 * Math.PI / 180), -Math.cos(240 * Math.PI / 180)).normalize(); // az 240 = from the south-west (+z is south)
-  const NM = RT.names || ['Alameda'], CI = [], CN = RT.cn || [T.length / 3]; CN.forEach((n, k) => { for (let i = 0; i < n; i++) CI.push(k); }); const _u = 0, per = NM.map(() => ({ pos: [], col: [], edges: [] })), seen = new Set(); // one group per county, so a story shows only its counties
+  const NM = RT.names || ['Alameda'], CI = [], CN = RT.cn || [T.length / 3]; CN.forEach((n, k) => { for (let i = 0; i < n; i++) CI.push(k); }); const per = NM.map(() => ({ pos: [], col: [], edges: [] })), seen = new Set(); // one group per county, so a story shows only its counties
   const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3(), n = new THREE.Vector3();
   for (let t = 0; t < T.length; t += 3) {
     const p = [P(T[t]), P(T[t + 1]), P(T[t + 2])]; a.set(...p[0]); b.set(...p[1]); c.set(...p[2]);
@@ -398,7 +402,6 @@ function strokeParts(parts, camera, v, w, h) {
     for (const [x, y, z] of part) { v.set(x, y, z).project(camera); if (v.z > 1 || v.z < -1) { pen = false; continue; }
       const sx = (v.x + 1) / 2 * w, sy = (1 - v.y) / 2 * h; pen ? g2.lineTo(sx, sy) : g2.moveTo(sx, sy); pen = true; } }
 }
-const AG_NAME = { bart: 'BART', actransit: 'AC Transit', cccta: 'County Connection', tridelta: 'Tri Delta Transit', westcat: 'WestCAT', sfbayferry: 'SF Bay Ferry', capcorridor: 'Capitol Corridor', sanjoaquins: 'Gold Runner', amtrak: 'Amtrak', muni: 'Muni', caltrain: 'Caltrain', samtrans: 'SamTrans', vta: 'VTA' };
 const AG_COL = { bart: '#33a1d6', capcorridor: '#c7d8e8', muni: '#d9363e', caltrain: '#e31837', samtrans: '#e0502a', vta: '#2a9fd8' }; for (const r of [...(LAY.routes || []), ...(LAY.routes_out || [])]) if (!AG_COL[r.agency] && r.color && r.color !== '000000') AG_COL[r.agency] = '#' + r.color;
 for (const r of [...(LAY.routes || []), ...(LAY.routes_out || [])]) if (!r.color || r.color === '000000' || r.color === 'FFFFFF') r.color = (AG_COL[r.agency] || '#7fd1ff').slice(1);
 const RAIL_AG = new Set(['bart', 'capcorridor', 'sanjoaquins', 'amtrak']);
@@ -406,7 +409,6 @@ const OV_LAYER = { rail: 'rail', bus: 'rail', ferry: 'rail', out: 'rail', creeks
 // a story's own overlays, plus whatever the Layers menu has switched on (shown all the time, story or not)
 const ovHas = (d, k) => (!!d && (d.overlays || []).includes(k)) || (k !== 'out' && k !== 'ferry' && !!window.ccLayers[OV_LAYER[k]]);
 const agKind = a => RAIL_AG.has(a) ? 'rail' : a === 'sfbayferry' ? 'ferry' : 'bus';
-function routesFor(d) { return [...(LAY.routes || []).filter(r => ovHas(d, agKind(r.agency))), ...(ovHas(d, 'out') ? LAY.routes_out || [] : [])]; }
 // story overlays: picked per story by the builder from its topic and words: freeways, rail, bus, ferry, creeks, shore, out
 function drawTransit(camera, v, w, h) {
   const d = $('#card').classList.contains('show') ? sel : null; if (d && (d.overlays || []).length) { g2.fillStyle = 'rgba(8,10,14,.45)'; g2.fillRect(0, 0, w, h); } // dim only for a story's own overlays
@@ -545,7 +547,7 @@ function drawRegions(cam, v, w, h) {
     g2.globalAlpha = r.al; g2.strokeText(t, x, y + dy); g2.fillText(t, x, y + dy); } g2.globalAlpha = 1;
 }
 // Native local tribes and language areas at the time of Spanish entry, shown on the History map from 5000 BCE to 1811
-let tribe3 = null; window.ccTribeLines = LAY.tribes ? LAY.tribes.lines : null; dispatchEvent(new Event("cclayers"));
+window.ccTribeLines = LAY.tribes ? LAY.tribes.lines : null; dispatchEvent(new Event("cclayers"));
 function drawTribes(cam, v, w, h) {
   const T = LAY.tribes; // the borders themselves are painted into the History ground (hist_ground.js tribeMask), so they lie on the terrain
   g2.font = 'italic 600 ' + (PHONE ? 11 : 14) + 'px system-ui, -apple-system, Segoe UI, sans-serif'; g2.textAlign = 'center'; g2.lineWidth = LW * 3; g2.strokeStyle = 'rgba(0,0,0,.7)'; g2.fillStyle = '#f3ead6';
@@ -662,12 +664,10 @@ import('./hist_ground.js'); // History tab: historic creeks and marshes painted 
   const b = document.createElement('button'); b.id = 'seal'; b.setAttribute('aria-label', 'Reset view'); b.innerHTML = '<span class="t">Reset view</span>'; document.body.append(b);
   // the opening view's angle (PR 11: camera (9680, 53300, 78500) looking at (3000, -2500, 2000), about 36° down)
   const TILT = Math.acos(55800 / Math.hypot(6680, 55800, 76500));
-  let tilt0 = null, anim = 0, pts = null;
+  let anim = 0, pts = null;
   const cc = () => window.cc && window.cc.controls && window.cc.camera && window.cc.model ? window.cc : null;
   const moved = () => b.classList.add('moved');
-  // the page's opening tilt, read once the scene exists (before any drag), is the overview angle the seal returns to
-  const watch = () => { const c = cc(); if (!c) return requestAnimationFrame(watch); const { camera: cam, controls: ct } = c;
-    const o = cam.position.clone().sub(ct.target); tilt0 = Math.acos(Math.max(-1, Math.min(1, o.y / o.length())));
+  const watch = () => { const c = cc(); if (!c) return requestAnimationFrame(watch); const { controls: ct } = c;
     c.renderer.domElement.addEventListener('pointerdown', () => { if (!anim) { ct.autoRotate = false; moved(); } }); };
   requestAnimationFrame(watch);
   addEventListener('ccselect', moved);

@@ -269,4 +269,4 @@ const tab = { id: 'calendar', label: 'Calendar',
 addEventListener('click', e => { if (active && e.target.closest && e.target.closest('#mode button[data-tab="calendar"]')) openMenu(); });
 if (window.ccTabs) window.ccTabs.add(tab); else addEventListener('cctabs-ready', () => window.ccTabs.add(tab), { once: true });
 addEventListener('resize', () => { drawTrack(); lastKey = ''; });
-import('./bounds.js?v=2');
+import('./bounds.js?v=3');

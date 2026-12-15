@@ -554,7 +554,7 @@ function drawTribes(cam, v, w, h) {
   const GC = { miwok: '#f3d98a', ohlone: '#9fd6ff', karkin: '#b8f0c0', yokuts: '#f5b3a0' }; // one colour per language group, so each tribe's side of the line is clear
   for (const n of T.names) { g2.fillStyle = GC[n.group] || '#f3ead6'; v.set(n.xz[0], ground(n.xz[0], n.xz[1]) + 30, n.xz[1]).project(cam); if (v.z > 1 || v.z < -1) continue;
     const x = (v.x + 1) / 2 * w, y = (1 - v.y) / 2 * h; if (x < 0 || x > w || y < 0 || y > h) continue;
-    const LI = window.ccLabelIn, nm = n.name; // the name's dark outline rises from a thin line first, then the name fades in
+    const LI = window.ccLabelIn, nm = n.name; // outline and letters fade in together
     const ol = () => g2.strokeText(nm, x, y), wd = () => g2.fillText(nm, x, y);
     if (n.lang) { g2.save(); g2.font = '700 ' + (PHONE ? 12 : 17) + 'px system-ui, -apple-system, Segoe UI, sans-serif'; g2.letterSpacing = '4px';
       if (LI) LI.show('tribes', g2, nm, x, y, g2.measureText(nm).width, PHONE ? 12 : 17, ol, wd, .75); else { g2.globalAlpha = .75; ol(); wd(); } g2.restore(); continue; } // language area (Bay Miwok, Karkin)

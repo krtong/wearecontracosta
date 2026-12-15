@@ -1,22 +1,17 @@
 import { ground } from './terrain.js';
 // City limits and census-designated places follow the History dial.
 // Before the first survey, incorporated cities show only a name.
-// Map names appearing: the name's own dark outline (the darker area around the letters) shows first. It starts as a
-// thin full-width horizontal line through the middle of the name that fades in, then opens up and down into the outline, fading in; once it is all there the word fades in.
-// Used for the town names here and the tribe names in news.js (drawTribes). Only a clip and one thin line per name, so light on phones.
+// Town and tribe labels fade their outlines and letters in together.
 window.ccLabelIn = window.ccLabelIn || (() => {
   const G = {}, grp = n => G[n] || (G[n] = { m: new Map(), seen: new Set(), busy: false, hold: 0, now: 0 });
-  const ease = t => t <= 0 ? 0 : t >= 1 ? 1 : t * t * (3 - 2 * t), LINE = 300, RISE = 420, GAP = 60, FADE = 380;
+  const ease = t => t <= 0 ? 0 : t >= 1 ? 1 : t * t * (3 - 2 * t), FADE = 380;
   return {
     begin(n) { const g = grp(n); g.seen.clear(); g.busy = false; g.now = performance.now(); },
     // one name: centre cx, baseline y, width bw, font size fs; outline() draws the dark outline, word() the letters; a = the name's own opacity
     show(n, c, key, cx, y, bw, fs, outline, word, a = 1) { const g = grp(n); g.seen.add(key); let t0 = g.m.get(key); if (t0 === undefined) { t0 = Math.max(g.now, g.hold); g.m.set(key, t0); }
-      const t = g.now - t0; if (t < LINE + RISE + GAP + FADE) g.busy = true; if (t < 0) return;
-      const u = ease(t / LINE), k = ease((t - LINE) / RISE), f = ease((t - LINE - RISE - GAP) / FADE), x0 = cx - bw / 2 - 3, ym = y - fs * .36, hh = (fs * 1.32 + 4) / 2 * k;
-      c.save(); c.globalAlpha = a;
-      if (k >= 1) outline(); else { if (k > 0) { c.save(); c.globalAlpha = a * k; c.beginPath(); c.rect(x0 - 4, ym - hh, bw + 14, 2 * hh); c.clip(); outline(); c.restore(); } // opens up and down from the middle, fading in
-        c.globalAlpha = a * u * (1 - k) * .65; c.fillStyle = '#000'; c.fillRect(x0, ym - .7, bw + 6, 1.4); } // the line through the middle of the name, fading in, then giving way to the outline
-      if (f > 0) { c.globalAlpha = a * f; word(); }
+      const t = g.now - t0; if (t < FADE) g.busy = true; if (t < 0) return;
+      c.save(); c.globalAlpha = a * ease(t / FADE);
+      outline(); word();
       c.restore(); },
     end(n) { const g = grp(n); for (const k of g.m.keys()) if (!g.seen.has(k)) g.m.delete(k); return g.busy; },
     reset(n, delay = 0) { const g = grp(n); g.m.clear(); g.hold = performance.now() + delay; } // every name appears afresh, not before the delay

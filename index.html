@@ -92,7 +92,6 @@ mvPosition.xyz -= mat3( viewMatrix )[ 1 ] * ( dot( ccXZ, ccXZ ) * ${CC_KS} );
 #endif`);
 // detail follows the view on every device: a light overview surface (60 m mesh, 4096 px pictures) is always there,
 // and zoom tiles (tiles.js) add sharper ground and pictures only where the camera is close enough for a screen to show them
-const Q = new URLSearchParams(location.search);
 const P = 'lite/';
 const TIER = window.ccTier || 'full', LIGHT = TIER === 'light';
 // phones and weaker devices: much less memory, or iOS Safari kills the page
@@ -187,7 +186,8 @@ function loadJSON(path) {
   return sharedData.get(path);
 }
 const historyCatalog = () => loadJSON('hist/catalog.json');
-const WARM = ['news.json', 'categories.json', 'bridge3d.json', 'bridges3d.json', 'news.js', 'calendar.js', 'bounds.js', 'hist_ground.js', 'hist_franks.js', 'terrain.js', 'region_tin.json', 'calendar.json', 'culture.json', 'culture.js', 'bounds/towns.json', 'bounds/places.json', 'weather.js',
+const NEWS_MODULE = 'news.js?v=2';
+const WARM = ['news.json', 'categories.json', 'bridge3d.json', 'bridges3d.json', 'news.js', 'calendar.js', 'bounds.js', 'hist_ground.js', 'hist_franks.js', 'terrain.js', 'region_tin.json.gz', 'calendar.json', 'culture.json', 'culture.js', 'bounds/towns.json', 'bounds/places.json', 'weather.js',
   ...Object.keys(SIZES).filter(k => /^hist\/a_[0-4]_/.test(k)), ...Object.keys(SIZES).filter(k => /^tpk_naip\/[hp]_3_\d+_\d+_[45]\.webp$/.test(k))]; /* and today's photo map at the two next sharper levels and every History era down to level 4 */ // History's map atlases for the opening view are fetched by hist_ground.js (ccHistReady) behind the coin
 // the plan: everything the loading screen fetches, listed at the start so the bar's total is known from the first byte
 for (const k of [P + 'meta.json', P + 'ringz.json', PHONE ? P + 'mask.png' : 'mask.png', 'zone.png', 'strat.png', 'lut.json', P + 's120.png', PHONE ? P + 'water.png' : 'water.png', P + 'wc120.png']) want(k, 'files');
@@ -208,10 +208,10 @@ const warm = (async () => { await mapIn; const q = WARM.slice(); await Promise.a
       // Module preload and import share the browser's module map.
       const link = document.createElement('link');
       link.rel = 'modulepreload';
-      link.href = u;
+      link.href = u === 'news.js' ? NEWS_MODULE : u;
       link.onload = link.onerror = () => fin(want(u));
       document.head.append(link);
-    } else if (u.endsWith('.json') && u !== 'region_tin.json') {
+    } else if (u.endsWith('.json')) {
       await loadJSON(u);
     } else {
       // Retain large, rarely used datasets only in the browser cache.
@@ -241,7 +241,7 @@ const deep = (async () => { await warm; if (!window.caches) { for (const k of DE
       if (navigator.serviceWorker && navigator.serviceWorker.controller) await r.arrayBuffer(); else await c.put(w, r); } catch (e) { fin(want(k)); } } })); })().catch(() => { for (const k of DEEP) fin(want(k)); }); /* sw.js stores what passes through it; if the device's storage can't be opened, the intro goes on without */
 const [maskF, wallF] = await Promise.all([flip(maskIm), flip(wallIm)]);
 
-const { cols, rows, grid: G, zmax, zmin } = meta;
+const { zmax, zmin } = meta;
 const W = meta.x1 - meta.x0, H = meta.y1 - meta.y0, cx = W / 2, cy = H / 2;
 
 // grid mesh over the cells a mask keeps, with only the vertices those cells use (keeps memory down at 20 m)
@@ -270,14 +270,6 @@ const pic = { tex: { value: null }, use: { value: 0 }, tex2: map2U, mix: mixU };
 // the Weather tab's light (weather.js): shared by every tile set, the rock walls and the base; off (0) on the other tabs
 const wx = { on: { value: 0 }, lit: { value: null }, cloud: { value: null }, night: { value: null }, streets: { value: null }, sbox: { value: new THREE.Vector4(0, 0, 1, 1) }, nk: { value: 0 }, rwOn: { value: 0 }, rwR: { value: 0 }, rwC: { value: Array.from({ length: 32 }, () => new THREE.Vector3()) }, box: { value: new THREE.Vector4(0, 0, 1, 1) }, dir: { value: new THREE.Vector3(0, 1, 0) }, h: { value: 0 }, k: { value: 0 } };
 
-// height on the mesh's own triangles (so the wall meets the surface exactly)
-const hAtA = (A, e, n, cols, rows, G) => {
-  const c = e / G, r = (H - n) / G;
-  const c0 = Math.min(cols - 2, Math.max(0, Math.floor(c))), r0 = Math.min(rows - 2, Math.max(0, Math.floor(r)));
-  const u = c - c0, v = r - r0, a = r0 * cols + c0;
-  const ha = A[a], hb = A[a + 1], hc = A[a + cols], hd = A[a + cols + 1];
-  return u + v <= 1 ? ha + (hb - ha) * u + (hc - ha) * v : hd + (hc - hd) * (1 - u) + (hb - hd) * (1 - v);
-};
 
 // side walls along the county line
 const ring = meta.ring, n = ring.length, R = wallIm.height;
@@ -496,7 +488,6 @@ renderer.domElement.id = 'map'; document.body.appendChild(renderer.domElement);
 if (!renderer.extensions.has('OES_texture_float_linear')) { stratT.magFilter = stratT.minFilter = THREE.NearestFilter; stratT.needsUpdate = true; }
 const scene = new THREE.Scene();
 const model = new THREE.Group();
-const topMesh = { visible: true }; // the top surface is the tile set (tiles.js)
 model.add(new THREE.Mesh(wallG, wallM), new THREE.Mesh(baseG, baseM));
 // water: 3DEP water surface over the NOAA CUDEM bay floor, see-through
 // water top on a 120 m grid (lite/s120.png, wc120.png: cells with any water)
@@ -585,7 +576,7 @@ let covered = !!document.getElementById('load'), lastCov = 0;
 let underWas = false; const underView = () => { const u = camera.position.y < 0; if (u !== underWas) { underWas = u; document.body.classList.toggle('under', u); } };
 camera.near = 100; camera.updateProjectionMatrix(); renderer.setAnimationLoop(t => { if (covered && t - lastCov < 1000) return; lastCov = t; controls.update(); if (zoom) zoom.update(); renderer.render(scene, camera); });
 // the News, History and Calendar tabs come right after the first frame, before the zoom photo sets are set up
-requestAnimationFrame(() => setTimeout(() => import('./news.js').then(() => import('./calendar.js')).then(() => import('./culture.js')).then(() => import('./weather.js')).catch(e => console.error(e)), 50));
+requestAnimationFrame(() => setTimeout(() => import('./' + NEWS_MODULE).then(() => import('./calendar.js')).then(() => import('./culture.js')).then(() => import('./weather.js')).catch(e => console.error(e)), 50));
 // after the model shows: the news and calendar tabs, then the full photo, terrain shading and relief pictures
 const swapIm = (t, im) => { t.dispose(); t.image = im; t.needsUpdate = true; dirty = Math.max(dirty, 3); };
 const lateLoad = async () => {

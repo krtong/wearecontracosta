@@ -331,7 +331,7 @@ window.ccHistGround = set;
 // the loading screen (index.html) calls this behind the coin, with the camera at the view the intro lands on: the History tile
 // set is built and its tiles for that view drawn and sent to the graphics chip before the county is shown, so the first History
 // click finds them ready
-window.ccHistReady = async ms => { const t0 = performance.now();
+window.ccHistReady = async ms => {
   if (!hs && !loading && window.cc && window.cc.topSet) loading = build().then(r => (hs = r));
   if (loading) await Promise.race([loading, new Promise(r => setTimeout(r, ms))]);
   const z = hs; if (!z || want) return !!z; z.setActive(true); z.group.visible = false;

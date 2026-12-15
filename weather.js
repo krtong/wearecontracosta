@@ -79,7 +79,7 @@ const PAR = (() => { const a = 6378137, Rs = 42164160, la = LAT * D2R, lo = LON 
   const P = [a * Math.cos(la) * Math.cos(lo), a * Math.cos(la) * Math.sin(lo), a * Math.sin(la)], S = [Rs * Math.cos(ls), Rs * Math.sin(ls), 0];
   const L = [S[0] - P[0], S[1] - P[1], S[2] - P[2]], up = [Math.cos(la) * Math.cos(lo), Math.cos(la) * Math.sin(lo), Math.sin(la)];
   const east = [-Math.sin(lo), Math.cos(lo), 0], north = [-Math.sin(la) * Math.cos(lo), -Math.sin(la) * Math.sin(lo), Math.cos(la)];
-  const dot = (u, v) => u[0] * v[0] + u[1] * v[1] + u[2] * v[2], le = dot(L, east), ln = dot(L, north), lu = dot(L, up), hz = Math.hypot(le, ln);
+  const dot = (u, v) => u[0] * v[0] + u[1] * v[1] + u[2] * v[2], le = dot(L, east), ln = dot(L, north), lu = dot(L, up);
   return { e: -le / lu, n: -ln / lu }; })(); // apparent = true + h * (e, n) metres east/north
 
 // ---- sky
@@ -443,7 +443,6 @@ function soften(a, w, h, r) { const t = new Float32Array(w * h); for (let i = 0;
       for (let y = 0; y < h; y++) { t[y * w + x] = s / (2 * r + 1); s += u[Math.min(h - 1, y + r + 1) * w + x] - u[Math.max(0, y - r) * w + x]; } } }
   for (let i = 0; i < a.length; i++) a[i] = Math.round(t[i]); }
 const satArr = (f, ch) => { if (!f.a || f.h !== ch) { f.a = f.a || new Uint8Array(TW * TH); resample(f.img, geoCloud(f.day), f.a, PAR.e * ch, PAR.n * ch); soften(f.a, TW, TH, PHONE ? 1 : 2); f.h = ch; } return f.a; };
-const latest = m => { let b = -1; for (const t of m.keys()) if (t > b) b = t; return b; };
 const before = (m, T) => { let b = null; for (const t of m.keys()) if (t <= T + 1 && (b === null || t > b)) b = t; if (b === null) for (const t of m.keys()) if (b === null || t < b) b = t; return b; };
 
 // ---- clouds as a volume, ray-marched on the graphics chip (the usual way games and films draw clouds: march along each view
@@ -544,7 +543,7 @@ function sunLight(alt) { const h = Math.max(-.5, alt), m = 1 / (Math.sin(h * D2R
   const o = c.map(x => Math.max(0, L + (x - L) * sat)), om = Math.max(...o);
   return { c: new THREE.Color(o[0] / om, o[1] / om, o[2] / om), k }; }
 const C = (r, g, b) => new THREE.Color(r, g, b), mixC = (a, b, t) => a.clone().lerp(b, Math.min(1, Math.max(0, t)));
-let rwSoft = 0, rwNightMs = 0, T0rw = 0, rw = false, gl = false /* News opening light (glance) */, T = 0, sk = null, cover = 0, rainy = 0, rainAny = false, active = false;
+let rwSoft = 0, rwNightMs = 0, T0rw = 0, rw = false, gl = false /* News opening light (glance) */, T = 0, sk = null, cover = 0, rainAny = false, active = false;
 function apply() { window.ccTempSig = active + ':' + Math.round(T / 6e4) + ':' + tpAt;
   sk = skyAt(T); skyVec(sk.sAz, sk.sAlt, sv); skyVec(sk.mAz, sk.mAlt, mv);
   // pictures for this moment: the latest at or before it
@@ -556,7 +555,7 @@ function apply() { window.ccTempSig = active + ':' + Math.round(T / 6e4) + ':' +
     if (ts !== null) cloudArr.set(satArr(sat.get(ts), cloudH)); else cloudArr.fill(0);
     if (tr !== null) { rainArr.set(rad.get(tr).a); unclutter(ts !== null && T - ts < 2 * 36e5); } else rainArr.fill(0); }
   cloudT.needsUpdate = rainT.needsUpdate = hbT.needsUpdate = true; rainAny = rainArr.some(v => v > 5);
-  { let s = 0, n = 0, rr = 0; for (let r = Math.round(M / RES); r < TH - M / RES; r += 2) for (let c = Math.round(M / RES); c < TW - M / RES; c += 2) { s += cloudArr[r * TW + c]; rr += rainArr[r * TW + c] > 8 ? 1 : 0; n++; } cover = s / n / 255; rainy = rr / n; }
+  { let s = 0, n = 0; for (let r = Math.round(M / RES); r < TH - M / RES; r += 2) for (let c = Math.round(M / RES); c < TW - M / RES; c += 2) { s += cloudArr[r * TW + c]; n++; } cover = s / n / 255; }
   const day = sm(-6, 6, sk.sAlt), sunUp = sm(-.8, 5, sk.sAlt), moonUp = sm(-.8, 5, sk.mAlt) * (1 - sm(-4, 2, sk.sAlt)); // moonlight counts once the sun is down
   const warm = 1 - sm(2, 32, sk.sAlt), sl = sunLight(sk.sAlt);
   const sunC = sl.c, sunI = 2.6 * sunUp * Math.pow(sl.k, .35) * (1.08 - .2 * cover) * (1 + .6 * (1 - sm(2, 15, sk.sAlt)));   // golden hour: the low sun's light reads stronger on the land   // a little stronger under a clear sky, so its shadows are crisper
@@ -697,7 +696,7 @@ function rwOverlay() { const ov0 = cc.override, base = cc.zoomNow ? cc.zoomNow()
 function sunAltQ(ms) { const n = ms / 864e5 - 10957.5, g = (357.529 + .98560028 * n) * D2R, q = 280.459 + .98564736 * n, L = (q + 1.915 * Math.sin(g) + .02 * Math.sin(2 * g)) * D2R, e = (23.439 - 3.6e-7 * n) * D2R;
   const ra = Math.atan2(Math.cos(e) * Math.sin(L), Math.cos(L)), dec = Math.asin(Math.sin(e) * Math.sin(L)), gmst = (18.697374558 + 24.06570982441908 * n) * 15, H = (gmst + LON) * D2R - ra, la = LAT * D2R;
   return Math.asin(Math.sin(la) * Math.sin(dec) + Math.cos(la) * Math.cos(dec) * Math.cos(H)) / D2R; }
-function rewind() { if (LIGHT || active || rw || !sk) return; rw = true; const T0 = Date.now(); T0rw = T0; const t0 = performance.now(), was = wx.on.value;
+function rewind() { if (LIGHT || active || rw || !sk) return; rw = true; const T0 = Date.now(); T0rw = T0;
   unfade(); wx.on.value = 1; sky.visible = true; clouds.visible = rain.visible = false;
   const span = RW_DAYS * 864e5 + ((T0 - Date.UTC(2000, 0, 1, 21)) % 864e5 + 864e5) % 864e5; /* ends on a bright early afternoon (about 1 PM in the county), so the light never finishes dark */
   // no nights, sunrise to sunset and back to sunrise at once. Time is weighted by the sun's height: full weight with the
@@ -777,7 +776,7 @@ let anim = null;
 function faceLight() { if (LIGHT || !sk) return; const L = sk.sAlt > -.3 ? sv : sk.mAlt > -.3 ? mv : null; if (!L) return;
   const t = controls.target, o = camera.position.clone().sub(t), r = o.length(), ph = Math.acos(Math.max(-1, Math.min(1, o.y / r))), a0 = Math.atan2(o.x, o.z);
   let a1 = Math.atan2(-L.x, -L.z), da = a1 - a0; da = Math.atan2(Math.sin(da), Math.cos(da)); if (Math.abs(da) < .05) return;
-  const t0 = performance.now(), ar = controls.autoRotate; controls.autoRotate = false;
+  const t0 = performance.now(); controls.autoRotate = false;
   anim = () => { let u = Math.min(1, (performance.now() - t0) / 1600); u = u < .5 ? 2 * u * u : 1 - (-2 * u + 2) ** 2 / 2; const a = a0 + da * u;
     camera.position.set(t.x + r * Math.sin(ph) * Math.sin(a), t.y + r * Math.cos(ph), t.z + r * Math.sin(ph) * Math.cos(a)); camera.lookAt(t); cc.kick(2); if (u >= 1) anim = null; }; }
 addEventListener('pointerdown', () => { anim = null; }, true);

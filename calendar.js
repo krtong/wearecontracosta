@@ -1,4 +1,5 @@
-// Calendar tab: what is coming up in the county, one category at a time (Kevin 2026-12-12: don't mix council meetings with carnivals;
+import { ground } from './terrain.js';
+// Calendar tab: what is coming up in the county, one category at a time (don't mix council meetings with carnivals;
 // opening the tab shows a menu of categories), one date at a time, on the 3D model.
 // Events: festivals, parades, theater, concerts, exhibits and community events (the Culture tab's dated items from culture.json plus calendar.json "items"),
 // election days with polling places and precinct lines, and city council / Board of Supervisors meetings (one "meetings" event per date, pinned at each hall).
@@ -45,7 +46,6 @@ const css = document.createElement('style'); css.textContent = `
 }`; document.head.append(css);
 
 const $ = s => document.querySelector(s);
-const meta = await fetch('lite/meta.json').then(r => r.json());
 const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'], DOW = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const fmtD = s => { const d = new Date(s + 'T12:00:00'); return DOW[d.getDay()] + ', ' + MON[d.getMonth()] + ' ' + d.getDate() + ', ' + d.getFullYear(); };
 const fmtS = s => { const d = new Date(s + 'T12:00:00'); return MON[d.getMonth()] + ' ' + d.getDate(); };
@@ -73,7 +73,7 @@ function build(cal, cul) {
   const seen = new Set(), t = today(); ITEMS = [];
   for (const it of [...(cul.items || []).filter(i => i.dates && i.dates.length && i.xz), ...(cal.items || [])]) {
     const ds = it.dates.filter(d => d >= t); if (!ds.length) continue;
-    const key = it.name + '|' + it.city + '|' + ds[0]; if (seen.has(key)) continue; seen.add(key); ITEMS.push(it); }
+    const key = it.name + '|' + it.city + '|' + ds[0]; if (seen.has(key)) continue; seen.add(key); ITEMS.push({ ...it }); }
   for (const c of CATS) c.n = c.id === 'meetings' ? cal.events.filter(e => e.kind === 'meetings' && e.date >= t).reduce((n, e) => n + e.places.reduce((m, p) => m + p.m.length, 0), 0) : c.id === 'elections' ? cal.events.filter(e => e.kind !== 'meetings' && e.date >= t).length : ITEMS.filter(it => inCat(c, it)).length;
   for (const c of CATS) if (!c.col) c.col = (KIND[c.kinds[0]] || { col: '#fff' }).col;
 }
@@ -94,18 +94,10 @@ function daysFor(c) {
   for (const D of out) D.ev.sort((a, b) => (RUN(a) - RUN(b)) || (a.name < b.name ? -1 : 1));
   return out;
 }
-const load = () => loading || (loading = Promise.all([fetch('calendar.json').then(r => r.json()), fetch('culture.json').then(r => r.json()).catch(() => ({}))])
-  .then(([cal, cul]) => { build(cal, cul); hImg.src = 'lite/height.png'; }));
+const load = () => loading || (loading = Promise.all([window.cc.loadJSON('calendar.json'), window.cc.loadJSON('culture.json').catch(() => ({}))])
+  .then(([cal, cul]) => { build(cal, cul); }));
 const col = it => (KIND[it.kind] || { col: '#fff' }).col;
 
-// ground height from the page's 60 m height picture (same as news.js)
-let hgt = null; const hImg = new Image();
-hImg.onload = () => { const c = document.createElement('canvas'); c.width = hImg.width; c.height = hImg.height; const g = c.getContext('2d', { willReadFrequently: true });
-  g.drawImage(hImg, 0, 0); hgt = g.getImageData(0, 0, c.width, c.height).data; for (const D of DAYS) if (D.elec) D.elec.p3 = null; lastKey = ''; };
-const W = meta.x1 - meta.x0, H = meta.y1 - meta.y0;
-const ground0 = (x, z) => { if (!hgt) return 0; const c = Math.round((x + W / 2) / meta.grid), r = Math.round((z + H / 2) / meta.grid);
-  if (c < 0 || r < 0 || c >= meta.cols || r >= meta.rows) return 0; const i = (r * meta.cols + c) * 4; return Math.max(0, (hgt[i] * 256 + hgt[i + 1]) / 50 - 60); };
-const ground = (x, z) => ground0(x, z) - (window.ccDrop ? window.ccDrop(x, z) : 0); // less Earth's curve, as the map draws it
 const drape = f => { const o = new Float32Array(f.length / 2 * 3); for (let i = 0, j = 0; i < f.length; i += 2, j += 3) { o[j] = f[i]; o[j + 1] = ground(f[i], f[i + 1]) + 8; o[j + 2] = f[i + 1]; } return o; };
 function prepElec(e) { if (e.p3) return; e.p3 = { lines: e.lines.map(drape), areas: e.places.map(p => (p.area || []).map(poly => poly.map(drape))) }; }
 
@@ -226,7 +218,7 @@ function flyPlace(s) { const xz = s.t === 'item' ? s.it.xz : s.p.xz; let R = 150
 function draw() {
   const dpr = Math.min(devicePixelRatio, PHONE ? 3 : 2), w = innerWidth, h = innerHeight, cw = Math.round(w * dpr), ch = Math.round(h * dpr);
   if (cv.width !== cw || cv.height !== ch) { cv.width = cw; cv.height = ch; lastKey = ''; }
-  const { camera } = cc, key = (day && day.date) + (sel && (sel.it || sel.p).n + (sel.it || sel.p).name) + camera.matrixWorld.elements.join() + camera.projectionMatrix.elements[0] + w + h + !!hgt;
+  const { camera } = cc, key = (day && day.date) + (sel && (sel.it || sel.p).n + (sel.it || sel.p).name) + camera.matrixWorld.elements.join() + camera.projectionMatrix.elements[0] + w + h;
   if (key === lastKey) return; lastKey = key;
   g2.setTransform(dpr, 0, 0, dpr, 0, 0); g2.clearRect(0, 0, w, h); paths = []; dots = [];
   if (!day) return;

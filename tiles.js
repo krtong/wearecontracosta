@@ -42,10 +42,7 @@ export async function setupTiles({ THREE, model, camera, renderer, maskT, shadeT
   const SKIRT = true; // the tiles are the whole top surface: skirts hide cracks between levels
   const cache = new Map(); // key -> { mesh, state: 'loading'|'ready'|'failed', used }
   let drawE = [], frame = 0, active = false, inflight = 0, fresh = 0, gen = 0;
-  // a repaint (refresh(), History's dial) changes the whole map at once, gradually (Kevin 2026-12-14: never in tile-shaped patches;
-  // "if a map changes it happens gradually"): the pictures on screen are held while every tile the view needs gets its new
-  // picture out of sight; then all switch together, the old map drawn on top and fading out over FADE ms (or the ms given,
-  // e.g. the History rewind's ending, where the tribe borders fade in with their names). hold = the meshes shown when it began
+  // Hold the previous view until all visible tiles are ready, then crossfade the entire map.
   const FADE = 1500;
   let hold = null, holdS = new Set(), holdT = 0, fadeMs = FADE, outgoing = [];
   const MAXQ = lite ? 4 : 16, SHARP = 1.0, KEEP = lite ? 180 : 1400; // phones: about 60 MB of tile pictures at most // phones: fewer parallel loads and a smaller cache, same sharpness
@@ -63,15 +60,15 @@ export async function setupTiles({ THREE, model, camera, renderer, maskT, shadeT
         .replace('#include <begin_vertex>', `#include <begin_vertex>\nvWxP = (modelMatrix * vec4(position, 1.0)).xyz; vMaskUv = vec2((position.x + ${cx.toFixed(1)}) / ${W.toFixed(1)}, 1.0 - (position.z + ${cy.toFixed(1)}) / ${H.toFixed(1)});`);
       sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform sampler2D cMask; uniform sampler2D cShade; uniform sampler2D cPic, cPic2; uniform float cUse, cMix; varying vec2 vMaskUv;\nuniform float cWxOn, cWxH, cWxK, cWxNk, cRwOn, cRwR; uniform vec3 cRwC[32]; uniform sampler2D cWxLit, cWxCloud, cWxN, cWxS; uniform vec4 cWxBox, cWxSB; uniform vec3 cWxSun; varying vec3 vWxP;')
         .replace('#include <clipping_planes_fragment>', '#include <clipping_planes_fragment>\nif (texture2D(cMask, vMaskUv).r < 0.5) discard;')
-        // the aerial photo has no picture over part of San Pablo Bay off Point Pinole (black, Kevin 2026-12-14: "black square"): on open
+        // the aerial photo has no picture over part of San Pablo Bay off Point Pinole (black, "black square"): on open
         // water (at or below sea level) a black spot takes a plain bay-water colour like the photo's nearby water instead
         .replace('#include <map_fragment>', '#include <map_fragment>\n' + (water ? '' : '{ float nd = (1.0 - clamp(max(diffuseColor.r, max(diffuseColor.g, diffuseColor.b)) / 0.2, 0.0, 1.0)) * (1.0 - smoothstep(1.0, 6.0, vWxP.y)); diffuseColor.rgb += vec3(0.37, 0.5, 0.44) * nd; }\n' /* edge texels, part black, get only the missing part added, so no dark seam */) + 'bool pk = cUse > 0.5; if (pk) { diffuseColor.rgb = texture2D(cPic, vMaskUv).rgb; if (cMix > 0.0) diffuseColor.rgb = mix(diffuseColor.rgb, texture2D(cPic2, vMaskUv).rgb, cMix); }\n' + (shaded ? 'if (pk) ' : '') + 'diffuseColor.rgb *= mix(texture2D(cShade, vMaskUv).r * 1.4, 1.0, cWxOn);' + (water ?
           // picture alpha = water code: bay < 0.75, creek ~0.784, land 1 (glossy water with the sky reflected, as hist_ground.js had it)
           // (so the drawn alpha is the material's opacity, not the picture's: a fading tile of a map change thins out)
           '\nfloat bay = clamp((0.75 - sampledDiffuseColor.a) * 4.0, 0.0, 1.0); float river = clamp(1.0 - abs(sampledDiffuseColor.a - 0.784) * 8.0, 0.0, 1.0) * (1.0 - bay); diffuseColor.a = opacity;' :
-          // History rewind (weather.js, Kevin 2026-12-13): today's map is kept only inside circles around each town's centre that shrink
+          // History rewind (weather.js): today's map is kept only inside circles around each town's centre that shrink
           // as time runs back, so the old map shows first in the open country and last in the town centres; near each circle's edge the
-          // picture turns green first (Kevin 2026-12-13: the areas fade to green, then to the old map)
+          // picture turns green first
           '\nif (cRwOn > 0.0) { float rm = 0.0, gk = 0.0; for (int i = 0; i < 32; i++) { vec3 rc = cRwC[i]; if (rc.z <= 0.0) continue; float rr = cRwR * rc.z; float dd = length(vWxP.xz - rc.xy); rm = max(rm, 1.0 - smoothstep(rr * 0.05, rr * 1.3 + 1.0, dd)); gk = max(gk, 1.0 - smoothstep(0.0, rr * 0.8 + 1.0, dd)); } float glu = dot(diffuseColor.rgb, vec3(0.3, 0.59, 0.11)); diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.27, 0.38, 0.16) * (0.55 + 0.9 * glu), (1.0 - gk) * cRwOn); diffuseColor.a *= mix(1.0, rm, cRwOn); }'))
         // The vertical edge strips inherit the upward normals of the land.
         // Reversing those on their inner faces leaves a black dotted grid.
@@ -94,7 +91,7 @@ export async function setupTiles({ THREE, model, camera, renderer, maskT, shadeT
   if (cWxNk > 0.0) { vec2 nu = (vWxP.xz - cWxBox.xy) / cWxBox.zw; float nl = texture2D(cWxN, nu).r; vec3 pc = diffuseColor.rgb; float lu = dot(pc, vec3(0.3, 0.59, 0.11)), sa = max(pc.r, max(pc.g, pc.b)) - min(pc.r, min(pc.g, pc.b)); vec2 su = (vWxP.xz - cWxSB.xy) / cWxSB.zw; float rm = (su.x < 0.0 || su.x > 1.0 || su.y < 0.0 || su.y > 1.0) ? 0.0 : texture2D(cWxS, su).r; float lit = smoothstep(0.22, 0.6, lu) * (1.0 - smoothstep(0.04, 0.16, sa)) * rm; totalEmissiveRadiance += (vec3(1.0, 0.72, 0.4) * lit * pow(nl, 1.3) * 1.4) * cWxNk * cWxOn; } }`;
   // night: the towns' lights from space (NASA Black Marble, weather.js), switched on from sunset to sunrise; the glow sits on the
   // photo's grey street pixels (bright, unsaturated), only on roads (lights/mask_*.webp: Census TIGER 2024 roads widened by class,
-  // Overture Maps building outlines cut out, so roofs, farmland and hills stay dark). Kevin 2026-12-13: a coloured-in look, not a night photo
+  // Overture Maps building outlines cut out, so roofs, farmland and hills stay dark). a coloured-in look, not a night photo
   const box = (z, x, y) => { const S = S0 / 2 ** z, w = X0 + x * S, n = Y1 - y * S; return { S, x0: w - meta.x0 - cx, z0: (meta.y1 - n) - cy }; };
 
   const pixels = im => { const c = document.createElement('canvas'); c.width = im.width; c.height = im.height; const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(im, 0, 0); return g.getImageData(0, 0, im.width, im.height).data; };
@@ -136,9 +133,7 @@ export async function setupTiles({ THREE, model, camera, renderer, maskT, shadeT
   const load = (key, pre = false) => {
     if (cache.has(key)) return; cache.set(key, { state: 'queued', used: frame, pre }); queue.push(key);
   };
-  // tiles that have arrived are built and sent to the graphics chip a few per frame (update() lets them through), so a zoom that
-  // needs many new tiles at once spreads the work over frames instead of freezing the page for a few hundred ms (Kevin 2026-12-10:
-  // the intro's zoom stuttered while dozens of tiles were built in one go)
+  // Limit tile uploads per frame during zooms.
   const waiting = [], PER = bounds ? (lite ? 2 : 3) : (lite ? 1 : 2), PERH = lite ? 3 : 8, turn = () => new Promise(r => waiting.push(r));
   const pump = () => {
     const pri = k => { const c = cache.get(k); return (c && c.pre ? 100 : 0) + +k.split('/')[0]; }; queue.sort((a, b) => pri(a) - pri(b)); // what the view needs first, coarse to fine; look-ahead tiles after
@@ -293,7 +288,7 @@ export async function setupTiles({ THREE, model, camera, renderer, maskT, shadeT
   const warm = () => man.atlas ? Promise.all([0, 1, 2, 3].filter(z => z <= LMAX).map(z => atlas('t_' + z))) : Promise.resolve();
   // prune: throw away tiles whose picture is from an earlier repaint round and not yet redone (History: tiles left over from
   // another era's preparation, or out of view when the dial moved). Kept, they showed the wrong map for a moment when they came
-  // back into view (Kevin 2026-12-12: a 1900s map before the ancient one); without them the coarser, current tile is drawn
+  // back into view; without them the coarser, current tile is drawn
   const prune = () => { for (const [key, c] of cache) { if (c.state === 'loading' || c.gen === gen || (c.next && c.next.gen === gen) || holdS.has(c.mesh)) continue; if (c.mesh) kill(c.mesh); if (c.next) kill(c.next.mesh); cache.delete(key); } };
   // Camera clearance over reconstructed hills and former reservoir floors.
   // Use the visible surface, including while an era change is still loading.

@@ -1,14 +1,5 @@
-// Keeps the site's files on the device between visits (Kevin 2026-12-11: "if possible use local storage"; 2026-12-13: "does it
-// ever check to see what it's already downloaded from last session"), so a repeat visit reads them from disk instead of the network.
-// 1. The map's picture pieces: today's photo map (tpk_naip/) and the History maps (hist/, whose links carry the catalog's ?v=
-//    version, so a rebuild is fetched afresh) are kept by link: they never change under the same link.
-// 2. Every other file (model pictures, data, code) is kept by its contents: hashes.json, written at each deploy
-//    (make_sizes.py), lists a fingerprint of each file's contents. A file is read from the device when the fingerprint of the kept
-//    copy matches the current one, and downloaded only when its contents changed. GitHub Pages gives every file a new version
-//    tag at each update of the site, so the browser's own cache downloaded all of them again after every update.
-//    A downloaded file is kept only if its own fingerprint matches the list, so a copy served late by GitHub's servers is never kept.
-// Pages (.html) always come from the network, so updates show at once. Without hashes.json (a local copy, or a deploy without
-// the workflow) only part 1 applies and everything else goes to the network as before.
+// Cache versioned map tiles by URL and other assets by verified content hash.
+// Navigations always use the network. Missing hashes disable only the fingerprint cache.
 const C = 'cc-tiles-v1', F = 'cc-files-v1';
 const BASE = new URL('./', self.location.href).href;
 let man = null; // this visit's fingerprint list (a promise), fetched afresh at each page load

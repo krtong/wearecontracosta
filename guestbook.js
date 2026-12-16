@@ -1,12 +1,13 @@
 import { ground } from './terrain.js';
 // Guest book tab + comments under every News story and History event.
-// Sign-in is with Google through Supabase Auth; entries live in the Supabase table gb_entries (schema: guestbook.sql, kept
-// outside the site). Each entry carries the writer's town in Contra Costa; guest book entries show as dots at their town.
+// Sign-in is with Google (or Facebook) through Firebase Authentication; entries live in the Firestore collection "gb" (rules:
+// firestore.rules, kept outside the site). Each entry carries the writer's town in Contra Costa; guest book entries show as dots at their town.
 // Everything (the entries, the signed-in user) is fetched while the loading screen is up: window.ccGbReady().
 // Towns: gb_towns.json, US Census 2024 Gazetteer place points for the 53 Contra Costa cities and CDPs.
-const SB_URL = '', SB_KEY = '';   // Supabase project URL and its publishable (anon) key; empty = the feature stays off
-const CFG = window.ccGbConfig || { url: SB_URL, key: SB_KEY };
-if (!CFG.url) { window.ccGbReady = () => Promise.resolve(); } else {
+const FIREBASE = null;   // the Firebase web app's config { apiKey, authDomain, projectId, appId }; null = the feature stays off
+const PROVIDERS = ['google'];   // sign-in buttons shown, in order ('google', 'facebook')
+const CFG = window.ccGbConfig || (FIREBASE && { app: FIREBASE, providers: PROVIDERS });
+if (!CFG) { window.ccGbReady = () => Promise.resolve(); } else {
 
 const css = document.createElement('style'); css.textContent = `
 #gbcard { position: fixed; right: 12px; top: 12px; width: 360px; max-height: calc(100% - 110px); overflow: auto; z-index: 20; display: none;
@@ -72,42 +73,34 @@ const css = document.createElement('style'); css.textContent = `
 
 const esc = t => String(t).replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[m]);
 const PHONE = matchMedia('(pointer: coarse)').matches && Math.min(screen.width, screen.height) < 900, LW = PHONE ? .6 : 1;
-const GOOGLE = '<svg width="16" height="16" viewBox="0 0 48 48"><path fill="#FFC107" d="M43.6 20.5H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 12.9 4 4 12.9 4 24s8.9 20 20 20 20-8.9 20-20c0-1.3-.1-2.4-.4-3.5z"/><path fill="#FF3D00" d="M6.3 14.7l6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"/><path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-7.9l-6.5 5C9.5 39.6 16.2 44 24 44z"/><path fill="#1976D2" d="M43.6 20.5H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C37 39.2 44 34 44 24c0-1.3-.1-2.4-.4-3.5z"/></svg>';
 
-// ---- Supabase over plain fetch (auth: Google sign-in by redirect; data: the gb_entries table)
-const LS = 'gb.s', AUTH = CFG.url + '/auth/v1', REST = CFG.url + '/rest/v1/gb_entries';
-let S = null; try { S = JSON.parse(localStorage.getItem(LS) || 'null'); } catch (e) { }
-const save = () => { if (S) localStorage.setItem(LS, JSON.stringify(S)); else localStorage.removeItem(LS); };
-const H = (tok) => ({ apikey: CFG.key, Authorization: 'Bearer ' + (tok || CFG.key), 'Content-Type': 'application/json' });
-async function token() { if (!S) return null;
-  if (Date.now() / 1000 > S.expires_at - 60) { const r = await fetch(AUTH + '/token?grant_type=refresh_token', { method: 'POST', headers: H(), body: JSON.stringify({ refresh_token: S.refresh_token }) });
-    if (!r.ok) { S = null; save(); return null; } const j = await r.json(); S = { ...S, access_token: j.access_token, refresh_token: j.refresh_token, expires_at: j.expires_at || Date.now() / 1000 + j.expires_in }; save(); }
-  return S.access_token; }
-async function loadUser() { const t = await token(); if (!t) return; const r = await fetch(AUTH + '/user', { headers: H(t) }); if (!r.ok) { S = null; save(); return; }
-  const u = await r.json(), m = u.user_metadata || {}; S.user = { id: u.id, full: m.full_name || m.name || '' }; save(); }
-// back from Google: the tokens arrive in the address's # part; take them, clear the address, reopen where the visitor was
-const fromHash = (() => { const h = new URLSearchParams(location.hash.slice(1)); if (!h.get('access_token')) return null;
-  S = { access_token: h.get('access_token'), refresh_token: h.get('refresh_token'), expires_at: +h.get('expires_at') || Date.now() / 1000 + +h.get('expires_in') }; save();
-  let ret = null; try { ret = JSON.parse(sessionStorage.getItem('gb.ret') || 'null'); } catch (e) { } sessionStorage.removeItem('gb.ret');
-  history.replaceState(null, '', location.pathname + location.search); return ret || {}; })();
-function signIn(ret) { sessionStorage.setItem('gb.ret', JSON.stringify(ret)); const back = location.origin + location.pathname;
-  location.href = AUTH + '/authorize?provider=google&redirect_to=' + encodeURIComponent(back); }
-async function signOut() { const t = S && S.access_token; S = null; save(); paintAll(); if (t) fetch(AUTH + '/logout', { method: 'POST', headers: H(t) }).catch(() => { }); }
+// ---- Firebase: sign-in in a pop-up window (the page and the map stay as they are), entries in Firestore
+let F = null, auth = null, db = null, S = null;
+const setUser = u => { S = u ? { user: { id: u.uid, full: u.displayName || '' } } : null; };
+const fbReady = import('./fb.js?v=1').then(m => { F = m; const app = m.initializeApp(CFG.app); auth = m.getAuth(app); db = m.getFirestore(app);
+  if (CFG.emu) { m.connectAuthEmulator(auth, CFG.emu.auth, { disableWarnings: true }); m.connectFirestoreEmulator(db, CFG.emu.host, CFG.emu.port); }
+  let first = true; return new Promise(r => { m.onAuthStateChanged(auth, async u => { const was = S && S.user.id; setUser(u); if (first) { first = false; return r(); }
+    if ((S && S.user.id) !== was) { if (S && !ME().name) setMe({ name: shortName(S.user.full) }); await checkAdmin(); paintAll(); } }); }); }); // later sign-ins and sign-outs (this tab or another) redraw
+const PROV = { google: ['Google', '<svg width="16" height="16" viewBox="0 0 48 48"><path fill="#FFC107" d="M43.6 20.5H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 12.9 4 4 12.9 4 24s8.9 20 20 20 20-8.9 20-20c0-1.3-.1-2.4-.4-3.5z"/><path fill="#FF3D00" d="M6.3 14.7l6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"/><path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-7.9l-6.5 5C9.5 39.6 16.2 44 24 44z"/><path fill="#1976D2" d="M43.6 20.5H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C37 39.2 44 34 44 24c0-1.3-.1-2.4-.4-3.5z"/></svg>'],
+  facebook: ['Facebook', '<svg width="16" height="16" viewBox="0 0 24 24"><path fill="#1877F2" d="M24 12a12 12 0 1 0-13.9 11.9v-8.4h-3V12h3V9.4c0-3 1.8-4.7 4.5-4.7 1.3 0 2.7.2 2.7.2v3h-1.5c-1.5 0-2 .9-2 1.9V12h3.4l-.5 3.5h-2.9v8.4A12 12 0 0 0 24 12z"/></svg>'] };
+async function signIn(which, root) { await fbReady; const P = which === 'facebook' ? new F.FacebookAuthProvider() : new F.GoogleAuthProvider();
+  try { const r = await F.signInWithPopup(auth, P); setUser(r.user); } catch (e) { if (!/popup-closed|cancelled-popup/.test(e.code || '')) console.error(e); return; }
+  if (!ME().name) setMe({ name: shortName(S.user.full) }); await Promise.all([approx(), checkAdmin()]); paintAll();
+  const ta = root && root.isConnected ? root.querySelector('textarea') : null; if (ta) { const c = document.querySelector('#card'); if (c && c.contains(ta)) c.classList.remove('mini'); ta.focus(); } }
+async function signOut() { S = null; admin = false; paintAll(); await fbReady; F.signOut(auth).catch(() => { }); }
 const shortName = full => { const p = String(full).trim().split(/\s+/).filter(Boolean); return !p.length ? '' : p.length === 1 ? p[0] : p[0] + ' ' + p[p.length - 1][0].toUpperCase() + '.'; };
 
 let E = [], TOWNS = [], TN = new Map(), admin = false;
-async function loadEntries() { const t = await token().catch(() => null);
-  const r = await fetch(REST + '?select=id,user_id,story,name,town,checked,body,hidden,created_at&order=created_at.desc&limit=5000', { headers: H(t) });
-  if (r.ok) E = await r.json(); }
-async function post(o) { const t = await token(); if (!t) throw new Error('Please sign in again');
-  const r = await fetch(REST, { method: 'POST', headers: { ...H(t), Prefer: 'return=representation' }, body: JSON.stringify(o) });
-  if (!r.ok) { let m = 'Could not post'; try { const j = await r.json(); if (j.code === 'P0001') m = j.message; } catch (e) { } throw new Error(m); }
-  const [row] = await r.json(); E.unshift(row); return row; }
-async function remove(id) { const t = await token(); if (!t) return; const mine = E.find(e => e.id === id);
-  const r = mine && mine.user_id === S.user.id ? await fetch(REST + '?id=eq.' + id, { method: 'DELETE', headers: H(t) })
-    : await fetch(REST + '?id=eq.' + id, { method: 'PATCH', headers: H(t), body: JSON.stringify({ hidden: true }) });
-  if (r.ok) { E = E.filter(e => e.id !== id); paintAll(); } }
-async function checkAdmin() { const t = await token(); if (!t) return; const r = await fetch(CFG.url + '/rest/v1/gb_admins?select=user_id', { headers: H(t) }); admin = r.ok && (await r.json()).length > 0; }
+async function loadEntries() { await fbReady; const q = await F.getDocs(F.query(F.collection(db, 'gb'), F.orderBy('created', 'desc'), F.limit(5000)));
+  E = q.docs.map(d => { const v = d.data(); return { id: d.id, user_id: v.uid, story: v.story || null, name: v.name, town: v.town, checked: !!v.checked, body: v.body,
+    created_at: (v.created && v.created.toDate ? v.created.toDate() : new Date()).toISOString() }; }); }
+// one post per 30 seconds per person: the entry and the person's "last posted" time are written together, and the rules compare them
+async function post(o) { await fbReady; if (!auth.currentUser) throw new Error('Please sign in again'); const uid = auth.currentUser.uid, ref = F.doc(F.collection(db, 'gb')), b = F.writeBatch(db);
+  b.set(ref, { uid, story: o.story, name: o.name, town: o.town, checked: o.checked, body: o.body, created: F.serverTimestamp() }); b.set(F.doc(db, 'users', uid), { last: F.serverTimestamp() });
+  try { await b.commit(); } catch (e) { throw new Error(/permission/.test(e.code || '') ? 'Please wait a moment before posting again' : 'Could not post'); }
+  const row = { id: ref.id, user_id: uid, ...o, created_at: new Date().toISOString() }; E.unshift(row); return row; }
+async function remove(id) { await fbReady; try { await F.deleteDoc(F.doc(db, 'gb', id)); E = E.filter(e => e.id !== id); paintAll(); } catch (e) { console.error(e); } }
+async function checkAdmin() { admin = false; if (!S) return; try { admin = (await F.getDoc(F.doc(db, 'admins', S.user.id))).exists(); } catch (e) { } }
 
 // ---- where the visitor is from: one of the county's towns (kept on this device), optionally checked by the browser's location
 const ME = () => { try { return JSON.parse(localStorage.getItem('gb.me') || '{}'); } catch (e) { return {}; } };
@@ -137,8 +130,8 @@ async function approx() { if (ME().town) return; try { const r = await fetch('ht
 const ago = s => { const d = new Date(s), m = (Date.now() - d) / 6e4; if (m < 1) return 'now'; if (m < 60) return Math.floor(m) + 'm'; if (m < 1440) return Math.floor(m / 60) + 'h';
   if (m < 10080) return Math.floor(m / 1440) + 'd'; return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', ...(d.getFullYear() !== new Date().getFullYear() ? { year: 'numeric' } : {}) }); };
 const item = (e, on) => `<li data-id="${e.id}"${on ? ' class="on"' : ''}><div class="who">${esc(e.name)} <span>${esc(e.town)}</span>${e.checked ? '<em title="Their location matched this town when they wrote">✓</em>' : ''}<time datetime="${esc(e.created_at)}">${esc(ago(e.created_at))}</time></div><p class="tx">${esc(e.body)}</p>${S && S.user && (e.user_id === S.user.id || admin) ? `<button class="del" data-del="${e.id}">${e.user_id === S.user.id ? 'Delete' : 'Hide'}</button>` : ''}</li>`;
-function box(story, ret) { const me = ME();
-  if (!S || !S.user) return `<button class="btn gin" data-gin='${esc(JSON.stringify(ret))}'>${GOOGLE} Sign in with Google to ${story ? 'comment' : 'write'}</button>`;
+function box(story) { const me = ME();
+  if (!S || !S.user) return (CFG.providers || ['google']).map(p => `<button class="btn gin" data-gin="${p}">${PROV[p][1]} Sign in with ${PROV[p][0]} to ${story ? 'comment' : 'write'}</button>`).join('');
   return `<form data-story="${esc(story || '')}"><textarea maxlength="1000" rows="2" placeholder="${story ? 'Add a comment' : 'Write in the guestbook'}" required></textarea>
     <div class="row"><span class="from">${me.town ? `From <b>${esc(me.town)}</b>${me.checked ? ' <em>✓</em>' : ''}` : ''}</span>
     ${me.checked ? '' : '<button type="button" class="btn" data-loc>Use my location</button>'}<button class="btn go">Post</button></div>
@@ -146,8 +139,8 @@ function box(story, ret) { const me = ME();
 function wire(root, redraw) {
   root.addEventListener('pointerdown', e => e.stopPropagation()); root.addEventListener('click', e => e.stopPropagation()); root.addEventListener('keydown', e => e.stopPropagation());
   root.addEventListener('click', async e => { const t = e.target.closest('button'); if (!t) return;
-    if (t.dataset.gin) return signIn(JSON.parse(t.dataset.gin));
-    if (t.dataset.del) { t.disabled = true; return remove(+t.dataset.del); }
+    if (t.dataset.gin) return signIn(t.dataset.gin, root);
+    if (t.dataset.del) { t.disabled = true; return remove(t.dataset.del); }
     if (t.dataset.out != null) return signOut();
     if (t.dataset.name != null) { const n = (prompt('Name shown with what you write', ME().name || shortName(S.user.full)) || '').trim().slice(0, 40); if (n) { setMe({ name: n }); redraw(); } return; }
     if (t.dataset.loc != null) { const f = t.closest('form'), msg = f.querySelector('.msg'); t.disabled = true; msg.className = 'msg'; msg.textContent = 'Finding your town…';
@@ -169,7 +162,7 @@ let cardHost = null, cardItem = null;
 function paintCard() { if (!cardHost || !cardItem) return; let el = cardHost.querySelector('.cm');
   if (!el) { el = document.createElement('div'); el.className = 'cm'; (cardHost.querySelector('.more') || cardHost).append(el); wire(el, paintCard); }
   const L = E.filter(e => e.story === cardItem.id);
-  el.innerHTML = `<div class="rk">Comments${L.length ? ' · ' + L.length : ''}</div>${box(cardItem.id, { s: cardItem.id })}${list(L)}`; }
+  el.innerHTML = `<div class="rk">Comments${L.length ? ' · ' + L.length : ''}</div>${box(cardItem.id)}${list(L)}`; }
 window.ccComments = (host, d) => { cardHost = host; cardItem = d && d.id ? d : null; paintCard(); };
 
 // ---- the Guest book tab: entries as dots at the writers' towns; the card lists them (all, or one town's after a tap)
@@ -186,7 +179,7 @@ const LIFE = 30, upTo = e => dayOf(e) <= selDay && dayOf(e) > selDay - LIFE;   /
 const life = e => upTo(e) ? Math.min(1, 1.15 - (selDay - dayOf(e)) / LIFE) : 0;   // and fades out over them
 function paintGB() { if (!active) return; const G = guest().filter(upTo), L = town ? G.filter(e => e.town === town) : G, towns = new Set(G.filter(e => TN.has(e.town)).map(e => e.town)).size;
   $gbb.innerHTML = `<h2>${town ? esc(town) : 'Guestbook'}</h2><p class="sub">${town ? `${L.length} ${L.length === 1 ? 'entry' : 'entries'} · <button data-all>All towns</button>` : `${G.length} ${G.length === 1 ? 'entry' : 'entries'} from ${towns} ${towns === 1 ? 'town' : 'towns'}`}</p>
-    <div class="cm">${box(null, { g: 1 })}${list(L, onId, 30)}</div>`;
+    <div class="cm">${box(null)}${list(L, onId, 30)}</div>`;
   drawTrack();
   lastKey = ''; }
 const $gbb = card.querySelector('#gbb'); wire($gbb, paintGB);
@@ -258,11 +251,8 @@ if (window.ccTabs) window.ccTabs.add(tab); else addEventListener('cctabs-ready',
 let ready = null;
 window.ccGbReady = () => ready || (ready = (async () => {
   const tj = await window.cc.loadJSON('gb_towns.json'); TOWNS = tj.towns; TN = new Map(TOWNS.map(t => [t.n, t]));
-  if (S) { await loadUser().catch(() => { }); if (S) { if (!ME().name && S.user) setMe({ name: shortName(S.user.full) }); await approx(); await checkAdmin().catch(() => { }); } }
+  await fbReady; if (S) { if (!ME().name) setMe({ name: shortName(S.user.full) }); await Promise.all([approx(), checkAdmin()]); }
   await loadEntries().catch(e => console.error(e)); paintAll();
-  if (fromHash) setTimeout(() => { // back from signing in: reopen the story or the guest book the visitor was writing in
-    if (fromHash.s) { location.hash = '#s=' + encodeURIComponent(fromHash.s); setTimeout(() => { const ta = document.querySelector('#cbody .cm textarea'); if (ta) { document.querySelector('#card').classList.remove('mini'); ta.scrollIntoView({ block: 'nearest' }); } }, 600); }
-    else if (fromHash.g) { document.querySelector('#mode button[data-tab="guestbook"]')?.click(); card.classList.add('show'); paintGB(); } }, 0);
 })());
 addEventListener('hashchange', () => { if (location.hash === '#guestbook') document.querySelector('#mode button[data-tab="guestbook"]')?.click(); });
 }

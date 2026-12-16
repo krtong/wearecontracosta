@@ -93,11 +93,11 @@ const shortName = full => { const p = String(full).trim().split(/\s+/).filter(Bo
 
 let E = [], TOWNS = [], TN = new Map(), admin = false;
 async function loadEntries() { await fbReady; const q = await F.getDocs(F.query(F.collection(db, 'gb'), F.orderBy('created', 'desc'), F.limit(5000)));
-  E = q.docs.map(d => { const v = d.data(); return { id: d.id, user_id: v.uid, story: v.story || null, name: v.name, town: v.town, checked: !!v.checked, body: v.body,
+  E = q.docs.map(d => { const v = d.data(); return { id: d.id, user_id: v.uid, story: v.story || null, name: v.name, town: v.town, checked: !!v.checked, body: v.body, ll: Array.isArray(v.ll) && v.ll.length === 2 ? v.ll : null, place: v.place || null,
     created_at: (v.created && v.created.toDate ? v.created.toDate() : new Date()).toISOString() }; }); }
 // one post per 30 seconds per person: the entry and the person's "last posted" time are written together, and the rules compare them
 async function post(o) { await fbReady; if (!auth.currentUser) throw new Error('Please sign in again'); const uid = auth.currentUser.uid, ref = F.doc(F.collection(db, 'gb')), b = F.writeBatch(db);
-  b.set(ref, { uid, story: o.story, name: o.name, town: o.town, checked: o.checked, body: o.body, created: F.serverTimestamp() }); b.set(F.doc(db, 'users', uid), { last: F.serverTimestamp() });
+  b.set(ref, { uid, story: o.story, name: o.name, town: o.town, checked: o.checked, body: o.body, ...(o.ll ? { ll: o.ll } : {}), ...(o.place ? { place: o.place } : {}), created: F.serverTimestamp() }); b.set(F.doc(db, 'users', uid), { last: F.serverTimestamp() });
   try { await b.commit(); } catch (e) { throw new Error(/permission/.test(e.code || '') ? 'Please wait a moment before posting again' : 'Could not post'); }
   const row = { id: ref.id, user_id: uid, ...o, created_at: new Date().toISOString() }; E.unshift(row); return row; }
 async function remove(id) { await fbReady; try { await F.deleteDoc(F.doc(db, 'gb', id)); E = E.filter(e => e.id !== id); paintAll(); } catch (e) { console.error(e); } }
@@ -120,21 +120,29 @@ const townAt = (lat, lon) => { const [E_, N_] = ll2utm(lat, lon), x = E_ - 58900
   const inT = TOWNS.find(t => t.r.some(r => inRing(r, x, z))); if (inT) return inT.n;
   let b = null, bd = Infinity; for (const t of TOWNS) { const d = Math.hypot(t.x - x, t.z - z); if (d < bd) { bd = d; b = t; } } return b.n; }; // outside every town line: the nearest town
 const OUT = 'Outside Contra Costa';
-// exact: the browser's own location (the visitor allows it); the town it falls in is kept, never the coordinates
+// the dot goes over where the writer is, blurred to a grid of about 450 m (0.004 deg north-south, 0.005 deg east-west) so no house can be picked out
+const BLUR = [.004, .005], blur = (lat, lon) => [+((Math.floor(lat / BLUR[0]) + .5) * BLUR[0]).toFixed(4), +((Math.floor(lon / BLUR[1]) + .5) * BLUR[1]).toFixed(4)];
+// the connection's own place (get.geojs.io): a town name for writers outside the county, and the approximate position when the browser's is not shared
+let geo = null; const geoInfo = () => geo || (geo = fetch('https://get.geojs.io/v1/ip/geo.json').then(r => r.json()).catch(() => ({})));
+const placeOf = j => j && j.city ? (j.city + ', ' + (j.country_code === 'US' ? j.region : j.country)).slice(0, 60) : null;
+const hav = (a, b, c, d) => { const p = Math.sin((c - a) * D2R / 2) ** 2 + Math.cos(a * D2R) * Math.cos(c * D2R) * Math.sin((d - b) * D2R / 2) ** 2; return 12742e3 * Math.asin(Math.sqrt(p)); };
+async function whereAt(lat, lon, checked) { const town = townAt(lat, lon), o = { town, checked, ll: blur(lat, lon), place: null };
+  if (town === OUT) { const j = await geoInfo(); if (j.latitude && hav(lat, lon, +j.latitude, +j.longitude) < 150e3) o.place = placeOf(j); } return o; }
+// exact: the browser's own location (the visitor allows it)
 const locate = () => new Promise((res, rej) => { if (!navigator.geolocation) return rej(new Error('This browser cannot share its location'));
-  navigator.geolocation.getCurrentPosition(p => res(townAt(p.coords.latitude, p.coords.longitude)), () => rej(new Error('Location was not shared')), { enableHighAccuracy: false, timeout: 15000, maximumAge: 600000 }); });
-// approximate: the town of the visitor's internet connection, looked up once when they sign in
-async function approx() { if (ME().town) return; try { const r = await fetch('https://get.geojs.io/v1/ip/geo.json'); const j = await r.json();
-  if (j.latitude && j.longitude) setMe({ town: townAt(+j.latitude, +j.longitude), checked: false }); } catch (e) { } }
+  navigator.geolocation.getCurrentPosition(p => res(whereAt(p.coords.latitude, p.coords.longitude, true)), () => rej(new Error('Location was not shared')), { enableHighAccuracy: false, timeout: 15000, maximumAge: 600000 }); });
+// approximate: the visitor's internet connection, looked up once when they sign in
+async function approx() { if (ME().town) return; const j = await geoInfo(); if (j.latitude && j.longitude) setMe(await whereAt(+j.latitude, +j.longitude, false)); }
+const where = e => e.town === OUT ? e.place || OUT : e.town;
 
 // ---- the write box + list, used in the guest book card and under each story
 const ago = s => { const d = new Date(s), m = (Date.now() - d) / 6e4; if (m < 1) return 'now'; if (m < 60) return Math.floor(m) + 'm'; if (m < 1440) return Math.floor(m / 60) + 'h';
   if (m < 10080) return Math.floor(m / 1440) + 'd'; return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', ...(d.getFullYear() !== new Date().getFullYear() ? { year: 'numeric' } : {}) }); };
-const item = (e, on) => `<li data-id="${e.id}"${on ? ' class="on"' : ''}><div class="who">${esc(e.name)} <span>${esc(e.town)}</span>${e.checked ? '<em title="Their location matched this town when they wrote">✓</em>' : ''}<time datetime="${esc(e.created_at)}">${esc(ago(e.created_at))}</time></div><p class="tx">${esc(e.body)}</p>${S && S.user && (e.user_id === S.user.id || admin) ? `<button class="del" data-del="${e.id}">${e.user_id === S.user.id ? 'Delete' : 'Hide'}</button>` : ''}</li>`;
+const item = (e, on) => `<li data-id="${e.id}"${on ? ' class="on"' : ''}><div class="who">${esc(e.name)} <span>${esc(where(e))}</span>${e.checked ? '<em title="Their location matched this town when they wrote">✓</em>' : ''}<time datetime="${esc(e.created_at)}">${esc(ago(e.created_at))}</time></div><p class="tx">${esc(e.body)}</p>${S && S.user && (e.user_id === S.user.id || admin) ? `<button class="del" data-del="${e.id}">${e.user_id === S.user.id ? 'Delete' : 'Hide'}</button>` : ''}</li>`;
 function box(story) { const me = ME();
   if (!S || !S.user) return (CFG.providers || ['google']).map(p => `<button class="btn gin" data-gin="${p}">${PROV[p][1]} Sign in with ${PROV[p][0]} to ${story ? 'comment' : 'write'}</button>`).join('');
   return `<form data-story="${esc(story || '')}"><textarea maxlength="1000" rows="2" placeholder="${story ? 'Add a comment' : 'Write in the guestbook'}" required></textarea>
-    <div class="row"><span class="from">${me.town ? `From <b>${esc(me.town)}</b>${me.checked ? ' <em>✓</em>' : ''}` : ''}</span>
+    <div class="row"><span class="from">${me.town ? `From <b>${esc(where(me))}</b>${me.checked ? ' <em>✓</em>' : ''}` : ''}</span>
     ${me.checked ? '' : '<button type="button" class="btn" data-loc>Use my location</button>'}<button class="btn go">Post</button></div>
     <div class="row"><span class="msg"></span><span class="me">as ${esc(me.name || shortName(S.user.full) || 'you')} · <button type="button" data-name>Change name</button> · <button type="button" data-out>Sign out</button></span></div></form>`; }
 function wire(root, redraw) {
@@ -145,15 +153,15 @@ function wire(root, redraw) {
     if (t.dataset.out != null) return signOut();
     if (t.dataset.name != null) { const n = (prompt('Name shown with what you write', ME().name || shortName(S.user.full)) || '').trim().slice(0, 40); if (n) { setMe({ name: n }); redraw(); } return; }
     if (t.dataset.loc != null) { const f = t.closest('form'), msg = f.querySelector('.msg'); t.disabled = true; msg.className = 'msg'; msg.textContent = 'Finding your town…';
-      try { setMe({ town: await locate(), checked: true }); msg.textContent = ''; redraw(); } catch (err) { msg.className = 'msg err'; msg.textContent = err.message; t.disabled = false; } return; }
+      try { setMe(await locate()); msg.textContent = ''; redraw(); } catch (err) { msg.className = 'msg err'; msg.textContent = err.message; t.disabled = false; } return; }
     if (t.classList.contains('more2')) { t.parentNode.querySelectorAll('li[hidden]').forEach(l => l.hidden = false); t.remove(); } });
   // the box grows with what is written, up to a limit, then scrolls
   root.addEventListener('input', e => { const ta = e.target; if (ta.tagName !== 'TEXTAREA') return; ta.style.height = 'auto'; ta.style.height = Math.min(ta.scrollHeight + 2, PHONE ? 160 : 260) + 'px'; });
   root.addEventListener('submit', async e => { e.preventDefault(); const f = e.target, ta = f.querySelector('textarea'), msg = f.querySelector('.msg'), go = f.querySelector('.go');
     const body = ta.value.trim(); if (!body) return; go.disabled = true; msg.className = 'msg'; msg.textContent = 'Posting…';
-    if (!ME().town) { try { setMe({ town: await locate(), checked: true }); } catch (err) { await approx(); } }
+    if (!ME().town) { try { setMe(await locate()); } catch (err) { await approx(); } }
     const me = ME(); if (!me.town) { msg.className = 'msg err'; msg.textContent = 'Tap Use my location so your entry can go on the map'; go.disabled = false; return; }
-    try { await post({ story: f.dataset.story || null, name: me.name || shortName(S.user.full) || 'Neighbor', town: me.town, checked: !!me.checked, body });
+    try { await post({ story: f.dataset.story || null, name: me.name || shortName(S.user.full) || 'Neighbor', town: me.town, checked: !!me.checked, ll: me.ll || null, place: me.town === OUT ? me.place || null : null, body });
       ta.value = ''; redraw(); paintAll(); } catch (err) { msg.className = 'msg err'; msg.textContent = err.message; go.disabled = false; } });
 }
 const list = (L, onId, cap = 8) => L.length ? `<ol>${L.map((e, i) => item(e, e.id === onId).replace('<li', i >= cap ? '<li hidden' : '<li')).join('')}</ol>${L.length > cap ? `<button class="more2">Show all ${L.length}</button>` : ''}` : '';
@@ -178,14 +186,16 @@ let selDay = 0, keyW = null;
 const range = () => { const G = guest(); let a = -30; for (const e of G) a = Math.min(a, dayOf(e)); return [a - 1, 2]; };
 const LIFE = 30, upTo = e => dayOf(e) <= selDay && dayOf(e) > selDay - LIFE;   // each entry shows for 30 days from the day it was written
 const life = e => upTo(e) ? Math.min(1, 1.15 - (selDay - dayOf(e)) / LIFE) : 0;   // and fades out over them
-function paintGB() { if (!active) return; const G = guest().filter(upTo), L = town ? G.filter(e => e.town === town) : G, towns = new Set(G.filter(e => TN.has(e.town)).map(e => e.town)).size;
-  $gbb.innerHTML = `<h2>${town ? esc(town) : 'Guestbook'}</h2><p class="sub">${town ? `${L.length} ${L.length === 1 ? 'entry' : 'entries'} · <button data-all>All towns</button>` : `${G.length} ${G.length === 1 ? 'entry' : 'entries'} from ${towns} ${towns === 1 ? 'town' : 'towns'}`}</p>
+function paintGB() { if (!active) return; const G = guest().filter(upTo), L = town ? G.filter(e => where(e) === town) : G, towns = new Set(G.map(where)).size, word = G.some(e => e.town === OUT) ? ['place', 'places'] : ['town', 'towns'];
+  $gbb.innerHTML = `<h2>${town ? esc(town) : 'Guestbook'}</h2><p class="sub">${town ? `${L.length} ${L.length === 1 ? 'entry' : 'entries'} · <button data-all>All ${word[1]}</button>` : `${G.length} ${G.length === 1 ? 'entry' : 'entries'} from ${towns} ${towns === 1 ? word[0] : word[1]}`}</p>
     <div class="cm">${box(null)}${list(L, onId, 30)}</div>`;
   drawTrack();
   lastKey = ''; }
 const $gbb = card.querySelector('#gbb'); wire($gbb, paintGB);
-$gbb.addEventListener('click', e => { if (e.target.closest('[data-all]')) { town = null; onId = null; paintGB(); } });
-card.querySelector('#gbx').onclick = () => { card.classList.remove('show'); town = null; onId = null; lastKey = ''; };
+const back = () => { town = null; onId = null; if (window.ccWxAt) window.ccWxAt(null); }; // the sky goes back to right now
+$gbb.addEventListener('click', e => { if (e.target.closest('[data-all]')) { back(); paintGB(); return; }
+  const li = e.target.closest('li[data-id]'); if (li && !e.target.closest('button')) { const it = E.find(x => x.id === li.dataset.id); if (it && it.id !== onId) openEntry(it); } });
+card.querySelector('#gbx').onclick = () => { card.classList.remove('show'); back(); lastKey = ''; };
 function paintAll() { paintCard(); paintGB(); }
 const fmtDay = i => { const d = dayAt(i); return i === 0 ? 'Today' : MON[d.getMonth()] + ' ' + d.getDate() + (d.getFullYear() !== day0.getFullYear() ? ', ' + d.getFullYear() : ''); };
 function drawTrack() { if (!slotEl) return; const [D0, D1] = range(), DAYS = D1 - D0, fx = i => (i - D0 + .5) / DAYS;
@@ -198,16 +208,16 @@ function drawTrack() { if (!slotEl) return; const [D0, D1] = range(), DAYS = D1 
   for (const e of G) { const i = dayOf(e), b = bin(i), n = (lanes[b] = (lanes[b] || 0) + 1) - 1, cols = Math.ceil(cnt[b] / rows), per = Math.ceil(cnt[b] / cols);
     const c = Math.floor(n / per), k = n % per, lane = k === 0 ? 0 : (k % 2 ? 1 : -1) * Math.ceil(k / 2), dx = (c - (cols - 1) / 2) * gap;
     const el = document.createElement('div'); el.className = 'ev' + (!upTo(e) ? ' later' : '') + (e.id === onId ? ' on' : ''); el.style.cssText = `left:calc(${fx(i) * 100}% + ${dx}px);top:${top + lane * gap}px;background:${e.checked ? '#7fd6a4' : '#f2c46b'}${upTo(e) && e.id !== onId ? ';opacity:' + Math.max(.3, life(e)).toFixed(2) : ''}`;
-    el.title = e.name + ' · ' + e.town; el._e = e; slotEl.append(el); }
+    el.title = e.name + ' · ' + where(e); el._e = e; slotEl.append(el); }
   const hd = document.createElement('div'); hd.className = 'hd'; hd.style.left = fx(Math.min(selDay, 0)) * 100 + '%'; hd.innerHTML = `<div class="lb">${fmtDay(selDay)}</div>`; slotEl.append(hd);
   if (keyW) { keyW.textContent = S && S.user ? 'Write' : 'Sign the guestbook'; if (!small) slotEl.parentNode.append(keyW); else if (keyW.parentNode !== document.body) document.body.append(keyW); } }
-function openEntry(e) { town = e.town; onId = e.id; if (!upTo(e)) selDay = Math.min(0, dayOf(e)); card.classList.add('show'); paintGB();
+function openEntry(e) { town = where(e); onId = e.id; flyTo(e); if (window.ccWxAt) window.ccWxAt(new Date(e.created_at).getTime()); /* its place, and the sky as it was when it was written */ if (!upTo(e)) selDay = Math.min(0, dayOf(e)); card.classList.add('show'); paintGB();
   const li = $gbb.querySelector(`li[data-id="${e.id}"]`); if (li) { li.hidden = false; li.scrollIntoView({ block: 'nearest' }); } }
 function mountTrack(slot) { slotEl = document.createElement('div'); slotEl.id = 'gbtrack'; slot.append(slotEl);
-  keyW = document.createElement('button'); keyW.id = 'gbw'; keyW.onclick = e => { e.stopPropagation(); card.classList.add('show'); town = null; onId = null; paintGB(); const ta = $gbb.querySelector('textarea'); if (ta) ta.focus(); };
+  keyW = document.createElement('button'); keyW.id = 'gbw'; keyW.onclick = e => { e.stopPropagation(); card.classList.add('show'); back(); paintGB(); const ta = $gbb.querySelector('textarea'); if (ta) ta.focus(); };
   keyW.addEventListener('pointerdown', e => e.stopPropagation());
   let drag = false; const at = e => { const [D0, D1] = range(), r = slotEl.getBoundingClientRect(); return Math.max(D0, Math.min(0, D0 + Math.floor((e.clientX - r.left) / r.width * (D1 - D0)))); };
-  const set = i => { if (i === selDay) return; selDay = i; if (onId != null && !E.some(e => e.id === onId && upTo(e))) onId = null; paintGB(); };
+  const set = i => { if (i === selDay) return; selDay = i; if (onId != null && !E.some(e => e.id === onId && upTo(e))) { onId = null; if (window.ccWxAt) window.ccWxAt(null); } paintGB(); };
   slotEl.addEventListener('pointerdown', e => { const dot = e.target.closest('.ev'); if (dot) { e.stopPropagation(); openEntry(dot._e); return; }
     drag = true; slotEl.setPointerCapture(e.pointerId); set(at(e)); });
   slotEl.addEventListener('pointermove', e => { if (drag) set(at(e)); });
@@ -215,12 +225,48 @@ function mountTrack(slot) { slotEl = document.createElement('div'); slotEl.id = 
   drawTrack(); }
 addEventListener('resize', () => { if (active) drawTrack(); });
 
-// dots: each entry at its town's point, spread on a sunflower spiral so every one can be tapped
+// dots: each entry over where its writer was (blurred to ~450 m; older entries without a position at their town's point), spread on a
+// sunflower spiral where several share a spot so every one can be tapped. Writers outside the county: dots floating out in space
+// in the real direction of their place, farther for farther places (distance squeezed: 100 km ~ 75 km out, the far side of the world ~ 240 km)
 const cv = document.createElement('canvas'); Object.assign(cv.style, { position: 'fixed', inset: '0', width: '100%', height: '100%', pointerEvents: 'none', zIndex: 19, display: 'none' });
 document.body.append(cv); const g2 = cv.getContext('2d');
 let lastKey = '', pc = null, dots = [];
-function spots() { const by = new Map(), out = []; for (const e of [...guest()].reverse()) { if (!upTo(e)) continue; const t = TN.get(e.town); if (!t) continue; const i = by.get(t.n) || 0; by.set(t.n, i + 1);
-    const r = 140 * Math.sqrt(i), a = i * 2.39996; out.push([t.x + r * Math.cos(a), t.z + r * Math.sin(a), e, t]); } return out; }
+const C0 = [37.92, -121.95]; let c0 = null;
+const sceneOf = (lat, lon) => { const [E_, N_] = ll2utm(lat, lon); return [E_ - 589000, 4196500 - N_]; };
+function spaceAt(lat, lon) { c0 = c0 || sceneOf(...C0); const d = hav(C0[0], C0[1], lat, lon), y = Math.sin((lon - C0[1]) * D2R) * Math.cos(lat * D2R),
+    x = Math.cos(C0[0] * D2R) * Math.sin(lat * D2R) - Math.sin(C0[0] * D2R) * Math.cos(lat * D2R) * Math.cos((lon - C0[1]) * D2R), th = Math.atan2(y, x), R = 45e3 + 3e4 * Math.log2(1 + d / 1e5);
+  return [c0[0] + R * Math.sin(th), 3000 + .05 * R, c0[1] - R * Math.cos(th)]; }
+const posOf = e => { if (e._p !== undefined) return e._p; let p = null;
+  if (e.town === OUT) { if (e.ll) p = spaceAt(e.ll[0], e.ll[1]); }
+  else if (e.ll) { const [x, z] = sceneOf(e.ll[0], e.ll[1]); p = [x, null, z]; } else { const t = TN.get(e.town); if (t) p = [t.x, null, t.z]; }
+  return (e._p = p); };
+function spots() { const by = new Map(), out = []; for (const e of [...guest()].reverse()) { if (!upTo(e)) continue; const p = posOf(e); if (!p) continue; const k = p.join(), i = by.get(k) || 0; by.set(k, i + 1);
+    const sp = p[1] === null ? 140 : 900, r = sp * Math.sqrt(i), a = i * 2.39996; out.push([p[0] + r * Math.cos(a), p[1] === null ? null : p[1] + r * Math.sin(a) * .6, p[2] + (p[1] === null ? r * Math.sin(a) : 0), e]); } return out; }
+const DIABLO = [6485, 1173, 3266];
+// fly: an entry in the county is framed like a News story, Mount Diablo in view behind it; one from outside is seen from behind Diablo, looking out past it to the dot
+let anim = null;
+function flyTo(e) { const p = posOf(e), cc = window.cc; if (!p || !cc) return; const { camera, controls, THREE } = cc;
+  const probe = camera.clone(); probe.far = 1e7; probe.updateProjectionMatrix(); const Q = new THREE.Vector3(), D = new THREE.Vector3(...DIABLO);
+  const phone = innerWidth < 700, cardW = card.classList.contains('show') && !phone ? (card.offsetWidth + 24) / innerWidth * 2 : 0;
+  const cardT = phone && card.classList.contains('show') ? card.getBoundingClientRect().top - 20 : innerHeight - 110; /* phones: the list covers the lower part */
+  const x0 = -.9, x1 = .9 - cardW, y0 = 1 - 2 * (Math.min(innerHeight - 110, cardT) / innerHeight), y1 = phone ? 1 - 2 * (96 / innerHeight) : .9, minUp = (controls.minDistance || 1800) + 100;
+  const on = (v, P, T) => { probe.position.copy(P); probe.lookAt(T); probe.updateMatrixWorld(); Q.copy(v).project(probe); return Q.z < 1 && Q.x > x0 && Q.x < x1 && Q.y > y0 && Q.y < y1 ? [Q.x, Q.y] : null; };
+  let P = null, T = null;
+  if (p[1] !== null) { const S_ = new THREE.Vector3(...p), u = S_.clone().sub(D).setY(0).normalize();
+    for (let L = 6000; L < 4e5 && !P; L *= 1.08) for (const s of [.5, .4, .6, .3]) { const T_ = D.clone().lerp(S_, s), C = D.clone().addScaledVector(u, -L); C.y = Math.max(D.y, ground(C.x, C.z) || 0) + L * .45;
+      const a = on(D, C, T_), b = a && on(S_, C, T_); if (a && b && Math.abs(a[0] - b[0]) < (x1 - x0) * .9) { P = C; T = T_; break; } } }
+  else { const F = new THREE.Vector3(p[0], ground(p[0], p[2]) || 0, p[2]), u = new THREE.Vector3(D.x - F.x, 0, D.z - F.z); if (u.length() < 4000) u.set(0, 0, -1); u.normalize();
+    const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2 - .1;
+    for (const th of [40, 34, 28, 22, 16]) { const t = th * D2R; for (let L = 11000; L < 2e5; L *= 1.06) { let C = F.clone().addScaledVector(u, -L * Math.cos(t)); C.y += L * Math.sin(t); if (C.y < ground(C.x, C.z) + minUp) continue;
+        probe.position.copy(C); probe.lookAt(F); probe.updateMatrixWorld(); const hpp = L * Math.tan(camera.fov * Math.PI / 360), right = new THREE.Vector3().setFromMatrixColumn(probe.matrixWorld, 0), up = new THREE.Vector3().setFromMatrixColumn(probe.matrixWorld, 1);
+        const mv = right.multiplyScalar(-cx * hpp * camera.aspect).add(up.multiplyScalar(-cy * hpp)), C2 = C.clone().add(mv), T2 = F.clone().add(mv);
+        if (on(D, C2, T2)) { P = C2; T = T2; break; } } if (P) break; } }
+  if (!P && p[1] !== null) { const S_ = new THREE.Vector3(...p), M = D.clone().lerp(S_, .5).setY(0), cy = (y0 + y1) / 2; /* flat map (light devices), or no angled view fits: straight down over both */
+    for (let h = 2e4; h < 1.2e6 && !P; h *= 1.08) { const C = M.clone(), T_ = M.clone(); C.y = h; C.z += .001; const hpp = h * Math.tan(camera.fov * Math.PI / 360); C.z += cy * hpp; T_.z += cy * hpp; C.x -= (x0 + x1) / 2 * hpp * camera.aspect; T_.x -= (x0 + x1) / 2 * hpp * camera.aspect;
+      if (on(D, C, T_) && on(S_, C, T_)) { P = C; T = T_; } } }
+  if (!P) return; controls.autoRotate = false; const sl = document.getElementById('seal'); if (sl) sl.classList.add('moved');
+  const p0 = camera.position.clone(), t0 = controls.target.clone(), k0 = performance.now(), dist = Math.max(controls.maxDistance, P.distanceTo(T) * 1.2); controls.maxDistance = dist;
+  anim = () => { let k = Math.min(1, (performance.now() - k0) / 1800); k = k < .5 ? 2 * k * k : 1 - (-2 * k + 2) ** 2 / 2; camera.position.lerpVectors(p0, P, k); controls.target.lerpVectors(t0, T, k); controls.update(); if (cc.kick) cc.kick(2); if (k >= 1) anim = null; }; }
 function draw() { const { camera, THREE } = window.cc, dpr = Math.min(devicePixelRatio, PHONE ? 3 : 2), w = innerWidth, h = innerHeight, cw = Math.round(w * dpr), ch = Math.round(h * dpr);
   if (cv.width !== cw || cv.height !== ch) { cv.width = cw; cv.height = ch; lastKey = ''; }
   const key = town + '|' + onId + '|' + E.length + '|' + selDay + camera.matrixWorld.elements.join() + camera.projectionMatrix.elements[0] + w + h; if (key === lastKey) return; lastKey = key;
@@ -228,24 +274,27 @@ function draw() { const { camera, THREE } = window.cc, dpr = Math.min(devicePixe
   pc = pc || camera.clone(); pc.copy(camera); pc.far = 1e7; pc.updateProjectionMatrix(); pc.updateMatrixWorld();
   const m = new THREE.Matrix4().multiplyMatrices(pc.projectionMatrix, pc.matrixWorldInverse).elements, q = [0, 0];
   const proj = (x, y, z) => { const cw_ = m[3] * x + m[7] * y + m[11] * z + m[15]; if (cw_ <= 0) return false; q[0] = ((m[0] * x + m[4] * y + m[8] * z + m[12]) / cw_ + 1) / 2 * w; q[1] = (1 - (m[1] * x + m[5] * y + m[9] * z + m[13]) / cw_) / 2 * h; return true; };
-  const r0 = PHONE ? 2.6 : 4;
-  for (const [x, z, e, t] of spots()) { if (!proj(x, ground(x, z) + 8, z) || q[0] < -20 || q[0] > w + 20 || q[1] < -20 || q[1] > h + 20) continue; dots.push([q[0], q[1], e]);
-    const on = e.id === onId, dim = town && e.town !== town;
+  const r0 = PHONE ? 2.6 : 4, named = new Set();
+  for (const [x, y, z, e] of spots()) { const far = y !== null; if (!proj(x, far ? y : ground(x, z) + 8, z) || q[0] < -20 || q[0] > w + 20 || q[1] < -20 || q[1] > h + 20) continue; dots.push([q[0], q[1], e]);
+    const on = e.id === onId, dim = town && where(e) !== town;
     g2.globalAlpha = (dim ? .35 : 1) * (e.id === onId ? 1 : life(e)); g2.beginPath(); g2.arc(q[0], q[1], (on ? r0 * 1.7 : r0) + (PHONE ? 1 : 1.4), 0, 7); g2.fillStyle = 'rgba(8,10,14,.85)'; g2.fill();
-    g2.beginPath(); g2.arc(q[0], q[1], on ? r0 * 1.7 : r0, 0, 7); g2.fillStyle = e.checked ? '#7fd6a4' : '#f2c46b'; g2.fill(); if (on) { g2.lineWidth = 1.5; g2.strokeStyle = '#fff'; g2.stroke(); } g2.globalAlpha = 1; }
+    g2.beginPath(); g2.arc(q[0], q[1], on ? r0 * 1.7 : r0, 0, 7); g2.fillStyle = e.checked ? '#7fd6a4' : '#f2c46b'; g2.fill(); if (on) { g2.lineWidth = 1.5; g2.strokeStyle = '#fff'; g2.stroke(); }
+    if (far && !named.has(where(e))) { named.add(where(e)); g2.font = `italic ${PHONE ? 10 : 11.5}px 'Public Sans', system-ui, sans-serif`; g2.textBaseline = 'middle'; g2.lineWidth = 3; g2.strokeStyle = 'rgba(8,10,14,.7)';
+      const tx = where(e).replace(/, .*/, ''); g2.strokeText(tx, q[0] + r0 + 6, q[1]); g2.fillStyle = 'rgba(238,240,242,.85)'; g2.fillText(tx, q[0] + r0 + 6, q[1]); }
+    g2.globalAlpha = 1; }
 }
 let down = null;
-addEventListener('pointerdown', e => { down = active && e.target.tagName === 'CANVAS' && e.target !== cv ? [e.clientX, e.clientY, performance.now()] : null; }, true);
+addEventListener('pointerdown', e => { if (active && e.target.tagName === 'CANVAS') anim = null; down = active && e.target.tagName === 'CANVAS' && e.target !== cv ? [e.clientX, e.clientY, performance.now()] : null; }, true);
 addEventListener('pointerup', e => { if (!down || !active) return; const [x, y, t] = down; down = null; if (Math.hypot(e.clientX - x, e.clientY - y) > 7 || performance.now() - t > 500) return;
   let best = null, bd = PHONE ? 16 : 12; for (const [dx, dy, it] of dots) { const d = Math.hypot(dx - e.clientX, dy - e.clientY); if (d < bd) { bd = d; best = it; } }
   if (best) openEntry(best);
-  else if (town) { town = null; onId = null; paintGB(); } }, true);
-(function loop() { requestAnimationFrame(loop); if (active && window.cc) { window.cc.camera.updateMatrixWorld(); draw(); } })();
+  else if (town) { back(); paintGB(); } }, true);
+(function loop() { requestAnimationFrame(loop); if (active && window.cc) { if (anim) anim(); window.cc.camera.updateMatrixWorld(); draw(); } })();
 
 const tab = { id: 'guestbook', label: 'Guestbook',
-  enter(slot) { active = true; cv.style.display = ''; selDay = 0; mountTrack(slot);
+  enter(slot) { active = true; cv.style.display = ''; selDay = 0; mountTrack(slot); if (window.ccWxLive) window.ccWxLive(true); /* the sky as it is right now */
     if (innerWidth >= 700) card.classList.add('show'); paintGB(); }, // phones: the map first; the list opens from the Write button or a dot
-  leave() { active = false; cv.style.display = 'none'; card.classList.remove('show'); slotEl = null; if (keyW) keyW.remove(); keyW = null; town = null; onId = null; } };
+  leave() { active = false; anim = null; if (window.ccWxLive) window.ccWxLive(false); cv.style.display = 'none'; card.classList.remove('show'); slotEl = null; if (keyW) keyW.remove(); keyW = null; town = null; onId = null; } };
 if (window.ccTabs) window.ccTabs.add(tab); else addEventListener('cctabs-ready', () => window.ccTabs.add(tab), { once: true });
 
 // ---- prepared behind the loading screen: towns, the signed-in user, every entry

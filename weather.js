@@ -543,6 +543,10 @@ function sunLight(alt) { const h = Math.max(-.5, alt), m = 1 / (Math.sin(h * D2R
   const o = c.map(x => Math.max(0, L + (x - L) * sat)), om = Math.max(...o);
   return { c: new THREE.Color(o[0] / om, o[1] / om, o[2] / om), k }; }
 const C = (r, g, b) => new THREE.Color(r, g, b), mixC = (a, b, t) => a.clone().lerp(b, Math.min(1, Math.max(0, t)));
+let live = false; // the Guestbook tab shows the sky as it is right now (window.ccWxLive), without the Weather tab's dial
+// shown: the sky is up. Switching straight between Weather and Guestbook keeps it up instead of setting and rising again
+let shown = false;
+const skyOff = () => { if (!active && !live && !rw && shown) { shown = false; fadeOut(); } };
 let rwSoft = 0, rwNightMs = 0, T0rw = 0, rw = false, gl = false /* News opening light (glance) */, T = 0, sk = null, cover = 0, rainAny = false, active = false;
 function apply() { window.ccTempSig = active + ':' + Math.round(T / 6e4) + ':' + tpAt;
   sk = skyAt(T); skyVec(sk.sAz, sk.sAlt, sv); skyVec(sk.mAz, sk.mAlt, mv);
@@ -616,7 +620,7 @@ addEventListener('keydown', e => { if (!active || (e.key !== 'ArrowLeft' && e.ke
   const k = e.key === 'ArrowLeft' ? -1 : 1, h = 36e5, n = k < 0 ? Math.ceil(T / h) * h - h : Math.floor(T / h) * h + h, t = Math.max(t0(), Math.min(t1(), n)); T = isNow(t) ? Date.now() : t; apply(); });
 
 // rain moves; everything else only when something changes
-let lastF = 0, lastR = 0; (function loop(t) { requestAnimationFrame(loop); if (!active && !gl) return;
+let lastF = 0, lastR = 0; (function loop(t) { requestAnimationFrame(loop); if (!active && !gl && !live) return;
   if (clouds.visible && cover > .002) { cloudU.time.value = t / 1000; cc.kick(1); }
   // the drops fall about three streak lengths a second at any zoom: at the real 9 m/s a streak seen from across the county would
   // take minutes to move its own length and look frozen
@@ -626,9 +630,9 @@ let lastF = 0, lastR = 0; (function loop(t) { requestAnimationFrame(loop); if (!
 
 // newest pictures every 10 minutes while the tab is open
 let refreshing = false;
-setInterval(async () => { if (!active || refreshing || document.hidden) return; refreshing = true;
+setInterval(async () => { if (!(active || live) || refreshing || document.hidden) return; refreshing = true;
   try { await getObs(); if (Date.now() - fcAt > 36e5) await getForecast(); if (Date.now() - tpAt > 36e5) await getTemps(); const end = Math.floor(Date.now() / STEP) * STEP, want = []; for (let t = end - 3 * STEP; t <= end; t += STEP) if (!sat.has(t) || !rad.has(t)) want.push(t);
-    await getFrames(want); for (const m of [sat, rad]) for (const t of [...m.keys()]) if (t < dayStart() - STEP) m.delete(t); if (Math.abs(Date.now() - T) < 12e5) T = Date.now(); if (active) apply(); } catch (e) { } refreshing = false; }, STEP);
+    await getFrames(want); for (const m of [sat, rad]) for (const t of [...m.keys()]) if (t < dayStart() - STEP) m.delete(t); if (Math.abs(Date.now() - T) < 12e5 || (live && pin === null)) T = Date.now(); if (active || live) apply(); } catch (e) { } refreshing = false; }, STEP);
 
 // ---- prepared during the loading screen: data, pictures, light and shaders, so the tab opens ready
 let ready = null;
@@ -696,7 +700,7 @@ function rwOverlay() { const ov0 = cc.override, base = cc.zoomNow ? cc.zoomNow()
 function sunAltQ(ms) { const n = ms / 864e5 - 10957.5, g = (357.529 + .98560028 * n) * D2R, q = 280.459 + .98564736 * n, L = (q + 1.915 * Math.sin(g) + .02 * Math.sin(2 * g)) * D2R, e = (23.439 - 3.6e-7 * n) * D2R;
   const ra = Math.atan2(Math.cos(e) * Math.sin(L), Math.cos(L)), dec = Math.asin(Math.sin(e) * Math.sin(L)), gmst = (18.697374558 + 24.06570982441908 * n) * 15, H = (gmst + LON) * D2R - ra, la = LAT * D2R;
   return Math.asin(Math.sin(la) * Math.sin(dec) + Math.cos(la) * Math.cos(dec) * Math.cos(H)) / D2R; }
-function rewind() { if (LIGHT || active || rw || !sk) return; rw = true; const T0 = Date.now(); T0rw = T0;
+function rewind() { if (LIGHT || active || rw || !sk) return; rw = true; shown = false; const T0 = Date.now(); T0rw = T0;
   unfade(); wx.on.value = 1; sky.visible = true; clouds.visible = rain.visible = false;
   const span = RW_DAYS * 864e5 + ((T0 - Date.UTC(2000, 0, 1, 21)) % 864e5 + 864e5) % 864e5; /* ends on a bright early afternoon (about 1 PM in the county), so the light never finishes dark */
   // no nights, sunrise to sunset and back to sunrise at once. Time is weighted by the sun's height: full weight with the
@@ -721,7 +725,7 @@ function rewind() { if (LIGHT || active || rw || !sk) return; rw = true; const T
     rw = false; fadeOut(() => { T = Date.now(); ov.show(); histStars(true, true); }, true); }; /* the streaks have shrunk back to points as it slowed; those stars stay and brighten */
   requestAnimationFrame(step); }
 // from any tab: from Weather it starts once Weather has handed back (news.js runs leave() after this capture handler)
-document.addEventListener('click', e => { const b = e.target.closest && e.target.closest('#mode button[data-m="hist"]'); if (b && !b.classList.contains('on')) { if (active) setTimeout(rewind, 0); else rewind(); setTimeout(() => { if (!rw && !hs) histStars(true); }, 60); } }, true);
+document.addEventListener('click', e => { const b = e.target.closest && e.target.closest('#mode button[data-m="hist"]'); if (b && !b.classList.contains('on')) { if (active || live) setTimeout(rewind, 0); else rewind(); setTimeout(() => { if (!rw && !hs) histStars(true); }, 60); } }, true);
 document.addEventListener('click', e => { const b = e.target.closest && e.target.closest('#mode button'); if (b && b.dataset.m !== 'hist') histStars(false); }, true);
 // the History map has the night sky's stars over it, bright, at their real places for now (after the rewind, fading in
 // with the labels). Only the stars and planets: the map keeps its usual light and the background stays as it is
@@ -788,10 +792,21 @@ let wxLabels = (() => { try { return localStorage.getItem('cc-wxlabels') !== 'of
 const showLabels = () => { window.ccLabels = active && !wxLabels ? false : !window.ccLayers || window.ccLayers.towns !== false; window.ccWxBare = active && !wxLabels;
   if (labBtn) { labBtn.classList.toggle('off', !wxLabels); labBtn.setAttribute('aria-pressed', wxLabels); labBtn.title = wxLabels ? 'Hide town names, temperatures and town lines' : 'Show town names, temperatures and town lines'; } cc.kick(3); cc.controls.dispatchEvent({ type: 'change' }); };
 const tab = { id: 'weather', label: 'Weather',
-  enter(slot) { unfade(); if (trails) trails.visible = false; active = true; rw = false; wx.on.value = 1; for (const o of [sky, clouds, rain]) o.visible = true; T = Date.now(); mountTrack(slot); apply(); faceLight(); if (fromGl) fromGl = false; else fadeIn(); /* from the News opening light it is already lit */
+  enter(slot) { const was = shown && !fading; shown = true; unfade(); if (trails) trails.visible = false; active = true; rw = false; wx.on.value = 1; for (const o of [sky, clouds, rain]) o.visible = true; T = Date.now(); mountTrack(slot); apply(); faceLight(); if (fromGl) fromGl = false; else if (!was) fadeIn(); /* from the News opening light it is already lit */
     const left = document.getElementById('stl'); labBtn = document.createElement('button'); labBtn.id = 'wxlab'; labBtn.textContent = 'Labels';
     labBtn.onclick = e => { e.stopPropagation(); wxLabels = !wxLabels; try { localStorage.setItem('cc-wxlabels', wxLabels ? 'on' : 'off'); } catch (er) { } showLabels(); };
     if (left) left.before(labBtn); else slot.before(labBtn); showLabels(); },
-  leave() { active = false; window.ccTempSig = 'off'; slotEl = null; if (labBtn) { labBtn.remove(); labBtn = null; } showLabels(); fadeOut(); } };
+  leave() { active = false; window.ccTempSig = 'off'; slotEl = null; if (labBtn) { labBtn.remove(); labBtn = null; } showLabels(); setTimeout(skyOff, 0); } };
 if (window.ccTabs) window.ccTabs.add(tab); else addEventListener('cctabs-ready', () => window.ccTabs.add(tab), { once: true });
+// the live sky for other tabs (the Guestbook): today's sun or moon, stars, clouds and rain as they are now, faded in and out like
+// Weather's own; it follows the clock minute by minute and takes the new pictures every 10 minutes
+window.ccWxLive = on => { if (LIGHT || !sk) return;
+  if (on) { if (live || active) return; const was = shown && !fading; live = true; shown = true; gl = false; unfade(); if (trails) trails.visible = false; rw = false; wx.on.value = 1; for (const o of [sky, clouds, rain]) o.visible = true; T = Date.now(); apply(); if (!was) fadeIn(); }
+  else { if (!live) return; live = false; pin = null; pinRun++; setTimeout(skyOff, 0); } };
+setInterval(() => { if (live && !active && !rw && pin === null) { T = Date.now(); apply(); } }, 6e4);
+// the Guestbook's entries: the sky at the moment one was written (ms), or back to now (null); the clock runs up to it over 1.6 s, at most half a day
+let pin = null, pinRun = 0;
+window.ccWxAt = ms => { if (!live || active || rw) return; pin = ms == null ? null : +ms; const to = pin ?? Date.now(), from = Math.abs(to - T) > 432e5 ? to - Math.sign(to - T) * 432e5 : T, t0 = performance.now(), run = ++pinRun;
+  const step = () => { if (run !== pinRun || !live || active || rw) return; const u = Math.min(1, (performance.now() - t0) / 1600), e = u * u * (3 - 2 * u); T = from + (to - from) * e; apply(); cc.kick(2); if (u < 1) requestAnimationFrame(step); };
+  requestAnimationFrame(step); };
 window.ccWx = { get T() { return T; }, set T(v) { T = v; apply(); }, sat, rad, get obs() { return obs; }, get cover() { return cover; }, get sky() { return sk; }, cloudU, rainU, starU, apply }; // for testing

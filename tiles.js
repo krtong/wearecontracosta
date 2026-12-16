@@ -25,7 +25,10 @@ export async function setupTiles({ THREE, model, camera, renderer, maskT, shadeT
   const atlases = new Map();
   const atlas = id => { let v = atlases.get(id); if (v) atlases.delete(id); else v = Promise.all([loadImg(base + 'h_' + id + '.webp'), loadImg(base + 'p_' + id + '.webp')]);
     atlases.set(id, v); /* a deep-level atlas decodes to 64 MB; phones keep one, plus the small whole-county ones (t_0..t_3) */
-    const deep = [...atlases.keys()].filter(k => k[0] !== 't'); while (deep.length > (lite ? 1 : 8)) atlases.delete(deep.shift()); return v; };
+    /* kept by decoded size, not by count, so the small atlases aren't thrown out and decoded again and again:
+       a level-7 atlas counts 64, a level-4 one 1; same ceiling as before (8 deep atlases, 1 on phones) */
+    const units = k => 4 ** Math.max(+k.split('_').pop() - 4, 0), deep = [...atlases.keys()].filter(k => k[0] !== 't'); let used = deep.reduce((a, k) => a + units(k), 0);
+    while (deep.length > 1 && used > (lite ? 64 : 512)) { used -= units(deep[0]); atlases.delete(deep.shift()); } return v; };
   const cut = (im, i, j, w) => { const c = document.createElement('canvas'); c.width = c.height = w; c.getContext('2d').drawImage(im, i * w, j * w, w, w, 0, 0, w, w); return c; };
   const pair = async key => {
     if (!man.atlas) return Promise.all([src(key, 'png').then(loadImg), src(key, 'jpg').then(loadImg)]);
@@ -96,13 +99,25 @@ export async function setupTiles({ THREE, model, camera, renderer, maskT, shadeT
 
   const pixels = im => { const c = document.createElement('canvas'); c.width = im.width; c.height = im.height; const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(im, 0, 0); return g.getImageData(0, 0, im.width, im.height).data; };
 
+  // Every tile has the same grid, so its triangles and picture coordinates are made once and shared (memory):
+  // each tile keeps only its own heights and lighting normals, and the normals' CPU copy is let go once on the GPU
+  let LAY = null; const dropArray = function () { this.array = new Float32Array(0); };
+  const layout = () => { if (LAY) return LAY; const N = NV * NV, nE = 4 * NV, U = new Float32Array((N + nE) * 2);
+    const edge = []; for (let i = 0; i < NV; i++) edge.push(i); for (let j = 0; j < NV; j++) edge.push(j * NV + NV - 1);
+    for (let i = NV - 1; i >= 0; i--) edge.push((NV - 1) * NV + i); for (let j = NV - 1; j >= 0; j--) edge.push(j * NV);
+    for (let j = 0; j < NV; j++) for (let i = 0; i < NV; i++) { const k = j * NV + i; U[k * 2] = (0.5 + 255 * i / (NV - 1)) / 256; U[k * 2 + 1] = 1 - (0.5 + 255 * j / (NV - 1)) / 256; } // texel centres at the edges, so no bleed
+    edge.forEach((k, e) => { const v = N + e; U[v * 2] = U[k * 2]; U[v * 2 + 1] = U[k * 2 + 1]; });
+    const I = new ((N + nE) < 65536 ? Uint16Array : Uint32Array)((NV - 1) * (NV - 1) * 6 + (SKIRT ? nE - 1 : 0) * 6); let t = 0;
+    for (let j = 0; j < NV - 1; j++) for (let i = 0; i < NV - 1; i++) { const a = j * NV + i, b = a + 1, d = a + NV, f = d + 1; I[t++] = a; I[t++] = d; I[t++] = b; I[t++] = b; I[t++] = d; I[t++] = f; } // same winding as the 20 m surface: up normals face front
+    for (let e = 0; e < (SKIRT ? nE - 1 : 0); e++) { const a = edge[e], b = edge[e + 1], c = N + e, d = N + e + 1; I[t++] = a; I[t++] = b; I[t++] = c; I[t++] = c; I[t++] = b; I[t++] = d; }
+    return LAY = { edge, U: new THREE.BufferAttribute(U, 2), I: new THREE.BufferAttribute(I, 1) }; };
   const build = (z, x, y, hIm, img, pt = null) => {
     const { S, x0, z0 } = box(z, x, y), sp = S / (NV - 1), hp = pt?.height ? null : pixels(hIm), N = NV * NV;
     const h = pt?.height || new Float32Array(N);
     if (hp) for (let i = 0; i < N; i++) h[i] = (hp[i * 4] * 256 + hp[i * 4 + 1]) / 50 - 60 + (pt && pt.dz ? pt.dz[i] : 0);
-    const sk = Math.max(4, S / 30), nE = 4 * NV, P = new Float32Array((N + nE) * 3), U = new Float32Array((N + nE) * 2), Nn = new Float32Array((N + nE) * 3);
+    const sk = Math.max(4, S / 30), nE = 4 * NV, P = new Float32Array((N + nE) * 3), Nn = new Float32Array((N + nE) * 3);
     for (let j = 0; j < NV; j++) for (let i = 0; i < NV; i++) {
-      const k = j * NV + i; P[k * 3] = x0 + i * sp; P[k * 3 + 1] = h[k]; P[k * 3 + 2] = z0 + j * sp; U[k * 2] = (0.5 + 255 * i / (NV - 1)) / 256; U[k * 2 + 1] = 1 - (0.5 + 255 * j / (NV - 1)) / 256; // texel centres at the edges, so no bleed
+      const k = j * NV + i; P[k * 3] = x0 + i * sp; P[k * 3 + 1] = h[k]; P[k * 3 + 2] = z0 + j * sp;
       if (pt?.normal) continue;
       const hl = h[j * NV + Math.max(i - 1, 0)], hr = h[j * NV + Math.min(i + 1, NV - 1)], hu = h[Math.max(j - 1, 0) * NV + i], hd = h[Math.min(j + 1, NV - 1) * NV + i];
       const dx = (hr - hl) / (sp * ((i > 0) + (i < NV - 1))), dz = (hd - hu) / (sp * ((j > 0) + (j < NV - 1)));
@@ -110,15 +125,11 @@ export async function setupTiles({ THREE, model, camera, renderer, maskT, shadeT
     }
     if (pt?.normal) Nn.set(pt.normal);
     // skirts: a short wall hanging from each edge hides cracks against neighbours at other levels
-    const edge = []; for (let i = 0; i < NV; i++) edge.push(i); for (let j = 0; j < NV; j++) edge.push(j * NV + NV - 1);
-    for (let i = NV - 1; i >= 0; i--) edge.push((NV - 1) * NV + i); for (let j = NV - 1; j >= 0; j--) edge.push(j * NV);
-    edge.forEach((k, e) => { const v = N + e; P[v * 3] = P[k * 3]; P[v * 3 + 1] = P[k * 3 + 1] - sk; P[v * 3 + 2] = P[k * 3 + 2]; /* straight down, so it fills any crack against a neighbour at another level */ U[v * 2] = U[k * 2]; U[v * 2 + 1] = U[k * 2 + 1]; Nn.set(Nn.subarray(k * 3, k * 3 + 3), v * 3); });
-    const I = new Uint32Array((NV - 1) * (NV - 1) * 6 + nE * 6); let t = 0;
-    for (let j = 0; j < NV - 1; j++) for (let i = 0; i < NV - 1; i++) { const a = j * NV + i, b = a + 1, d = a + NV, f = d + 1; I[t++] = a; I[t++] = d; I[t++] = b; I[t++] = b; I[t++] = d; I[t++] = f; } // same winding as the 20 m surface: up normals face front
-    for (let e = 0; e < (SKIRT ? nE - 1 : 0); e++) { const a = edge[e], b = edge[e + 1], c = N + e, d = N + e + 1; I[t++] = a; I[t++] = b; I[t++] = c; I[t++] = c; I[t++] = b; I[t++] = d; }
+    const { edge, U, I } = layout();
+    edge.forEach((k, e) => { const v = N + e; P[v * 3] = P[k * 3]; P[v * 3 + 1] = P[k * 3 + 1] - sk; P[v * 3 + 2] = P[k * 3 + 2]; /* straight down, so it fills any crack against a neighbour at another level */ Nn.set(Nn.subarray(k * 3, k * 3 + 3), v * 3); });
     const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.BufferAttribute(P, 3)); g.setAttribute('uv', new THREE.BufferAttribute(U, 2)); g.setAttribute('normal', new THREE.BufferAttribute(Nn, 3));
-    g.setIndex(new THREE.BufferAttribute(I.subarray(0, t), 1)); g.computeBoundingSphere(); g.computeBoundingBox();
+    g.setAttribute('position', new THREE.BufferAttribute(P, 3)); g.setAttribute('uv', U); g.setAttribute('normal', new THREE.BufferAttribute(Nn, 3).onUpload(dropArray));
+    g.setIndex(I); g.computeBoundingSphere(); g.computeBoundingBox();
     g.boundingSphere.radius += maxDrop(x0, z0, S);
     let tex; if (pt) tex = pt.tex; else { tex = new THREE.Texture(img); tex.flipY = true; tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 8; tex.needsUpdate = true; }
     tex.onUpdate = () => { const im = tex.image; if (im && im.getContext) im.width = im.height = 1; else if (im && im.data) im.data = null; }; // once on the GPU, drop the CPU copy (memory)
@@ -128,7 +139,7 @@ export async function setupTiles({ THREE, model, camera, renderer, maskT, shadeT
 
   const fadeOld = (m, ms) => { const t = m.material; t.transparent = true; t.depthWrite = false; t.polygonOffset = true; t.polygonOffsetFactor = -1; t.polygonOffsetUnits = -4; t.needsUpdate = true;
     outgoing.push({ m, t0: performance.now(), ms }); };
-  const kill = m => { m.visible = false; group.remove(m); m.geometry.dispose(); m.userData.baseMap?.dispose(); m.material.map.dispose(); m.material.dispose(); };
+  const kill = m => { m.visible = false; group.remove(m); const g = m.geometry; g.setIndex(null); g.deleteAttribute('uv'); /* shared by every tile: only this tile's own buffers go */ g.dispose(); m.userData.baseMap?.dispose(); m.material.map.dispose(); m.material.dispose(); };
   const load = (key, pre = false) => {
     if (cache.has(key)) return; cache.set(key, { state: 'queued', used: frame, pre }); queue.push(key);
   };

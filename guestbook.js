@@ -4,7 +4,8 @@ import { ground } from './terrain.js';
 // firestore.rules, kept outside the site). Each entry carries the writer's town in Contra Costa; guest book entries show as dots at their town.
 // Everything (the entries, the signed-in user) is fetched while the loading screen is up: window.ccGbReady().
 // Towns: gb_towns.json, US Census 2024 Gazetteer place points for the 53 Contra Costa cities and CDPs.
-const FIREBASE = null;   // the Firebase web app's config { apiKey, authDomain, projectId, appId }; null = the feature stays off
+const FIREBASE = { apiKey: 'AIzaSyBBVSqgob12lO_mtWBq2GnmtWvAYH3FDHc', authDomain: 'we-are-contra-costa.firebaseapp.com', projectId: 'we-are-contra-costa',
+  appId: '1:282936533983:web:5b4dbbb720ef56cf61da6a' };   // Firebase web app config (public by design; access is decided by the Firestore rules); null = feature off
 const PROVIDERS = ['google'];   // sign-in buttons shown, in order ('google', 'facebook')
 const CFG = window.ccGbConfig || (FIREBASE && { app: FIREBASE, providers: PROVIDERS });
 if (!CFG) { window.ccGbReady = () => Promise.resolve(); } else {

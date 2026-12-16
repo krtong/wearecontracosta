@@ -183,6 +183,7 @@ function select(d) { dispatchEvent(new Event('ccselect'));
     ${S.url ? `<a class="srcb" href="${esc(S.url)}" target="_blank" rel="noopener">Read in ${esc(srcName)} <b>↗</b></a>` : ''}
     ${(d.more || []).length ? `<div class="rel"><div class="rk">Related</div>${d.more.map(m => `<a href="${esc(m.url)}" target="_blank" rel="noopener">${esc(m.name)} · ${esc(m.title)} ↗</a>`).join('')}</div>` : ''}</div>`;
   $('#cbody .chip').onclick = e => { e.stopPropagation(); fly(d); };
+  if (window.ccComments) window.ccComments($('#cbody'), d); // comments under the story (guestbook.js)
   const mo = $('#cbody .mo'); if (mo) mo.onclick = e => { e.stopPropagation(); const r = $('#cbody .rest'), o = r.classList.toggle('open'); mo.textContent = o ? 'Less' : 'More'; };
   $('#card').classList.add('show'); $('#card').classList.add('mini'); $('#card').scrollTop = 0; lastKey = ''; updatePins(true); regionTerrain((d.shapes || []).some(s => s.kind === 'region'));
 }

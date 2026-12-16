@@ -187,8 +187,8 @@ function loadJSON(path) {
   return sharedData.get(path);
 }
 const historyCatalog = () => loadJSON('hist/catalog.json');
-const NEWS_MODULE = 'news.js?v=4';
-const WARM = ['news.json', 'categories.json', 'bridge3d.json', 'bridges3d.json', 'news.js', 'calendar.js', 'bounds.js', 'hist_ground.js', 'hist_water.js', 'hist_water.json', 'hist_franks.js', 'terrain.js', 'region_tin.json.gz', 'calendar.json', 'culture.json', 'culture.js', 'bounds/towns.json', 'bounds/places.json', 'weather.js',
+const NEWS_MODULE = 'news.js?v=5';
+const WARM = ['news.json', 'categories.json', 'bridge3d.json', 'bridges3d.json', 'news.js', 'calendar.js', 'bounds.js', 'hist_ground.js', 'hist_water.js', 'hist_water.json', 'hist_franks.js', 'terrain.js', 'region_tin.json.gz', 'calendar.json', 'culture.json', 'culture.js', 'bounds/towns.json', 'bounds/places.json', 'weather.js', 'guestbook.js', 'gb_towns.json',
   ...Object.keys(SIZES).filter(k => /^hist\/a_[0-4]_/.test(k)), ...Object.keys(SIZES).filter(k => /^tpk_naip\/[hp]_3_\d+_\d+_[45]\.webp$/.test(k))]; /* and today's photo map at the two next sharper levels and every History era down to level 4 */ // History's map atlases for the opening view are fetched by hist_ground.js (ccHistReady) behind the coin
 // the plan: everything the loading screen fetches, listed at the start so the bar's total is known from the first byte
 for (const k of [P + 'meta.json', P + 'ringz.json', PHONE ? P + 'mask.png' : 'mask.png', 'zone.png', 'strat.png', 'lut.json', P + 's120.png', PHONE ? P + 'water.png' : 'water.png', P + 'wc120.png']) want(k, 'files');
@@ -576,7 +576,7 @@ let covered = !!document.getElementById('load'), lastCov = 0;
 let underWas = false; const underView = () => { const u = camera.position.y < 0; if (u !== underWas) { underWas = u; document.body.classList.toggle('under', u); } };
 camera.near = 100; camera.updateProjectionMatrix(); renderer.setAnimationLoop(t => { if (covered && t - lastCov < 1000) return; lastCov = t; controls.update(); if (zoom) zoom.update(); renderer.render(scene, camera); });
 // the News, History and Calendar tabs come right after the first frame, before the zoom photo sets are set up
-requestAnimationFrame(() => setTimeout(() => import('./' + NEWS_MODULE).then(() => import('./calendar.js?v=3')).then(() => import('./culture.js')).then(() => import('./weather.js')).catch(e => console.error(e)), 50));
+requestAnimationFrame(() => setTimeout(() => import('./' + NEWS_MODULE).then(() => import('./calendar.js?v=3')).then(() => import('./culture.js')).then(() => import('./weather.js')).then(() => import('./guestbook.js')).catch(e => console.error(e)), 50));
 // after the model shows: the news and calendar tabs, then the full photo, terrain shading and relief pictures
 const swapIm = (t, im) => { t.dispose(); t.image = im; t.needsUpdate = true; dirty = Math.max(dirty, 3); };
 const lateLoad = async () => {
@@ -695,6 +695,9 @@ const barDone = () => { clearTimeout(barTimer); saveSteps(); LD.on = false; wind
       // the Weather tab's live satellite, radar and sky, prepared now too (weather.js)
       { const t3 = performance.now(); while (!window.ccWxReady && performance.now() - t3 < 5000) await new Promise(r => setTimeout(r, 50));
         if (window.ccWxReady) await cap(window.ccWxReady(), 45000); }
+      // the guest book and story comments (guestbook.js), fetched now too
+      { const t4 = performance.now(); while (!window.ccGbReady && performance.now() - t4 < 5000) await new Promise(r => setTimeout(r, 50));
+        if (window.ccGbReady) await cap(window.ccGbReady(), 8000); }
       if (zoom) zoom.update(); renderer.render(scene, camera); hold = true; }
     place(); dirty = Math.max(dirty, 2); lastDraw = -1e9;   // one draw at the new view now, so it is ready behind the coin
     barDone(); fly = window.coinFly(MS); fly.start.then(() => { tFly = performance.now(); });   // the coin's fly-through clock starts here
@@ -722,7 +725,9 @@ const barDone = () => { clearTimeout(barTimer); saveSteps(); LD.on = false; wind
   } else { { const t2 = performance.now(); while (!window.ccHistReady && performance.now() - t2 < 5000) await new Promise(r => setTimeout(r, 50)); // no coin: History's ground for this view is still made before the map shows
       if (window.ccHistReady) { camera.updateMatrixWorld(); await window.ccHistReady(15000).catch(() => null); }
       { const t3 = performance.now(); while (!window.ccWxReady && performance.now() - t3 < 5000) await new Promise(r => setTimeout(r, 50));
-        if (window.ccWxReady) await cap(window.ccWxReady(), 45000); } }
+        if (window.ccWxReady) await cap(window.ccWxReady(), 45000); }
+      { const t4 = performance.now(); while (!window.ccGbReady && performance.now() - t4 < 5000) await new Promise(r => setTimeout(r, 50));
+        if (window.ccGbReady) await cap(window.ccGbReady(), 8000); } }
     barDone(); covered = false; dirty = 60; L.style.transition = 'opacity .6s'; L.style.opacity = 0; await new Promise(r => setTimeout(r, 650)); }
   // the view the intro lands on (centre, distance, tilt): the seal button flies back to exactly this composition
   { const o = camera.position.clone().sub(controls.target), r = o.length(); if (!window.ccHome) window.ccHome = { t: controls.target.clone(), r, p: Math.acos(Math.max(-1, Math.min(1, o.y / r))), az: Math.atan2(o.x, o.z) }; }

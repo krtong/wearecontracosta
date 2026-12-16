@@ -22,9 +22,18 @@ const TOD = (() => { const K = SUN.am ? [[-12, 'night'], [-9, 'dawn'], [-4, 'daw
     const t = (a - h0) / (h1 - h0); return n0 === n1 || t <= 0 ? [n0, n0, 0] : t >= 1 ? [n1, n1, 0] : [n0, n1, t * t * (3 - 2 * t)]; } }
   return ['day', 'day', 0]; })();
 const two = TOD[2] > 0;
+// glyphs.js PACK 1: all positions then all triangles, each the difference from the one before (per glyph), low bytes then
+// high bytes (it gzips smaller); rebuilt here into the plain layout, glyph by glyph: int16 positions, then uint16 triangles
+function unpackGlyphs(m) { const b = Uint8Array.from(atob(m.DATA), c => c.charCodeAt(0)); if (!m.PACK) return b.buffer;
+  const nP = m.IDX.reduce((a, g) => a + g.nv * 3, 0), nI = m.IDX.reduce((a, g) => a + g.ni, 0), out = new ArrayBuffer(b.length);
+  const word = (o, n, i) => (b[o + i] | b[o + n + i] << 8) << 16 >> 16; let o = 0, pi = 0, ii = 0;
+  for (const g of m.IDX) { const P = new Int16Array(out, o, g.nv * 3); o += g.nv * 6; const s = [0, 0, 0];
+    for (let k = 0; k < g.nv * 3; k++) P[k] = s[k % 3] += word(0, nP, pi++);
+    const I = new Uint16Array(out, o, g.ni); o += g.ni * 2; let t = 0; for (let k = 0; k < g.ni; k++) I[k] = t += word(2 * nP, nI, ii++); }
+  return out; }
 const LOAD = { pic: img('tod/pic_' + TOD[0] + '.webp'), bg: img('tod/bg_' + TOD[0] + '.webp'),
   pic2: two ? img('tod/pic_' + TOD[1] + '.webp') : null, bg2: two ? img('tod/bg_' + TOD[1] + '.webp') : null, dz: img('dz.webp', true), mr: img('mr.webp', true), ao: img('ao.webp', true), nm: img('nm.webp', true),
-  gl: import('./glyphs.js' + V).then(m => [m.IDX, Uint8Array.from(atob(m.DATA), c => c.charCodeAt(0)).buffer]) };
+  gl: import('./glyphs.js' + V).then(m => [m.IDX, unpackGlyphs(m)]) };
 const R = 1, T = 0.11, AR = 0.022, DEP = 0.9; // radius, coin thickness, raised lettering and lips, how deep the scene reaches behind the face
 const RINGS = 320, SEG = 720, REEDS = 150, SPIN = 24; // SPIN = seconds per turn
 const renderer = new THREE.WebGLRenderer({ canvas: cv, antialias: true, alpha: true, stencil: true });

@@ -243,7 +243,7 @@ async function getMask() { try { const bm = await createImageBitmap(await (await
   const c = document.createElement('canvas'); c.width = bm.width; c.height = bm.height; const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(bm, 0, 0);
   const d = g.getImageData(0, 0, c.width, c.height).data, a = new Uint8Array(c.width * c.height); for (let i = 0; i < a.length; i++) a[i] = d[i * 4];
   const t = new THREE.DataTexture(a, c.width, c.height, THREE.RedFormat, THREE.UnsignedByteType); t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearMipmapLinearFilter;
-  t.generateMipmaps = true; t.anisotropy = 4; t.needsUpdate = true; wx.streets.value = t; } catch (e) { } }
+  t.generateMipmaps = true; t.anisotropy = 4; t.onUpdate = () => { t.image.data = null; }; /* once on the GPU, let the CPU copy go (13 MB) */ t.needsUpdate = true; wx.streets.value = t; } catch (e) { } }
 async function getNight() { for (const l of ['VIIRS_Black_Marble', 'VIIRS_CityLights_2012']) { try { const im = await pixelsOf(BM(l)); if (!im) continue;
   resample(im, nightVal, nightArr); nightT.needsUpdate = true; skyGlowBuild(); return; } catch (e) { } } }
 // ---- light pollution. The same Black Marble

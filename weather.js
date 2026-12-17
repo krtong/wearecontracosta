@@ -261,10 +261,10 @@ function buildTwinkle() { if (!TW_OK || !maskPx || twPts) return; const { a, w, 
     if (nl < .12) continue; xs.push(X, Math.pow(nl, 1.3), Z); }
   const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(xs, 3));
   twPts = new THREE.Points(g, new THREE.ShaderMaterial({ uniforms: twU, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
-    vertexShader: `${HGL} ${CVGL} uniform sampler2D mT; uniform float t, k, px, vh; varying float vA;
+    vertexShader: `${HGL} uniform sampler2D mT; uniform float t, k, px, vh; varying float vA;
       vec2 muOf(vec2 xz){ return vec2((xz.x + ${cx.toFixed(1)}) / ${W.toFixed(1)}, 1.0 - (xz.y + ${cy.toFixed(1)}) / ${H.toFixed(1)}); }
       float h1(float n){ return fract(sin(n) * 43758.5453); }
-      void main(){ vec3 p = vec3(position.x, hAt(position.xz) + 4.0, position.z); vec4 mv = viewMatrix * vec4(CV(p), 1.0); gl_Position = projectionMatrix * mv;
+      void main(){ vec3 p = vec3(position.x, hAt(position.xz) + 4.0, position.z); p.y -= dot(p.xz, p.xz) * ${CK}; vec4 mv = viewMatrix * vec4(p, 1.0); gl_Position = projectionMatrix * mv;
         float d = -mv.z, path = 1.0 - smoothstep(0.12, 0.85, abs(normalize(p - cameraPosition).y)), m = smoothstep(300.0, 8000.0, d) * mix(0.6, 1.0, path);
         float r = h1(position.x * 0.0137 + position.z * 0.0291), tt = t * (2.2 + 1.6 * r) + 37.0 * r, i = floor(tt), f = fract(tt); f = f * f * (3.0 - 2.0 * f);
         float n = mix(h1(i * 1.73 + r * 91.0), h1((i + 1.0) * 1.73 + r * 91.0), f);

@@ -239,13 +239,45 @@ const BM = l => `https://gibs.earthdata.nasa.gov/wms/epsg4326/best/wms.cgi?SERVI
 const nightVal = im => { const n = im.w * im.h, o = new Float32Array(n), d = im.d; for (let i = 0; i < n; i++) { const L = .3 * d[i * 4] + .59 * d[i * 4 + 1] + .11 * d[i * 4 + 2]; o[i] = Math.min(1, Math.max(0, (L - 40) / 215)) * 255; } return o; };
 // where the photo may glow at night: roads only, roofs cut out; 8 m (16 m on phones); lights/mask.py made it
 wx.sbox.value.set(-cx, -cy, W, H);
+let maskPx = null;
 async function getMask() { try { const bm = await createImageBitmap(await (await fetch(PHONE || cc.renderer.capabilities.maxTextureSize < 10000 ? 'lights/mask_16m.webp' : 'lights/mask_8m.webp')).blob());
   const c = document.createElement('canvas'); c.width = bm.width; c.height = bm.height; const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(bm, 0, 0);
   const d = g.getImageData(0, 0, c.width, c.height).data, a = new Uint8Array(c.width * c.height); for (let i = 0; i < a.length; i++) a[i] = d[i * 4];
   const t = new THREE.DataTexture(a, c.width, c.height, THREE.RedFormat, THREE.UnsignedByteType); t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearMipmapLinearFilter;
-  t.generateMipmaps = true; t.anisotropy = 4; t.needsUpdate = true; wx.streets.value = t; } catch (e) { } }
+  t.generateMipmaps = true; t.anisotropy = 4; t.needsUpdate = true; wx.streets.value = t; maskPx = { a, w: c.width, h: c.height }; } catch (e) { } }
 async function getNight() { for (const l of ['VIIRS_Black_Marble', 'VIIRS_CityLights_2012']) { try { const im = await pixelsOf(BM(l)); if (!im) continue;
   resample(im, nightVal, nightArr); nightT.needsUpdate = true; skyGlowBuild(); return; } catch (e) { } } }
+// ---- twinkle: distant town lights shimmer through the air. A made-up effect, not data: tiny points (about 2-3 pixels at any distance)
+// sit on the brightest speck of lit street in each ~48 m square (the same lit streets and Black Marble lights as the glow above), and
+// each flickers on its own; none close up, strongest far away. The speed rides random gusts (1.5-4x) and lulls like wind.
+const TW_OK = !LIGHT && !matchMedia('(prefers-reduced-motion: reduce)').matches;
+const twU = { mT: { value: maskT }, hT: { value: hT }, hN: { value: new THREE.Vector2(HC, HR) }, t: { value: 0 }, k: { value: 0 }, px: { value: 1 }, vh: { value: 800 } };
+let twPts = null;
+function buildTwinkle() { if (!TW_OK || !maskPx || twPts) return; const { a, w, h } = maskPx, st = Math.max(2, Math.round(48 / (W / w))), xs = [];
+  for (let j = 0; j + st <= h; j += st) for (let i = 0; i + st <= w; i += st) { let b = 0, bi = 0, bj = 0;
+    for (let y = j; y < j + st; y++) for (let x = i; x < i + st; x++) { const v = a[y * w + x]; if (v > b) { b = v; bi = x; bj = y; } }
+    if (b < 200) continue; const X = -cx + (bi + .5) / w * W, Z = -cy + (bj + .5) / h * H;
+    const tu = Math.min(TW - 1, Math.max(0, Math.floor((X - BX) / BW * TW))), tv = Math.min(TH - 1, Math.max(0, Math.floor((Z - BZ) / BH * TH))), nl = nightArr[tv * TW + tu] / 255;
+    if (nl < .12) continue; xs.push(X, Math.pow(nl, 1.3), Z); }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(xs, 3));
+  twPts = new THREE.Points(g, new THREE.ShaderMaterial({ uniforms: twU, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+    vertexShader: `${HGL} ${CVGL} uniform sampler2D mT; uniform float t, k, px, vh; varying float vA;
+      vec2 muOf(vec2 xz){ return vec2((xz.x + ${cx.toFixed(1)}) / ${W.toFixed(1)}, 1.0 - (xz.y + ${cy.toFixed(1)}) / ${H.toFixed(1)}); }
+      float h1(float n){ return fract(sin(n) * 43758.5453); }
+      void main(){ vec3 p = vec3(position.x, hAt(position.xz) + 4.0, position.z); vec4 mv = viewMatrix * vec4(CV(p), 1.0); gl_Position = projectionMatrix * mv;
+        float d = -mv.z, path = 1.0 - smoothstep(0.12, 0.85, abs(normalize(p - cameraPosition).y)), m = smoothstep(300.0, 8000.0, d) * mix(0.6, 1.0, path);
+        float r = h1(position.x * 0.0137 + position.z * 0.0291), tt = t * (2.2 + 1.6 * r) + 37.0 * r, i = floor(tt), f = fract(tt); f = f * f * (3.0 - 2.0 * f);
+        float n = mix(h1(i * 1.73 + r * 91.0), h1((i + 1.0) * 1.73 + r * 91.0), f);
+        /* where many points share a pixel (far away) only a few stay, brighter, so the shimmer stays specks and the total light stays about the same */
+        float cp = 48.0 * projectionMatrix[1][1] * 0.5 * vh / max(d, 1.0) / (2.5 * px), cov = cp * cp, keep = min(1.0, cov * 3.0);
+        vA = r < keep && texture2D(mT, muOf(position.xz)).r > 0.5 ? k * m * position.y * min(1.0, cov) / keep * (0.4 + 1.1 * smoothstep(0.15, 0.85, n)) : 0.0; gl_PointSize = 2.5 * px; }`,
+    fragmentShader: `varying float vA; void main(){ if (vA < 0.004) discard; vec2 q = gl_PointCoord - 0.5; float e = exp(-dot(q, q) * 14.0); gl_FragColor = vec4(vec3(1.0, 0.78, 0.5) * e * vA * 0.6, 1.0); }` }));
+  twPts.frustumCulled = false; twPts.renderOrder = 1; twPts.visible = false; scene.add(twPts); maskPx = null; }
+// lulls at 1.5-2.2x for 4-30 s, gusts at 2.6-4x for 2-12 s; a gust picks up in about a second and dies away over about three
+const twG = { v: 2, to: 2, until: 0, gust: false, ph: 0, now: 0 };
+const twStep = dt => { const g = twG; g.now += dt; if (g.now >= g.until) { g.gust = !g.gust; const r = Math.random();
+    g.to = g.gust ? 2.6 + 1.4 * r : 1.5 + .7 * r; g.until = g.now + (g.gust ? 2 + 10 * Math.random() ** 1.5 : 4 + 26 * Math.random() ** 1.5); }
+  g.v += (g.to - g.v) * (1 - Math.exp(-dt / (g.to > g.v ? .9 : 3))); g.ph = (g.ph + dt * g.v) % 3600; return g.ph; };
 // ---- light pollution. The same Black Marble
 // lights, spread out the way skyglow spreads (a near blur of about 1.5 km and a far one of about 5 km), light thin layers of air stacked
 // from 60 m to about 2.5 km over the box: brightest low over the brightest towns, thinning with height. Seen across the county the
@@ -620,7 +652,11 @@ addEventListener('keydown', e => { if (!active || (e.key !== 'ArrowLeft' && e.ke
   const k = e.key === 'ArrowLeft' ? -1 : 1, h = 36e5, n = k < 0 ? Math.ceil(T / h) * h - h : Math.floor(T / h) * h + h, t = Math.max(t0(), Math.min(t1(), n)); T = isNow(t) ? Date.now() : t; apply(); });
 
 // rain moves; everything else only when something changes
-let lastF = 0, lastR = 0; (function loop(t) { requestAnimationFrame(loop); if (!active && !gl && !live) return;
+// the twinkle redraws the still map up to 60 times a second while the lights are on (while it turns it draws every frame anyway)
+let lastF = 0, lastR = 0, lastTw = 0, lastTwF = 0; (function loop(t) { requestAnimationFrame(loop);
+  const K = twPts ? wx.nk.value * wx.on.value : 0; if (twPts) { twPts.visible = K > .002; twU.k.value = K; twU.px.value = renderer.getPixelRatio(); twU.vh.value = renderer.domElement.height; }
+  if (K > .002) { twU.t.value = twStep(Math.min(.1, (t - (lastTwF || t)) / 1000)); lastTwF = t; if (t - lastTw > 15) { lastTw = t; cc.kick(1); } } else lastTwF = 0;
+  if (!active && !gl && !live) return;
   if (clouds.visible && cover > .002) { cloudU.time.value = t / 1000; cc.kick(1); }
   // the drops fall about three streak lengths a second at any zoom: at the real 9 m/s a streak seen from across the county would
   // take minutes to move its own length and look frozen
@@ -640,7 +676,7 @@ let ready = null;
 const fetched = (() => { const end = Math.floor(Date.now() / STEP) * STEP, times = []; for (let t = end; t >= dayStart() - STEP; t -= STEP) times.push(t);
   return Promise.all([getObs(), getFrames(times), getForecast(), getTemps(), getNight(), getMask()]); })();
 window.ccWxReady = () => ready || (ready = (async () => { prep(.02);
-  await fetched; T = Date.now();
+  await fetched; buildTwinkle(); T = Date.now();
   // build everything once, hidden behind the coin, so the first click shows it at once
   const was = wx.on.value; wx.on.value = 1; apply(); for (const o of [sky, clouds, rain]) o.visible = true;
   try { renderer.compile(scene, camera); } catch (e) { }

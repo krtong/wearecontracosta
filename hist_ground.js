@@ -188,7 +188,7 @@ async function build() {
       if (!id) return null;
       let bmp;
       try {
-        const response = await fetch(historyURL('hist/'+id+'.webp',cat));
+        const response = await fetch(historyURL('hist/'+(id.includes('.')?id:id+'.webp'),cat));
         if (!response.ok) throw Error('Photo unavailable');
         // These photo tiles already cover the whole square, including water
         // codes. Without overlays, skip canvas readback and pixel loops.

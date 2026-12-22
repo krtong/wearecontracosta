@@ -187,7 +187,7 @@ function loadJSON(path) {
   return sharedData.get(path);
 }
 const historyCatalog = () => loadJSON('hist/catalog.json');
-const NEWS_MODULE = 'news.js?v=5';
+const NEWS_MODULE = 'news.js?v=6';
 const WARM = ['news.json', 'categories.json', 'bridge3d.json', 'bridges3d.json', 'news.js', 'calendar.js', 'bounds.js', 'hist_ground.js', 'hist_water.js', 'hist_water.json', 'hist_franks.js', 'terrain.js', 'region_tin.json.gz', 'calendar.json', 'culture.json', 'culture.js', 'bounds/towns.json', 'bounds/places.json', 'weather.js', 'guestbook.js', 'fb.js', 'gb_towns.json',
   ...Object.keys(SIZES).filter(k => /^hist\/a_[0-4]_/.test(k)), ...Object.keys(SIZES).filter(k => /^tpk_naip\/[hp]_3_\d+_\d+_[45]\.webp$/.test(k))]; /* and today's photo map at the two next sharper levels and every History era down to level 4 */ // History's map atlases for the opening view are fetched by hist_ground.js (ccHistReady) behind the coin
 // the plan: everything the loading screen fetches, listed at the start so the bar's total is known from the first byte
@@ -208,7 +208,7 @@ const warm = (async () => { await mapIn; const q = WARM.slice(); await Promise.a
       // Module preload and import share the browser's module map.
       const link = document.createElement('link');
       link.rel = 'modulepreload';
-      link.href = u === 'hist_ground.js' ? 'hist_ground.js?v=2' : u === 'hist_water.js' ? 'hist_water.js?v=1' : u === 'news.js' ? NEWS_MODULE : u === 'calendar.js' ? 'calendar.js?v=3' : u === 'bounds.js' ? 'bounds.js?v=3' : u === 'fb.js' ? 'fb.js?v=1' : u;
+      link.href = u === 'hist_ground.js' ? 'hist_ground.js?v=3' : u === 'hist_water.js' ? 'hist_water.js?v=1' : u === 'news.js' ? NEWS_MODULE : u === 'calendar.js' ? 'calendar.js?v=3' : u === 'bounds.js' ? 'bounds.js?v=3' : u === 'fb.js' ? 'fb.js?v=1' : u;
       link.onload = link.onerror = () => fin(want(u));
       document.head.append(link);
     } else if (u.endsWith('.json')) {

@@ -12,7 +12,7 @@ self.addEventListener('fetch', e => {
   const u = new URL(r.url); if (u.origin !== self.location.origin) return;
   if (r.mode === 'navigate') { man = null; getMan(); return; } // a page load: the page itself from the network, and a fresh list
   const p = u.pathname;
-  if (/\/(tpk_naip|hist)\/[^/]+\.(webp|json)$/.test(p) && !p.endsWith('catalog.json') && !p.endsWith('manifest.json')) {
+  if (/\/(tpk_naip|hist)\/[^/]+\.(webp|avif|json)$/.test(p) && !p.endsWith('catalog.json') && !p.endsWith('manifest.json')) {
     e.respondWith(caches.open(C).then(async c => { const hit = await c.match(r); if (hit) return hit;
       const res = await fetch(r); if (res.ok) { c.put(r, res.clone()).catch(() => { });
         if (u.search) c.keys(r, { ignoreSearch: true }).then(ks => ks.forEach(k => { if (new URL(k.url).search !== u.search) c.delete(k); })).catch(() => { }); } // a History map rebuilt under a new ?v= replaces the old copy

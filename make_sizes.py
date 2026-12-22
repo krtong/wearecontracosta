@@ -5,7 +5,7 @@ import json
 import os
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
-EXT = ('.json', '.png', '.jpg', '.webp', '.js', '.bin', '.gz')
+EXT = ('.json', '.png', '.jpg', '.webp', '.avif', '.js', '.bin', '.gz')
 out = {}
 for d in ['', 'lite', 'tpk_naip', 'hist', 'bounds', 'lights']:
     for f in sorted(os.listdir(os.path.join(ROOT, d) if d else ROOT)):

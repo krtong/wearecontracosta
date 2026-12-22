@@ -510,38 +510,44 @@ const clouds = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.ShaderMa
     float d = c * prof; return clamp((d - n * er) / (1.0 - n * er), 0.0, 1.0); }
   float hg(float mu, float g){ float g2 = g * g; return (1.0 - g2) / pow(1.0 + g2 - 2.0 * g * mu, 1.5); }
   float densAt(vec3 p){ vec2 u = (p.xz - box.xy) / box.zw; return dens(p, texture2D(cT, u).r, texture2D(hbT, u).rg * 9000.0); }
-  void main(){ vec3 ro = cameraPosition, rd = normalize(vW - ro);
-    { vec3 fw = max(fwidth(vW) * 6.0, vec3(1.0)), lo = vW - bmin, hi = bmax - vW; bvec3 on = lessThan(min(lo, hi), fw); if (int(on.x) + int(on.y) + int(on.z) >= 2) discard; }   // the box's own edges, seen edge-on
+  void main(){ vec3 ro = cameraPosition, rd = normalize(vW - ro); bool edge;
+    { vec3 fw = max(fwidth(vW) * 6.0, vec3(1.0)), lo = vW - bmin, hi = bmax - vW; bvec3 on = lessThan(min(lo, hi), fw); edge = int(on.x) + int(on.y) + int(on.z) >= 2; }
     vec3 ia = 1.0 / rd, t0 = (bmin - ro) * ia, t1 = (bmax - ro) * ia, tmn = min(t0, t1), tmx = max(t0, t1);
     float tn = max(max(max(tmn.x, tmn.y), tmn.z), 0.0), tf = min(min(tmx.x, tmx.y), tmx.z); tf = min(tf, length(vW - ro)); if (!(tf > tn + 1.0)) discard;
+    if (edge && tf - tn < 1500.0) discard;   // the box's outline, where the ray only clips a corner. Its far inside edges (where the back meets the top or bottom) have cloud in front of them, and cutting those left a bar of sky across the clouds
     { vec3 pe = CV(ro + rd * (tn + 1.0)); if (texture2D(mT, muOf(pe.xz)).r > 0.5 && pe.y < hAt(pe.xz)) discard; }
     // the county block (ground surface down to its base) between the camera and the clouds hides them, e.g. seen from underneath
     if (ro.y < bmax.y) for (int k = 0; k < 24; k++) { vec3 q = CV(ro + rd * (tn * (float(k) + 0.5) / 24.0)); if (q.y > ${meta.zmin.toFixed(1)} && texture2D(mT, muOf(q.xz)).r > 0.5 && q.y < hAt(q.xz)) discard; }   // the ray meets a hill or the county's side first
-    // long steps through empty air; once a step lands in cloud, the cloud's surface is found between it and the last step and the
-    // march goes on in short steps (a twentieth of the cloud layer's depth), so thin layers seen edge-on are still sampled finely
-    float jit = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453);
-    float dtc = max((tf - tn) / ${STEPS}.0, 25.0), dtf = clamp((bmax.y - bmin.y) / 20.0, 15.0, dtc), dt = dtc, t = tn + jit * dtc; int miss = 0; bool fine = false;
+    // long steps (0.5-1.1 km) through empty air. A long step that crosses the cloud layer's own height range where the satellite sees
+    // cloud is gone over again in short steps, so every pixel finds the same cloud; before, a thin layer was hit in one pixel and
+    // missed in the next, which drew it as loose grains. Short steps are a fourteenth of the layer's depth, longer with distance
+    float dt = 0.0, t = tn, yp = CV(ro + rd * tn).y, dc = 0.0; int miss = 0; bool fine = false;   // dc > 0: inside cloud, its step length
     float T = 1.0; vec3 col = vec3(0.0); float sunUp = smoothstep(-0.05, 0.1, dir.y);
     // water droplets throw most light forward: looking toward the sun the cloud edges glow (silver lining), away from it they're duller
     // (two Henyey-Greenstein lobes, scaled so light scattered evenly = 1)
     float mu = dot(rd, dir), ph = clamp(0.65 * hg(mu, -0.1) + 0.35 * hg(mu, 0.75), 0.0, 5.0);
-    for (int i = 0; i < ${STEPS * 3}; i++){ float ts = t; t += dt; if (ts > tf) break; vec3 p = CV(ro + rd * ts);
-      if (p.y < hAt(p.xz)) break;
-      vec2 u = (p.xz - box.xy) / box.zw; float c = texture2D(cT, u).r; if (c < 0.02) { if (fine && ++miss > 8) { dt = dtc; fine = false; } continue; }
+    for (int i = 0; i < ${STEPS * 4}; i++){ if (t >= tf) break;
+      if (!fine) { float t1 = min(t + clamp(t * 0.02, 500.0, 1100.0), tf); vec3 q = CV(ro + rd * t1); vec2 uq = (q.xz - box.xy) / box.zw, hq = texture2D(hbT, uq).rg * 9000.0;
+        if (max(texture2D(cT, uq).r, texture2D(cT, (CV(ro + rd * t).xz - box.xy) / box.zw).r) < 0.02 || max(yp, q.y) < hq.x - 60.0 || min(yp, q.y) > hq.y + 60.0) { if (q.y < hAt(q.xz)) break; yp = q.y; t = t1; continue; }
+        fine = true; miss = 0; }
+      vec3 p = CV(ro + rd * t); if (p.y < hAt(p.xz)) break; vec2 u = (p.xz - box.xy) / box.zw, hb = texture2D(hbT, u).rg * 9000.0; float c = texture2D(cT, u).r;
+      float t0s = t; dt = dc > 0.0 ? dc : max(clamp((hb.y - hb.x) / (14.0 * max(abs(rd.y), 0.02)), 60.0, max(180.0, t * 0.005)), (tf - t) / float(${STEPS * 4} - i)); t += dt;
+      if (c < 0.02 || p.y < hb.x || p.y > hb.y) { dc = 0.0; if (++miss > 6) { fine = false; yp = p.y; } continue; }
+      miss = 0;
       // inside the county and 400 m from its edge, so no cloud hangs in front of the county's sides
       vec2 mu = muOf(p.xz); if (any(lessThan(mu, vec2(0.003))) || any(greaterThan(mu, vec2(0.997)))) continue; vec2 e = vec2(${(400 / W).toFixed(6)}, ${(400 / H).toFixed(6)});
       float m = 0.2 * (texture2D(mT, mu).r + texture2D(mT, mu + vec2(e.x, 0.0)).r + texture2D(mT, mu - vec2(e.x, 0.0)).r + texture2D(mT, mu + vec2(0.0, e.y)).r + texture2D(mT, mu - vec2(0.0, e.y)).r); if (m < 0.97) continue;
-      vec2 hb = texture2D(hbT, u).rg * 9000.0; float d = dens(p, c, hb); if (d < 0.004) { if (fine && ++miss > 8) { dt = dtc; fine = false; } continue; }
-      miss = 0;
-      if (!fine) {   // a long step landed in cloud: find the surface between it and the last step (no rings), then go on in short steps
-        float a0 = ts - dt, a1 = ts; for (int k = 0; k < 6; k++) { float am = 0.5 * (a0 + a1); if (densAt(CV(ro + rd * am)) > 0.004) a1 = am; else a0 = am; }
-        p = CV(ro + rd * a1); u = (p.xz - box.xy) / box.zw; c = texture2D(cT, u).r; hb = texture2D(hbT, u).rg * 9000.0; d = max(dens(p, c, hb), 0.004); dt = max(dtf, (tf - a1) / float(${STEPS * 3} - i)); t = a1 + dt; fine = true; }   // short steps, but never so short the ray can't reach its far end
+      float d = dens(p, c, hb); if (d < 0.001) { dc = 0.0; continue; }
+      if (dc == 0.0) {   // just met the cloud: find its surface between the last step and this one, then go on from there in short steps that slowly grow
+        float a0 = max(t0s - dt, tn), a1 = t0s; for (int k = 0; k < 6; k++) { float am = 0.5 * (a0 + a1); if (densAt(CV(ro + rd * am)) > 0.001) a1 = am; else a0 = am; }
+        dc = dt = clamp((hb.y - hb.x) / 12.0, 25.0, 90.0); p = CV(ro + rd * (a1 + 0.5 * dc)); t = a1 + dc; u = (p.xz - box.xy) / box.zw; c = texture2D(cT, u).r; hb = texture2D(hbT, u).rg * 9000.0; d = dens(p, c, hb); }
+      else dc *= 1.07;
       float ld = 0.0; for (int j = 1; j <= ${LSTEPS}; j++) ld += densAt(p + dir * (140.0 * float(j * j)));
       // sunlight reaching this point (Beer's law, plus a weaker term for light scattered many times inside the cloud, which goes deeper)
       float Tl = max(exp(-ld * 3.0), 0.25 * exp(-ld * 0.75)), h = clamp((p.y - hb.x) / max(hb.y - hb.x, 40.0), 0.0, 1.0);
       float pw = 1.0 - exp(-d * 4.0);   // 'powder': thin cloud edges catch less of the light scattered inside
       vec3 lum = sc * (0.3 + 0.45 * h) + lc * Tl * (0.35 + 0.55 * pw) * sunUp * ph; float r = texture2D(rT, u).r; lum *= 1.0 - 0.45 * smoothstep(0.1, 0.6, r);
-      float a = 1.0 - exp(-d * dt * 0.012); col += T * a * lum; T *= 1.0 - a; if (T < 0.02) break; }
+      float a = 1.0 - exp(-d * dt * 0.009); col += T * a * lum; T *= 1.0 - a; if (T < 0.02) break; }
     if (T > 0.995) discard; gl_FragColor = vec4(col, 1.0 - T) * op; }` }));
 clouds.frustumCulled = false; clouds.renderOrder = 3; clouds.visible = false; scene.add(clouds);
 
@@ -595,17 +601,18 @@ function apply() { window.ccTempSig = active + ':' + Math.round(T / 6e4) + ':' +
   const day = sm(-6, 6, sk.sAlt), sunUp = sm(-.8, 5, sk.sAlt), moonUp = sm(-.8, 5, sk.mAlt) * (1 - sm(-4, 2, sk.sAlt)); // moonlight counts once the sun is down
   const warm = 1 - sm(2, 32, sk.sAlt), sl = sunLight(sk.sAlt);
   const sunC = sl.c, sunI = 2.6 * sunUp * Math.pow(sl.k, .35) * (1.08 - .2 * cover) * (1 + .6 * (1 - sm(2, 15, sk.sAlt)));   // golden hour: the low sun's light reads stronger on the land   // a little stronger under a clear sky, so its shadows are crisper
-  const moonI = 1.3 * sk.frac * moonUp, useSun = sunI >= moonI * .5;
+  const rwB = rw && T0rw - T > rwNightMs; /* the rewind's brighter nights only after it has left tonight, so it starts from the light News showed */
+  // a high full moon has to stay far below daylight (the map's plain daylight is about 1.9 in all): enough to see the hills by, in blue
+  const moonI = (rwB ? 1.3 : .34) * sk.frac * moonUp, useSun = sunI >= moonI * .5;
   const L = useSun ? sv : mv; wx.dir.value.copy(L); bakeLight(L);
-  lights.sun.position.copy(L).multiplyScalar(40000); lights.sun.color.copy(useSun ? sunC : C(.72, .8, 1)); lights.sun.intensity = useSun ? sunI : moonI;
+  lights.sun.position.copy(L).multiplyScalar(40000); lights.sun.color.copy(useSun ? sunC : rwB ? C(.72, .8, 1) : C(.55, .68, 1)); lights.sun.intensity = useSun ? sunI : moonI;
   // sky light: blue by day, warm in twilight, deep blue at night (a little more under a moon); greyer and softer under cloud
   const tw = sm(-14, 4, sk.sAlt), twc = 1 - Math.abs(sm(-12, 6, sk.sAlt) * 2 - 1);
   let hc = mixC(C(.32, .4, .7), C(.82, .9, 1), tw).lerp(sunC.clone().lerp(C(.95, .62, .7), .3), twc * .7); hc.lerp(C(.85, .86, .88), cover * .7);
-  const rwB = rw && T0rw - T > rwNightMs; /* the rewind's brighter nights only after it has left tonight, so it starts from the light News showed */
   if (rwB) hc.lerp(C(.6, .66, .86), .55 * (1 - tw)); /* rewind nights read as bright moonlight, never black */
   lights.hemi.color.copy(hc); lights.hemi.groundColor.copy(mixC(rwB ? C(.2, .2, .25) : C(.05, .05, .07), C(.23, .2, .18), tw));
   // under a clear sky most light comes straight from the sun and shadows are deep; under cloud the sky's light fills them in
-  lights.hemi.intensity = rwB ? 1.25 - .3 * tw + .3 * sk.frac * moonUp : (.42 + .4 * tw ** 1.6) * (.7 + .65 * cover) + .3 * sk.frac * moonUp; lights.fill.intensity = 0; // night: the towns' sky glow, and a full moon lights the land a lot more than a new one
+  lights.hemi.intensity = rwB ? 1.25 - .3 * tw + .3 * sk.frac * moonUp : (.42 + .4 * tw ** 1.6) * (.7 + .65 * cover) + .07 * sk.frac * moonUp; lights.fill.intensity = 0; // night: the towns' sky glow, and a full moon lights the land a lot more than a new one
   wx.k.value = .85; wx.h.value = cloudH; wx.nk.value = (1 - sm(-6, 1, sk.sAlt)) * nightFade; glowU.cov.value = rw || gl ? 0 : cover; // town lights on from sunset (sun 1 degree up) to dark (6 below), off again at dawn
   cloudU.bmin.value.y = Math.max(0, hLo - 20) - CDMAX; cloudU.bmax.value.y = hHi + 40; rainU.base.value = baseM;
   cloudU.lc.value.copy(useSun ? sunC : C(.72, .8, 1)).multiplyScalar(useSun ? Math.min(1, sunI / 1.6) : moonI * .5);

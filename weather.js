@@ -585,6 +585,14 @@ let live = false; // the Guestbook tab shows the sky as it is right now (window.
 // shown: the sky is up. Switching straight between Weather and Guestbook keeps it up instead of setting and rising again
 let shown = false;
 const skyOff = () => { if (!active && !live && !rw && shown) { shown = false; fadeOut(); } };
+// ---- street lights switch like real ones, by a photocell (ANSI C136.10): on when dusk falls to 10-16 lux, off when dawn reaches
+// 15-24 lux (the 1.5:1 gap of electronic cells, so none flickers around one level). Every lamp has its own level inside that range,
+// so they come on one after another over a few minutes; this gives the share that is on (tiles.js picks which)
+// daylight on level ground under a clear sky, in lux, by the sun's altitude in degrees (Seidelmann 1992, Explanatory Supplement to the
+// Astronomical Almanac); a full overcast leaves a quarter of it (Kasten and Czeplak 1980)
+const LUX = [[20, 3.74, 3.97, -4.07, 1.47], [5, 3.05, 13.28, -45.98, 64.33], [-.8, 2.88, 22.26, -207.64, 1034.3], [-5, 2.88, 21.81, -258.11, -858.36], [-12, 2.7, 12.17, -431.69, -1899.83]];
+const luxAt = (alt, cov) => { const k = LUX.find(q => alt >= q[0]), x = alt / 90; return k ? 10 ** (k[1] + k[2] * x + k[3] * x * x + k[4] * x ** 3) * (1 - .75 * cov ** 3.4) : 0; };
+const lampsOn = () => { const E = luxAt(sk.sAlt, cover), [lo, hi] = sk.sAz > 180 ? [10, 16] : [15, 24]; /* sun in the west: evening */ return Math.min(1, Math.max(0, (hi - E) / (hi - lo))); };
 let rwSoft = 0, rwNightMs = 0, T0rw = 0, rw = false, gl = false /* News opening light (glance) */, T = 0, sk = null, cover = 0, rainAny = false, active = false;
 function apply() { window.ccTempSig = active + ':' + Math.round(T / 6e4) + ':' + tpAt;
   sk = skyAt(T); skyVec(sk.sAz, sk.sAlt, sv); skyVec(sk.mAz, sk.mAlt, mv);
@@ -613,7 +621,7 @@ function apply() { window.ccTempSig = active + ':' + Math.round(T / 6e4) + ':' +
   lights.hemi.color.copy(hc); lights.hemi.groundColor.copy(mixC(rwB ? C(.2, .2, .25) : C(.05, .05, .07), C(.23, .2, .18), tw));
   // under a clear sky most light comes straight from the sun and shadows are deep; under cloud the sky's light fills them in
   lights.hemi.intensity = rwB ? 1.25 - .3 * tw + .3 * sk.frac * moonUp : (.42 + .4 * tw ** 1.6) * (.7 + .65 * cover) + .07 * sk.frac * moonUp; lights.fill.intensity = 0; // night: the towns' sky glow, and a full moon lights the land a lot more than a new one
-  wx.k.value = .85; wx.h.value = cloudH; wx.nk.value = (1 - sm(-6, 1, sk.sAlt)) * nightFade; glowU.cov.value = rw || gl ? 0 : cover; // town lights on from sunset (sun 1 degree up) to dark (6 below), off again at dawn
+  wx.k.value = .85; wx.h.value = cloudH; wx.nk.value = (rw ? 1 - sm(-6, 1, sk.sAlt) : lampsOn()) * nightFade; glowU.cov.value = rw || gl ? 0 : cover; // the rewind's days pass too fast for switching lamps: there the lights ease in and out
   cloudU.bmin.value.y = Math.max(0, hLo - 20) - CDMAX; cloudU.bmax.value.y = hHi + 40; rainU.base.value = baseM;
   cloudU.lc.value.copy(useSun ? sunC : C(.72, .8, 1)).multiplyScalar(useSun ? Math.min(1, sunI / 1.6) : moonI * .5);
   cloudU.sc.value.copy(hc).multiplyScalar(lights.hemi.intensity * 1.1).lerp(C(.5, .52, .6), 1 - tw); // at night cloud and fog glow from town light cloudU.op.value = 1;
@@ -846,7 +854,7 @@ if (window.ccTabs) window.ccTabs.add(tab); else addEventListener('cctabs-ready',
 window.ccWxLive = on => { if (LIGHT || !sk) return;
   if (on) { if (live || active) return; const was = shown && !fading; live = true; shown = true; gl = false; unfade(); if (trails) trails.visible = false; rw = false; wx.on.value = 1; for (const o of [sky, clouds, rain]) o.visible = true; T = Date.now(); apply(); if (!was) fadeIn(); }
   else { if (!live) return; live = false; pin = null; pinRun++; setTimeout(skyOff, 0); } };
-setInterval(() => { if (live && !active && !rw && pin === null) { T = Date.now(); apply(); } }, 6e4);
+setInterval(() => { if (((live && pin === null) || (gl && !document.hidden)) && !active && !rw) { T = Date.now(); apply(); } }, 6e4); /* gl: News left open through dusk sees its lights come on */
 // the Guestbook's entries: the sky at the moment one was written (ms), or back to now (null); the clock runs up to it over 1.6 s, at most half a day
 let pin = null, pinRun = 0;
 window.ccWxAt = ms => { if (!live || active || rw) return; pin = ms == null ? null : +ms; const to = pin ?? Date.now(), from = Math.abs(to - T) > 432e5 ? to - Math.sign(to - T) * 432e5 : T, t0 = performance.now(), run = ++pinRun;

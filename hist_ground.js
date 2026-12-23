@@ -36,7 +36,8 @@ async function build() {
     const id = resolveAtlas(key);
     if (!AT.has(id)) return null;
     let p = atlases.get(id); if (p) atlases.delete(id); else p = fetch(historyURL('hist/' + id + '.webp', cat)).then(r => r.ok ? r.blob() : null)
-      .then(b => b && createImageBitmap(b, { premultiplyAlpha: 'none', colorSpaceConversion: 'none' })).catch(() => null);
+      .then(b => b && createImageBitmap(b, { premultiplyAlpha: 'none', colorSpaceConversion: 'none' })).catch(() => null)
+      .then(im => { if (!im) { fails++; if (atlases.get(id) === p) atlases.delete(id); } return im; }); // a failed download is counted (so no tile drawn without it is saved for later visits) and asked for again next time
     atlases.set(id, p); while (atlases.size > KEEP) { const [k, q] = atlases.entries().next().value; atlases.delete(k); q.then(im => im && im.close && setTimeout(() => im.close(), 4000)); }
     return p.then(im => im && { im, sx: (x % n) * 256, sy: (y % n) * 256 }); };
   const cv = document.createElement('canvas'); cv.width = cv.height = 256; const g2 = cv.getContext('2d', { willReadFrequently: true });
@@ -79,6 +80,30 @@ async function build() {
   // painted tiles are kept per era (computers: up to ~150 MB), so moving the dial back to an era already drawn only re-sends the
   // picture; the loading screen draws every era for the opening view this way
   const memo = new Map(), MEMO = phone ? 0 : 600;
+  // Painted tiles are also kept on the device between visits (Kevin 2026-12-22: "if i hit refresh i shouldnt reload everything
+  // over again"): drawing every era for the opening view took ~12 s of the intro on each visit, most of it reading the era
+  // atlases and mixing their layers pixel by pixel. A tile is stored compressed in Cache Storage under a fingerprint of
+  // everything its picture comes from (the catalog, water, height and 1900-sheet data, the code of this file and its two
+  // helpers, and the tribe and rancho lines when they are drawn), so any change to those paints afresh and old copies go.
+  const fnv = (h, a) => { for (let i = 0; i < a.length; i++) { h ^= a[i]; h = Math.imul(h, 16777619); } return h >>> 0; };
+  const fnvS = (h, t) => { for (let i = 0; i < t.length; i++) { h ^= t.charCodeAt(i); h = Math.imul(h, 16777619); } return h >>> 0; };
+  const PSV = (async () => { let h = 2166136261; h = fnvS(h, JSON.stringify(cat)); h = fnvS(h, JSON.stringify(waterData || 0)); h = fnv(h, DZ); h = fnv(h, CD);
+    for (const f of ['./hist_ground.js', './hist_water.js', './hist_franks.js']) h = fnvS(h, await fetch(new URL(f, import.meta.url)).then(r => r.text()));
+    return h.toString(36); })().catch(() => null);
+  const hashed = new WeakMap(), hashOf = o => { if (!o) return 0; let h = hashed.get(o); if (h === undefined) { h = fnvS(2166136261, JSON.stringify(o)).toString(36); hashed.set(o, h); } return h; };
+  const PCAP = phone ? 400 : 2000, PBYTES = 256 * 256 * 4;
+  let pstore = null; const popen = () => pstore || (pstore = (async () => { const v = await PSV; if (!v || !window.caches) return null;
+    const c = await caches.open('cc-histpaint-v1'), ks = await c.keys(); let n = 0; for (const k of ks) { if (k.url.includes('/__histpaint/' + v + '/')) n++; else c.delete(k); } // copies from older data or code are let go
+    return { c, v, n }; })().catch(() => null));
+  const purl = (ps, k) => new URL('__histpaint/' + ps.v + '/' + encodeURIComponent(k), location.href).href;
+  const Z = typeof CompressionStream === 'function'; let pq = Promise.resolve(), fails = 0;
+  const pget = async k => { const ps = await popen(); if (!ps) return null; const r = await ps.c.match(purl(ps, k)); if (!r) return null;
+    const buf = await (r.headers.get('x-z') ? new Response(r.body.pipeThrough(new DecompressionStream('deflate-raw'))) : r).arrayBuffer();
+    return buf.byteLength === PBYTES + NV * NV * 4 ? { out: new Uint8Array(buf, 0, PBYTES), dz: new Float32Array(buf, PBYTES, NV * NV) } : null; };
+  const pput = async (k, r) => { const ps = await popen(); if (!ps || ps.n >= PCAP) return; ps.n++;
+    const b = new Uint8Array(PBYTES + NV * NV * 4); b.set(r.out); b.set(new Uint8Array(r.dz.buffer, r.dz.byteOffset, NV * NV * 4), PBYTES);
+    const body = Z ? await new Response(new Blob([b]).stream().pipeThrough(new CompressionStream('deflate-raw'))).blob() : b;
+    await ps.c.put(purl(ps, k), new Response(body, { headers: Z ? { 'x-z': '1' } : {} })); };
   const tex0 = (out) => { const side=Math.sqrt(out.length/4); const tex = new THREE.DataTexture(out, side, side, THREE.RGBAFormat); tex.colorSpace = THREE.SRGBColorSpace; tex.magFilter = THREE.LinearFilter;
     tex.minFilter = THREE.LinearMipmapLinearFilter; tex.generateMipmaps = true; tex.anisotropy = 8; tex.needsUpdate = true; return tex; };
   // Early terrain is an absolute elevation lattice. Every zoom level samples
@@ -153,7 +178,10 @@ async function build() {
       memo.delete(mk);
       memo.set(mk, hit);
     } else {
-      r = await paint1(key, z, x, y, y0);
+      const pk = mk + '|' + (tribesOn(y0) ? hashOf(window.ccTribeLines) : 0) + '|' + (ranchosAt(y0).length ? hashOf(window.ccRanchoAreas) : 0);
+      r = await pget(pk).catch(() => null);
+      if (!r) { const f0 = fails; r = await paint1(key, z, x, y, y0);
+        if (r && r.dz && r.out.length === PBYTES && fails === f0) { const keep = { out: r.out.slice(), dz: r.dz.slice() }; pq = pq.then(() => pput(pk, keep)).catch(() => { }); } } // stored for the next visit, one at a time, while this one goes on
       if (r && MEMO && r.out.length === 256 * 256 * 4) {
         memo.set(mk, { out: r.out.slice(), dz: r.dz });
         while (memo.size > MEMO) memo.delete(memo.keys().next().value);
@@ -238,7 +266,7 @@ async function build() {
     const side = photo ? Math.sqrt(photo.length/4) : 256;
     const shift = Math.log2(side/256);
     const wm = y0 < FIRSTMAP ? historicWater?.mask(frame(z,x,y),side) : null;
-    const np = !photo && y0 < FIRSTMAP && historicWater ? await historicWater.patch(frame(z,x,y),side).catch(() => null) : null;
+    const np = !photo && y0 < FIRSTMAP && historicWater ? await historicWater.patch(frame(z,x,y),side).catch(() => { fails++; return null; }) : null;
     const out = new Uint8Array(side * side * 4), lm = tribeMask(z, x, y, y0), rt = E ? null : ranchoTint(z, x, y, y0), sheet = era && era.kind === 'era' && era.y < 1950;
     for (let r=0; r<side; r++) {
       if (photo && r && !(r % 128)) await new Promise(resolve => setTimeout(resolve,0));

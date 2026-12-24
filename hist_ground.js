@@ -1,4 +1,5 @@
-import { createHistoricWater, waterPixel, historyURL } from './hist_water.js?v=1';
+import { historyURL } from './hist_water.js?v=2';
+import { createGrown } from './hist_grown.js';
 import { franksStage, intersectsFranks, paintFranks, tractYears } from './hist_franks.js';
 // The catalog supplies dated county maps. Earlier years use the reconstructed
 // ground with land grants and language areas selected by the History dial.
@@ -10,8 +11,7 @@ async function build() {
   const bmp = async u => createImageBitmap(await (await fetch(u)).blob(), { colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
   const px = im => { const cv = document.createElement('canvas'); cv.width = im.width; cv.height = im.height;
     const x = cv.getContext('2d', { willReadFrequently: true }); x.drawImage(im, 0, 0); return x.getImageData(0, 0, cv.width, cv.height).data; };
-  const [cat, meta, dzIm, cdIm, waterData] = await Promise.all([cc.historyCatalog(), cc.meta, bmp('hist_dz.png'), bmp('map1900_2k.png'), cc.loadJSON('hist_water.json').catch(() => null)]);
-  const historicWater = waterData ? createHistoricWater(waterData, cat) : null;
+  const [cat, meta, dzIm, cdIm] = await Promise.all([cc.historyCatalog(), cc.meta, bmp('hist_dz.png'), bmp('map1900_2k.png')]);
   // height change to the pre-colonial ground (60 m cells, whole metres + 100) and where the 1900 sheets map anything (2048-wide codes)
   const dzW = dzIm.width, dzH = dzIm.height, dzP = px(dzIm), DZ = new Int8Array(dzW * dzH); for (let i = 0; i < DZ.length; i++) DZ[i] = dzP[i * 4] - 100;
   const cdW = cdIm.width, cdH = cdIm.height, cdP = px(cdIm), CD = new Uint8Array(cdW * cdH); for (let i = 0; i < CD.length; i++) { const v = cdP[i * 4]; CD[i] = v > 0 && v < 255 ? 1 : 0; }
@@ -76,6 +76,11 @@ async function build() {
       for (const g of r.rings) g.forEach(([a, b], i) => { const px = (a - f.e0) * f.k, py = (b - f.n0) * f.k; i ? mg.lineTo(px, py) : mg.moveTo(px, py); });
       mg.closePath(); mg.fillStyle = `hsl(${HUE[r.i % HUE.length]} 55% 58%)`; mg.fill('evenodd'); }
     return any ? mg.getImageData(0, 0, 256, 256).data : null; };
+  // the same lines and tints for a grown square (corner x, z in scene metres), on a clear sheet
+  const overlay = (g, x, z, size, n) => { const k = n / size, y0 = Y;
+    for (const r of ranchosAt(y0)) { g.beginPath(); for (const ring of r.rings) { ring.forEach(([a, b], i) => i ? g.lineTo((a - x) * k, (b - z) * k) : g.moveTo((a - x) * k, (b - z) * k)); g.closePath(); } g.fillStyle = `hsl(${HUE[r.i % HUE.length]} 55% 58% / .3)`; g.fill('evenodd'); }
+    if (!tribesOn(y0)) return; g.lineJoin = g.lineCap = 'round'; g.lineWidth = 3.75 * k; g.strokeStyle = 'rgb(245 236 214 / .9)'; g.beginPath();
+    for (const line of window.ccTribeLines) line.forEach(([a, b], i) => i ? g.lineTo((a - x) * k, (b - z) * k) : g.moveTo((a - x) * k, (b - z) * k)); g.stroke(); };
   const eraAt = y0 => { let e = null; for (const l of BASE) if (l.y <= y0) e = l; return e; };
   // painted tiles are kept per era (computers: up to ~150 MB), so moving the dial back to an era already drawn only re-sends the
   // picture; the loading screen draws every era for the opening view this way
@@ -83,12 +88,12 @@ async function build() {
   // Painted tiles are also kept on the device between visits (Kevin 2026-12-22: "if i hit refresh i shouldnt reload everything
   // over again"): drawing every era for the opening view took ~12 s of the intro on each visit, most of it reading the era
   // atlases and mixing their layers pixel by pixel. A tile is stored compressed in Cache Storage under a fingerprint of
-  // everything its picture comes from (the catalog, water, height and 1900-sheet data, the code of this file and its two
-  // helpers, and the tribe and rancho lines when they are drawn), so any change to those paints afresh and old copies go.
+  // everything its picture comes from (the catalog, height and 1900-sheet data, the code of this file and its
+  // helper, and the tribe and rancho lines when they are drawn), so any change to those paints afresh and old copies go.
   const fnv = (h, a) => { for (let i = 0; i < a.length; i++) { h ^= a[i]; h = Math.imul(h, 16777619); } return h >>> 0; };
   const fnvS = (h, t) => { for (let i = 0; i < t.length; i++) { h ^= t.charCodeAt(i); h = Math.imul(h, 16777619); } return h >>> 0; };
-  const PSV = (async () => { let h = 2166136261; h = fnvS(h, JSON.stringify(cat)); h = fnvS(h, JSON.stringify(waterData || 0)); h = fnv(h, DZ); h = fnv(h, CD);
-    for (const f of ['./hist_ground.js', './hist_water.js', './hist_franks.js']) h = fnvS(h, await fetch(new URL(f, import.meta.url)).then(r => r.text()));
+  const PSV = (async () => { let h = 2166136261; h = fnvS(h, JSON.stringify(cat)); h = fnv(h, DZ); h = fnv(h, CD);
+    for (const f of ['./hist_ground.js', './hist_franks.js']) h = fnvS(h, await fetch(new URL(f, import.meta.url)).then(r => r.text()));
     return h.toString(36); })().catch(() => null);
   const hashed = new WeakMap(), hashOf = o => { if (!o) return 0; let h = hashed.get(o); if (h === undefined) { h = fnvS(2166136261, JSON.stringify(o)).toString(36); hashed.set(o, h); } return h; };
   const PCAP = phone ? 400 : 2000, PBYTES = 256 * 256 * 4;
@@ -164,6 +169,16 @@ async function build() {
     return { height: h, normal };
   }
 
+  // the early ground every 10 m for a grown square with its upper left corner at E, N, and 120 m around it
+  const earlyHeights = async (E, N) => {
+    const { step, samples, unitsPerMeter } = cat.relief, c0 = Math.round((E - X0) / step) - 12, r0 = Math.round((Y1 - N) / step) - 12, out = new Float32Array(185 * 185), last = samples * 8;
+    const col = i => Math.min(last, Math.max(0, c0 + i)), row = j => Math.min(last, Math.max(0, r0 + j)), sheets = {};
+    for (const j of [0, 184]) for (const i of [0, 184]) { const id = Math.min(7, Math.floor(col(i) / samples)) + '_' + Math.min(7, Math.floor(row(j) / samples)); sheets[id] ??= await readSheet(id); }
+    for (let j = 0; j < 185; j++) for (let i = 0; i < 185; i++) { const c = col(i), r = row(j), a = Math.min(7, Math.floor(c / samples)), b = Math.min(7, Math.floor(r / samples)), s = sheets[a + '_' + b];
+      out[j * 185 + i] = s ? s.grid[(1 + r - b * samples) * s.width + 1 + c - a * samples] / unitsPerMeter : 0; }
+    return out;
+  };
+
   const paint = async (key, z, x, y) => {
     const y0 = paintYear; if (y0 >= 2024) return null; // NAIP 2024: today's tile as it is
     // Only the affected tiles need separate copies for the levee changes.
@@ -188,99 +203,22 @@ async function build() {
       }
     }
     const surface = await terrain;
-    return r && { tex: tex0(hit ? r.out.slice() : r.out), dz: r.dz, ...surface };
+    return r && { tex: tex0(hit ? r.out.slice() : r.out), dz: r.dz, look: y0 < FIRSTMAP, ...surface };
   };
-  // The same 640 m mesh can use a larger image without new elevation vertices.
-  // Select a supported image size at the same footprint. The original tile remains the fallback.
-  const limit=Math.min(phone ? 2048 : 4096, cc.renderer?.capabilities?.maxTextureSize ?? 1024);
-  const photos=new Set(cat.photo || []), unavailable=new Set();
-  function candidates(name) {
-    const [large,medium]=cat.detailTiles?.[name] || [];
-    const base='photo_'+name;
-    return [[large,4096],[medium,2048],[photos.has(base)?base:null,1024]]
-      .filter(([key,n])=>key && n<=limit && !unavailable.has(key));
-  }
-  const detail = {
-    size(x,y,pixels,current) {
-      if (Y >= FIRSTMAP) return 256;
-      // Separate promotion and retirement thresholds to avoid oscillation.
-      for (const [,side] of candidates(x+'_'+y)) {
-        const threshold = side === 1024 ? 300 : side / 2;
-        if (pixels > threshold * (current >= side ? .78 : 1)) return side;
-      }
-      return 256;
-    },
-    async read(x,y,want) {
-      const year = paintYear;
-      const id = candidates(x+'_'+y).find(([,n]) => n === want)?.[0];
-      if (!id) return null;
-      let bmp;
-      try {
-        const response = await fetch(historyURL('hist/'+(id.includes('.')?id:id+'.webp'),cat));
-        if (!response.ok) throw Error('Photo unavailable');
-        // These photo tiles already cover the whole square, including water
-        // codes. Without overlays, skip canvas readback and pixel loops.
-        const direct = !tribeMask(7,x,y,year) && !ranchoTint(7,x,y,year) && !historicWater?.covers(frame(7,x,y));
-        bmp = await createImageBitmap(await response.blob(), {
-          premultiplyAlpha:'none', colorSpaceConversion:'none', imageOrientation:direct?'flipY':'none'
-        });
-        if (bmp.width !== want || bmp.height !== want) throw Error('Unexpected photo size');
-        if (direct) {
-          const tex = new THREE.Texture(bmp);
-          tex.colorSpace = THREE.SRGBColorSpace;
-          tex.flipY = false;
-          tex.anisotropy = 8;
-          tex.needsUpdate = true;
-          tex.onUpdate = () => bmp.close();
-          tex.addEventListener('dispose', () => bmp.close());
-          return tex;
-        }
-        const pixels = readPixels(bmp,want);
-        const result = await paint1('7/'+x+'/'+y,7,x,y,year,pixels);
-        const tex = tex0(result.out);
-        tex.onUpdate = () => { tex.image.data = null; };
-        return tex;
-      } catch {
-        bmp?.close();
-        unavailable.add(id);
-        return null;
-      }
-    }
-  };
-  function readPixels(bmp, side) {
-    const canvas = document.createElement('canvas');
-    try {
-      if (bmp.width !== side || bmp.height !== side) throw Error('Unexpected photo size');
-      canvas.width=canvas.height=side;
-      const ctx=canvas.getContext('2d', {willReadFrequently:true});
-      ctx.drawImage(bmp,0,0);
-      return ctx.getImageData(0,0,side,side).data;
-    } finally { bmp.close(); canvas.width=canvas.height=1; }
-  }
-  const paint1 = async (key, z, x, y, y0, photo = null) => {
+  const paint1 = async (key, z, x, y, y0) => {
     const era = eraAt(y0), E = await tile(era, z, x, y), P = await tile(PRE, z, x, y);
     // a photo year's few uncovered spots (2010 covers 99.1%) show the photo before it, not the pre-colonial ground
     const bi = era ? BASE.indexOf(era) : -1, U = era && era.kind === 'colour' && bi > 0 && BASE[bi - 1].kind === 'colour' ? await tile(BASE[bi - 1], z, x, y) : null;
     // the era map over the pre-colonial ground (its alpha = water code); the old printed sheets leave the bay as blank paper:
     // there the pre-colonial bay water shows
-    const side = photo ? Math.sqrt(photo.length/4) : 256;
-    const shift = Math.log2(side/256);
-    const wm = y0 < FIRSTMAP ? historicWater?.mask(frame(z,x,y),side) : null;
-    const np = !photo && y0 < FIRSTMAP && historicWater ? await historicWater.patch(frame(z,x,y),side).catch(() => { fails++; return null; }) : null;
+    const side = 256;
     const out = new Uint8Array(side * side * 4), lm = tribeMask(z, x, y, y0), rt = E ? null : ranchoTint(z, x, y, y0), sheet = era && era.kind === 'era' && era.y < 1950;
     for (let r=0; r<side; r++) {
-      if (photo && r && !(r % 128)) await new Promise(resolve => setTimeout(resolve,0));
       const o=(side-1-r)*side;
       for (let c=0; c<side; c++) {
-        const k=photo ? ((r>>shift)*256+(c>>shift))*4 : (r*side+c)*4, q=(o+c)*4;
-        const source=photo||P, index=photo ? (r*side+c)*4 : k;
+        const k=(r*side+c)*4, q=(o+c)*4;
         let R=0,G=0,B=0,A=0;
-        if(source){R=source[index]; G=source[index+1]; B=source[index+2]; A=source[index+3];}
-        if (np && A >= 250 && np[(r*side+c)*4+3]) {
-          const i = (r*side+c)*4, amount = np[i+3] / 255;
-          R += (np[i] - R) * amount; G += (np[i+1] - G) * amount; B += (np[i+2] - B) * amount;
-        }
-        if (wm && A >= 192 && wm[(r*side+c)*4+3]) [R,G,B,A] = waterPixel(R,G,B,A,wm,(r*side+c)*4);
+        if(P){R=P[k]; G=P[k+1]; B=P[k+2]; A=P[k+3];}
         if (U) { const a = U[k + 3] / 255; R = R * (1 - a) + U[k] * a; G = G * (1 - a) + U[k + 1] * a; B = B * (1 - a) + U[k + 2] * a; A = A * (1 - a) + 255 * a; }
         if (E) { let a = E[k + 3] / 255; if (sheet && P) a *= Math.min(1, Math.max(0, (P[k + 3] - 150) / 41));
           R = R * (1 - a) + E[k] * a; G = G * (1 - a) + E[k + 1] * a; B = B * (1 - a) + E[k + 2] * a; A = A * (1 - a) + 255 * a; }
@@ -295,7 +233,6 @@ async function build() {
     // that strip showed as a glossy grey 'lake' along the top of the wall
     const fill = (i0, st, n) => { let last = -1; for (let i = 0; i < n; i++) { const q = (i0 + i * st) * 4; if (out[q + 3] > 100) last = q; else if (last >= 0) { out[q] = out[last]; out[q + 1] = out[last + 1]; out[q + 2] = out[last + 2]; out[q + 3] = out[last + 3]; } }
       last = -1; for (let i = n - 1; i >= 0; i--) { const q = (i0 + i * st) * 4; if (out[q + 3] > 100) last = q; else if (last >= 0) { out[q] = out[last]; out[q + 1] = out[last + 1]; out[q + 2] = out[last + 2]; out[q + 3] = out[last + 3]; } } };
-    if (photo) return {out}; // texture-only replacement, keep existing mesh heights
     for (let r = 0; r < side; r++) fill(r * side, 1, side); for (let c = 0; c < side; c++) fill(c, side, side);
     // pre-colonial heights where the ground is pre-colonial at this year
     const S = S0 / 2 ** z, dz = new Float32Array(NV * NV);
@@ -305,29 +242,30 @@ async function build() {
       const c = Math.min(dzW - 1, Math.max(0, Math.round(e / meta.grid))), r = Math.min(dzH - 1, Math.max(0, Math.round(n / meta.grid))); dz[j * NV + i] = DZ[r * dzW + c]; }
     return { out, dz };
   };
-  const set = await cc.makeTiles({ base: cc.topSet.base, manP: Promise.resolve(man), maxLevel: DEEP, bounds: cat.relief?.bounds, allow, paint, detail, water: true, pic: null });
+  const set = await cc.makeTiles({ base: cc.topSet.base, manP: Promise.resolve(man), maxLevel: DEEP, bounds: cat.relief?.bounds, allow, paint, water: true, pic: null });
   if (!set) return null;
-  // Orbit zoom uses the ground sample spacing at the focus, independently of mesh LOD.
-  const defaultTexel=set.texel;
-  Object.defineProperty(set,'texel',{get(){
-    const p=cc.controls?.target;
-    if (!p || Y>=FIRSTMAP) return defaultTexel;
-    const side=S0/128;
-    const col=Math.floor((p.x+W/2+meta.x0-X0)/side);
-    const row=Math.floor((p.z+H/2+Y1-meta.y1)/side);
-    const selected=candidates(col+'_'+row)[0];
-    return selected ? side/selected[1] : defaultTexel;
-  }});
+  // close in, the ground before the first map is grown plant by plant (not on the light 2D map)
+  if (window.ccTier !== 'light') createGrown({ cc, cat, phone: phone || window.ccTier !== 'full', group: set.group, cells: set.grown, heights: earlyHeights, overlay,
+    on: () => live && set.group.visible && Y < FIRSTMAP && !(cc.wx && cc.wx.rwOn && cc.wx.rwOn.value > 0) }).then(g => {
+    const { update, changed, busy, drop } = set; let moved = false;
+    set.update = () => { const r = update(); moved = g.update(); return r; };
+    set.changed = () => moved || changed();
+    set.busy = () => busy() || live && g.busy();
+    set.drop = () => { g.clear(); drop(); };
+    set.closest = () => { const t = cc.controls.target; return g.at(t.x, t.z) ? 50 : 0; }; // meters: about as near as the photo map lets you go
+    grownNow = g;
+  }).catch(e => console.warn('Close ground unavailable', e));
   // Repaint when an era or a visible overlay changes.
   // At most one repaint round per 120 ms while the dial is dragged, and always one for where it stops
   const state = (y0, stage = franksStage(y0)) => [y0 >= 2024 ? 'now' : (eraAt(y0) || {}).id, ranchosAt(y0).length, tribesOn(y0), y0 < 1940, stage].join('|');
-  let rt = 0, rq = false, shown = null;
+  let rt = 0, rq = false, shown = null, grownNow = null;
   const kick = ms => {
     rt = performance.now();
     rq = false;
     // Keep queued tiles on a single year while the next dial change is throttled.
     paintYear = Y;
     shown = state(Y);
+    grownNow?.redraw();
     set.refresh(ms);
   };
   // leaving History (null) keeps the last year's tiles, so coming back needs no repaint; before History is first opened the

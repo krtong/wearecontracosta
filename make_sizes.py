@@ -7,7 +7,7 @@ import os
 ROOT = os.path.dirname(os.path.abspath(__file__))
 EXT = ('.json', '.png', '.jpg', '.webp', '.avif', '.js', '.bin', '.gz')
 out = {}
-for d in ['', 'lite', 'tpk_naip', 'hist', 'bounds', 'lights']:
+for d in ['', 'lite', 'tpk_naip', 'hist', 'bounds', 'lights', 'grown']:
     for f in sorted(os.listdir(os.path.join(ROOT, d) if d else ROOT)):
         p = os.path.join(d, f) if d else f
         if f.endswith(EXT) and os.path.isfile(os.path.join(ROOT, p)) and f not in ('sizes.json', 'hashes.json'):

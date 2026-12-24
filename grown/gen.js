@@ -178,3 +178,17 @@ export function growChunk(F, cx, cy, kinds = NT) { // plants rooted from this 32
   for (let i = 0; i < n; i++) { const o = p[tmpT[i]]++ * 4; out[o] = Math.max(0, Math.min(65535, tmpX[i] / SIZE * 65535)); out[o + 1] = Math.max(0, Math.min(65535, tmpY[i] / SIZE * 65535)); out[o + 2] = tmpS[i] << 8 | tmpH[i]; out[o + 3] = r() * 65535; }
   return { a: out, off: cnt };
 }
+// flat pictures (flat.js): where they lie in a 32 m cell. One picture is a small group of grasses, reeds or flowers of one kind, so a cell needs a few hundred of them, not thousands of plants.
+// Uint16 [x, y, size|hue, kind << 10 | seed]; shrubs come from growChunk, each with its own picture
+export const NSHRUB = TYPES.filter(T => T.kind === 'tree' || T.kind === 'shrub').length;
+export const group = T => ({ n: T.reed ? 5 : Math.max(9, Math.round(1 + T.clump[0] * T.clump[1])), spread: Math.min(1.5, .85 * T.clump[2]) });
+const GR = TYPES.map(T => T.clump ? group(T) : null), cards = new Uint16Array(4 * 6000);
+export function growCards(F, cx, cy) {
+  const r = rng(Math.round(F.E0 / CH) + cx, Math.round(-F.N0 / CH) + cy, 11), x0 = cx * CH, y0 = cy * CH, u = 65535 / SIZE; let n = 0, m0 = 0; for (let j = 2; j < CH; j += 4) for (let i = 2; i < CH; i += 4) spot[m0++] = at(F, x0 + i, y0 + j);
+  for (let t = NSHRUB; t < NT; t++) { const T = TYPES[t], G = GR[t]; if (!G) continue; let top = 0; for (let i = 0; i < m0; i++) { const d = dens(F, t, T, spot[i]); if (d > top) top = d; } if (!top) continue; top *= 1.25;
+    for (let k = Math.floor(top * CH * CH * (T.room ?? CROWD) / G.n + r()); k > 0 && n < 6000; k--) { const x = x0 + r() * CH, y = y0 + r() * CH, o = at(F, x, y); if (r() * top >= dens(F, t, T, o)) continue;
+      const hv = .5 + .33 * nz(F.E0 + x, F.N0 - y, 23, 130 + t) + .14 * (r() + r() - 1), dr = T.dry ? F.dry[o] * browns(T, F.zone[o]) * (.75 + .5 * r()) : 0, q = n++ * 4;
+      cards[q] = x * u; cards[q + 1] = y * u; cards[q + 2] = r() * 255 << 8 | Math.round(cl(hv) * 15) << 4 | Math.round(cl(dr) * 15); cards[q + 3] = t << 10 | r() * 1023; } }
+  return cards.slice(0, n * 4);
+}
+const CROWD = .62; // plants that find room, of those the rules ask for (room in rules.js for kinds that stand packed)

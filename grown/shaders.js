@@ -1,5 +1,5 @@
 // shared bits: ground height, sun shadow (plants pressed along the sun onto the ground), light
-const COMMON = `
+export const COMMON = `
 precision highp float; precision highp int; precision highp sampler2D;
 uniform sampler2D uH; uniform vec3 uSun, uGain; uniform float uCurve, uNew; uniform vec2 uOff; uniform vec4 uSC; /* shadow window: center x, z, half size, on */
 const float SZ = 1600.;
@@ -14,7 +14,7 @@ bool fresh(vec2 f){ return uNew < 1. && fract(52.9829 * fract(dot(floor(f), vec2
 vec3 lin(vec3 c){ return pow(c, vec3(2.2)); }
 vec3 gry(vec3 c){ return 1.2 * (.25 * c + .75 * dot(c, vec3(.30, .59, .11)) * vec3(1.01, .975, .90)); } /* loose gravel weathers gray */
 `;
-const LIGHT = `
+export const LIGHT = `
 uniform sampler2D uSM; uniform float uSN;
 float shade(vec3 p, float up){ if (uSC.w < .5) return 1.; vec2 q = p.xz - uSun.xz * (up / uSun.y); vec2 u = (q - uSC.xy) / uSC.z; float e = 1. - smoothstep(.86, .98, max(abs(u.x), abs(u.y))); if (e <= 0.) return 1.; u = u * .5 + .5; float d = up / 80. + .0005, s = 0.;
   vec2 t = vec2(1. / uSN); for (int i = 0; i < 4; i++) { vec2 o = vec2(i == 0 ? -.7 : i == 1 ? .7 : i == 2 ? -.35 : .35, i == 0 ? -.35 : i == 1 ? .35 : i == 2 ? .7 : -.7); s += step(1. - texture(uSM, u + o * t).r, d); } return mix(1., s * .25, e); }

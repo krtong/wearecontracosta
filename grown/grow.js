@@ -1,6 +1,6 @@
 import { bare, banks, growStones, FS, FM } from './ground.js';
-import { STONES, PATCH, BANK, POOL, SALT, GRAVEL } from './rules.js';
-import { makeFields, growChunk, st } from './gen.js';
+import { TYPES, STONES, PATCH, BANK, POOL, SALT, GRAVEL } from './rules.js';
+import { makeFields, growChunk, growCards, NSHRUB, st } from './gen.js';
 const FN = 821, CH = 32, NC = 50, S = v => 255 * Math.pow(Math.min(1, Math.max(0, v)), 1 / 2.2);
 // plants trodden away along a footpath: segments [x, y, half width] in meters
 function worn(c, x0, y0, paths) { const seg = []; for (const p of paths) for (let k = 0; k + 5 < p.length; k += 3) if (Math.max(p[k], p[k + 3]) > x0 - 4 && Math.min(p[k], p[k + 3]) < x0 + CH + 4 && Math.max(p[k + 1], p[k + 4]) > y0 - 4 && Math.min(p[k + 1], p[k + 4]) < y0 + CH + 4) seg.push(k, p);
@@ -9,14 +9,22 @@ function worn(c, x0, y0, paths) { const seg = []; for (const p of paths) for (le
     for (let s = 0; s < seg.length && keep; s += 2) { const k = seg[s], p = seg[s + 1], dx = p[k + 3] - p[k], dy = p[k + 4] - p[k + 1], u = Math.min(1, Math.max(0, ((x - p[k]) * dx + (y - p[k + 1]) * dy) / (dx * dx + dy * dy || 1))); if (Math.hypot(x - p[k] - dx * u, y - p[k + 1] - dy * u) < p[k + 2] * (.7 + .5 * ((c.a[i * 4 + 3] & 255) / 255))) keep = false; }
     if (keep) { for (let q = 0; q < 4; q++) out[n * 4 + q] = c.a[i * 4 + q]; n++; } } } off[off.length - 1] = n; return { a: out.slice(0, n * 4), off }; }
 // one strip of the square: ground, stones and plants for chunk rows c0..c1
-export function strip({ zones: z, flow, strike, E0, N0, creeks, paths = [], H, water, c0, c1 }) {
+// key: the ground worked out here is kept under this name, for the plants close by (near)
+const kept = new Map(), NTREE = TYPES.filter(T => T.kind === 'tree').length;
+export function strip({ key, zones: z, flow, strike, E0, N0, creeks, paths = [], H, water, c0, c1 }) {
   const k = banks(creeks), q = { E0, N0, w: z.w, m: z.m, zones: z.d, soil: z.soil, rock: z.rock, H, flow, strike: { a: strike, w: 19 }, bank: k.at, B: k.B };
   const a = Math.max(0, Math.floor((c0 * CH + FM - 30) / FS)), b = Math.min(FN, Math.ceil((c1 * CH + FM + 32) / FS)), r = bare(q, false, FN, a, b), F = makeFields(z, E0, N0, creeks, H, water); F.rows(a, b); F.rock = r.rock; wash(F, r, a, b); crust(F, r, a, b); shores(F, r, a, b);
   const lo = c0 ? a + 8 : 0, hi = c1 < NC ? b - 8 : FN, n = (hi - lo) * FN, soil = new Uint8Array(n * 4), stone = new Uint8Array(n * 4), wet = new Uint8Array(n);
   for (let i = 0, o = lo * FN; i < n; i++, o++) { const g = r.wet[o] ? 1 : ground(F, o); for (let c = 0; c < 3; c++) soil[i * 4 + c] = S(r.dirt[o * 3 + c] * g) + .5; soil[i * 4 + 3] = r.crack[o] * (1 - .8 * Math.min(1, F.open[o])); stone[i * 4] = r.gravel[o]; stone[i * 4 + 1] = r.rock[o]; stone[i * 4 + 2] = r.rc[o]; stone[i * 4 + 3] = r.run[o]; wet[i] = r.wet[o] || (F.zone[o] === 13 || F.zone[o] === 18 || F.zone[o] === 19 ? 5 : 0); }
-  const chunks = []; for (let cy = c0; cy < c1; cy++) for (let cx = 0; cx < NC; cx++) chunks.push({ cx, cy, ...join(worn(growChunk(F, cx, cy), cx * CH, cy * CH, paths), growStones(r, q, cx, cy, STONES)) });
+  const chunks = []; for (let cy = c0; cy < c1; cy++) for (let cx = 0; cx < NC; cx++) { const p = worn(growChunk(F, cx, cy, NSHRUB), cx * CH, cy * CH, paths); chunks.push({ cx, cy, ...join(p, growStones(r, q, cx, cy, STONES)), ...pictures(p, growCards(F, cx, cy)) }); }
+  if (key) kept.set(key + '/' + c0, { F, paths });
   return { a: lo, b: hi, soil, stone, wet, chunks };
 }
+// shrubs, then groups of small plants, each to be shown by its flat picture (flat.js)
+function pictures({ a, off }, small) { const s = off[NTREE], n = off[NSHRUB] - s, cards = new Uint16Array(n * 4 + small.length); for (let t = NTREE, i = s; t < NSHRUB; t++) for (; i < off[t + 1]; i++) { const o = (i - s) * 4; cards[o] = a[i * 4]; cards[o + 1] = a[i * 4 + 1]; cards[o + 2] = a[i * 4 + 2]; cards[o + 3] = t << 10 | a[i * 4 + 3] & 1023; } cards.set(small, n * 4); return { cards, shrubs: n }; }
+// every single plant of one cell, for the ground right in front of the viewer
+export function near({ key, c0, cx, cy }) { const k = kept.get(key + '/' + c0); return k ? worn(growChunk(k.F, cx, cy), cx * CH, cy * CH, k.paths) : null; }
+export function forget(key) { for (const k of kept.keys()) if (k.startsWith(key + '/')) kept.delete(k); }
 // bars inside the bends: washed gravel by a stream, wet mud in a tidal marsh
 export function wash(F, r, a, b) { for (let o = a * FN; o < b * FN; o++) { const v = F.bar[o], z = F.zone[o]; if (v > .1 && !r.wet[o] && z !== 13 && z !== 18 && z !== 19) r.gravel[o] = Math.max(r.gravel[o], 235 * v * Math.min(1, .4 + F.size[o])); } }
 // salt crust, thin and damp at its rim, and gravel lying open on thin rocky ground
@@ -32,4 +40,4 @@ export function shores(F, r, a, b) { const lin = c => c.map(v => (v / 255) ** 2.
 // fallen leaves and old roots darken the dirt under trees and thick planting
 export const ground = (F, o) => (1 - POOL.dark * st(F.pool[o], .15, .9)) * (1 - .30 * st(F.shade[o], .25, .9)) * (1.10 - .30 * Math.min(1.2, F.open[o])) * (.5 + .5 * PATCH[F.patch[o]].soil) * (1 - (F.zone[o] === 13 || F.zone[o] === 18 || F.zone[o] === 19 ? .4 : .46) * F.scar[o]) * (1 - .22 * (1 - st(F.near[o], .6, 2.3)) * Math.min(1, F.size[o] * 1.6) * (1 - F.face[o])) * (1 - (F.zone[o] === 13 || F.zone[o] === 18 || F.zone[o] === 19 ? .3 : 0) * F.bar[o]);
 function join(p, s) { const a = new Uint16Array(p.a.length + s.a.length), n = p.a.length / 4, off = new Uint16Array(p.off.length + s.off.length - 1); a.set(p.a); a.set(s.a, p.a.length); off.set(p.off); for (let i = 1; i < s.off.length; i++) off[p.off.length - 1 + i] = s.off[i] + n; return { a, off }; }
-if (typeof WorkerGlobalScope !== 'undefined' && self instanceof WorkerGlobalScope) self.onmessage = e => { const r = strip(e.data); self.postMessage(r, [r.soil.buffer, r.stone.buffer, r.wet.buffer, ...r.chunks.map(c => c.a.buffer)]); };
+if (typeof WorkerGlobalScope !== 'undefined' && self instanceof WorkerGlobalScope) self.onmessage = e => { const d = e.data; if (d.forget) return forget(d.forget); if (d.near) { const c = near(d.near); return self.postMessage(c, c ? [c.a.buffer] : []); } const r = strip(d); self.postMessage(r, [r.soil.buffer, r.stone.buffer, r.wet.buffer, ...r.chunks.flatMap(c => [c.a.buffer, c.cards.buffer])]); };

@@ -1,10 +1,12 @@
 // Close views of the 1500s ground (hist_ground.js): the squares of land under the view are grown here plant by plant from the
 // ecosystem regions and the planting rules in grown/. The map's own pictures come from the same rules, so far views match.
+// From a little way off every group of plants is a flat picture of its own 3D shape (grown/flat.js); 3D plants stand only close by.
 import { TYPES as PLANTS, STONES } from './grown/rules.js';
 import { ROCK } from './grown/ground.js';
 import { creekV, creekF, pathF, plantV, plantF, stoneF, shadowV, shadowF, groundV, groundF } from './grown/shaders.js';
 import { SIZE, CH, NC, FN, HM, HW } from './grown/gen.js';
-import { strip } from './grown/grow.js';
+import { strip, near as nearby, forget } from './grown/grow.js';
+import { drawPictures, cardV, cardF, cardShadeV, cardShadeF } from './grown/flat.js';
 import { historyURL } from './hist_water.js?v=2';
 
 const TYPES = [...PLANTS, ...STONES];
@@ -54,7 +56,7 @@ export async function createGrown({ cc, cat, phone, group, cells, heights, overl
   const { THREE, renderer, camera, controls, meta } = cc;
   const map = await cc.loadJSON('hist/grown.json');
   const W = meta.x1 - meta.x0, H = meta.y1 - meta.y0, OX = map.E0 - meta.x0 - W / 2, OZ = meta.y1 - map.N1 - H / 2;
-  const TIER = phone ? { bake: 2048, tile: 512, px: .17, shadow: 1024, cut: [95, 36], slots: 2, keep: 3 } : { bake: 4096, tile: 1024, px: .34, shadow: 2048, cut: [56, 18], slots: 4, keep: 10 };
+  const TIER = phone ? { bake: 2048, tile: 512, px: .32, shadow: 1024, cut: [95, 36], slots: 2, keep: 3, near: .055, cell: 64 } : { bake: 4096, tile: 1024, px: .42, shadow: 2048, cut: [56, 18], slots: 4, keep: 10, near: .075, cell: 128 };
   const log = { grown: [] }, aniso = Math.min(8, renderer.capabilities.getMaxAnisotropy());
 
   // the county line, for leaving out plants past it
@@ -89,7 +91,7 @@ export async function createGrown({ cc, cat, phone, group, cells, heights, overl
   const sun = new THREE.Vector3(-.866, .532, .5).normalize(); // the sun of the map's own light
   const shadowRT = new THREE.WebGLRenderTarget(TIER.shadow, TIER.shadow, { depthTexture: new THREE.DepthTexture(TIER.shadow, TIER.shadow, THREE.UnsignedIntType), minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter });
   shadowRT.depthTexture.minFilter = shadowRT.depthTexture.magFilter = THREE.NearestFilter;
-  const ALL = { uSun: { value: sun }, uSM: { value: shadowRT.depthTexture }, uSN: { value: TIER.shadow }, uFade: { value: new THREE.Vector2(1e8, 1e9) }, uCurve: { value: cc.curveK }, uPx: { value: 0 }, uGain: { value: new THREE.Vector3(1, 1, 1) }, uLive: { value: 1 }, uRel: { value: cc.shadeT }, uRelB: { value: new THREE.Vector4(1 / W, .5, 1 / H, .5) }, uLook: { value: new THREE.Vector2(window.ccLook?.shade ?? 1, window.ccLook?.color ?? 1.25) } };
+  const ALL = { uSun: { value: sun }, uSM: { value: shadowRT.depthTexture }, uSN: { value: TIER.shadow }, uFade: { value: new THREE.Vector2(1e8, 1e9) }, uFar: { value: new THREE.Vector2(1e8, 1e9) }, uCurve: { value: cc.curveK }, uPx: { value: 0 }, uGain: { value: new THREE.Vector3(1, 1, 1) }, uLive: { value: 1 }, uRel: { value: cc.shadeT }, uRelB: { value: new THREE.Vector4(1 / W, .5, 1 / H, .5) }, uLook: { value: new THREE.Vector2(window.ccLook?.shade ?? 1, window.ccLook?.color ?? 1.25) } };
   const MODELS = TYPES.map(T => (T.kind === 'tree' ? [0, 1, 2, 3] : [0, 1, 2]).map(l => { const m = model(THREE, T, l); return { pos: new THREE.BufferAttribute(new Float32Array(m.v), 4), wide: m.wide }; }));
   const RA = ROCK.map(k => new THREE.Vector3(...k.a)), RB = ROCK.map(k => new THREE.Vector3(...k.b));
   const noBox = new THREE.Box3(new THREE.Vector3(), new THREE.Vector3(1, 1, 1)), noBall = new THREE.Sphere(new THREE.Vector3(), 1);
@@ -116,6 +118,15 @@ export async function createGrown({ cc, cat, phone, group, cells, heights, overl
   const EDGE = []; for (let k = 0; k < HN; k++) EDGE.push([k, 0], [k, HN - 1], [0, k], [HN - 1, k]);
   const groundIndex = (() => { const v = Array.from(new THREE.PlaneGeometry(1, 1, HN - 1, HN - 1).index.array), at = ([i, j]) => j * HN + i, w = HN * HN; for (let e = 0; e + 4 < EDGE.length; e++) { const a = at(EDGE[e]), b = at(EDGE[e + 4]); v.push(a, b, w + e, b, w + e + 4, w + e); } return new THREE.BufferAttribute(new Uint16Array(v), 1); })();
 
+  // ---- the flat pictures, drawn while the page loads
+  const corners = new THREE.BufferAttribute(new Float32Array([-1, -1, 0, 1, -1, 0, -1, 1, 0, 1, 1, 0]), 3);
+  function spread(C, list) { // the chosen chunks' pictures, in one buffer
+    let n = 0; for (const c of list) n += c.cards.length / 4; C.mesh.visible = C.dark.visible = n > 0; if (!n) return;
+    if (n > C.cap) { C.cap = Math.ceil(n * 1.4) + 256; C.geo.deleteAttribute('position'); C.geo.dispose(); C.geo.setAttribute('position', corners); const b = new THREE.InstancedBufferAttribute(new Uint16Array(C.cap * 4), 4); b.setUsage(THREE.DynamicDrawUsage); C.geo.setAttribute('aP', b); }
+    const b = C.geo.attributes.aP; let o = 0; for (const c of list) { b.array.set(c.cards, o); o += c.cards.length; } b.clearUpdateRanges(); b.addUpdateRange(0, o); b.needsUpdate = true; C.geo.instanceCount = n;
+  }
+  const pictures = drawPictures({ THREE, renderer, cell: TIER.cell, make: (t, a) => stage.show(t, a) }); let stage;
+
   // ---- a place on the graphics chip for one grown square
   class Slot {
     constructor() {
@@ -132,11 +143,15 @@ export async function createGrown({ cc, cat, phone, group, cells, heights, overl
         return MODELS[t].map(m => {
           const geo = new THREE.InstancedBufferGeometry(); geo.setAttribute('position', m.pos);
           const u = { ...U, uDia: { value: new THREE.Vector4(...T.dia, ...T.h) }, uBl: { value: new THREE.Vector4(...(T.lean || [0, 0]), T.w || 0, T.bow || 0) }, uOld: { value: T.old || 0 }, uCr: { value: new THREE.Vector4(...(T.crown || [0, 0, 0, 0])) }, uSt: { value: T.leaf ? new THREE.Vector4(T.leaf, 0, 0, 0) : new THREE.Vector4(T.stalk?.[0] || 0, ...(T.stalk?.[1] || [0, 0, 0]).map(v => v / 255)) }, uTip: { value: new THREE.Vector4(...(T.kind === 'flower' && T.tip || T.bloom?.[0] || [0, 0, 0]).map(v => v / 255), T.kind === 'flower' && T.tip ? 1 : T.bloom?.[1] || 0) }, uFw: { value: new THREE.Vector4(T.r || 0, T.petals === 4 ? .55 : .25, T.fl === 2 ? .0055 : .003, T.petals === 4 ? 1 : 0) }, uLf: { value: color(T.lf || T.bark || [0, 0, 0]) }, uDry: { value: color(T.dry || T.a) }, uHead: { value: new THREE.Vector3(...(T.head || [2, 2, 0])) }, uA: { value: color(T.a) }, uB: { value: color(T.b) }, uWide: { value: m.wide } };
-          if (tree) u.uFade = this.treeFade ??= { value: new THREE.Vector2(1e8, 1e9) };
+          if (tree) u.uFade = this.treeFade ??= { value: new THREE.Vector2(1e8, 1e9) }; else if (T.kind === 'stone') u.uFade = ALL.uFar;
           const P = { t, cap: 0, geo, mesh: mute(new THREE.Mesh(geo, raw(plantV(defs), T.kind === 'stone' ? stoneF : plantF, u))), shade: mute(new THREE.Mesh(geo, raw(shadowV(defs), shadowF, u))) };
           P.mesh.visible = P.shade.visible = false; this.root.add(P.mesh); this.shade.add(P.shade); return P;
         });
       });
+      // flat pictures: where 3D plants stand in front of them, and where they do not
+      this.cards = [0, 1].map(k => { const geo = new THREE.InstancedBufferGeometry(); geo.setAttribute('position', corners); geo.setIndex([0, 1, 2, 2, 1, 3]); const u = { ...U, uAtlas: { value: pictures.atlas.texture }, uTable: { value: pictures.table }, uCards: { value: new THREE.Vector4(-2, -1, 1e8, 1e9) }, uBaking: { value: 0 } };
+        const C = { cap: 0, geo, u, mesh: mute(new THREE.Mesh(geo, raw(cardV, cardF, u, { alphaToCoverage: true, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.ZeroFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor }))), dark: mute(new THREE.Mesh(geo, raw(cardShadeV, cardShadeF, u, { transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -12 }))) };
+        C.dark.renderOrder = 1; C.mesh.renderOrder = 2; C.mesh.visible = C.dark.visible = false; this.root.add(C.dark, C.mesh); return C; });
       this.ground = new THREE.BufferGeometry(); this.ground.setIndex(groundIndex); for (const a of ['position', 'normal']) this.ground.setAttribute(a, new THREE.BufferAttribute(new Float32Array((HN * HN + EDGE.length) * 3), 3));
       this.root.add(mute(new THREE.Mesh(this.ground, raw(groundV, groundF, U))));
       const over = { transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -8 };
@@ -145,9 +160,9 @@ export async function createGrown({ cc, cat, phone, group, cells, heights, overl
     }
     async set(s) { // grow this square
       this.sq = s; this.ready = this.drawing = false; this.key = ''; const mine = this.job = {}, stale = () => this.job !== mine;
-      for (const p of this.pools) for (const P of p) fill(P, []);
+      for (const p of this.pools) for (const P of p) fill(P, []); for (const C of this.cards) spread(C, []); this.gone();
       const t0 = performance.now(), [p, big] = await Promise.all([pack(s), heights(s.E, s.N)]); if (stale()) return;
-      const id = s.key ??= `${s.E}_${s.N}`, [zones, fl] = await Promise.all([regions(p.get(id)), regions(p.get(id, 'f'))]), { c: creeks, t: paths = [], k: dir, o: old = [] } = p.index[id], flow = fl.d, strike = Float32Array.from(dir, v => v / 100); if (stale()) return;
+      const id = s.key ??= `${s.E}_${s.N}`; this.held = id; const [zones, fl] = await Promise.all([regions(p.get(id)), regions(p.get(id, 'f'))]), { c: creeks, t: paths = [], k: dir, o: old = [] } = p.index[id], flow = fl.d, strike = Float32Array.from(dir, v => v / 100); if (stale()) return;
       const h = this.H = new Float32Array(HN * HN), hx = this.hT.image.data, P = this.ground.attributes.position, N = this.ground.attributes.normal, v = new THREE.Vector3(), U = this.U; this.top = -1e9; let low = 1e9;
       for (let j = 0; j < HN; j++) for (let i = 0; i < HN; i++) {
         const o = j * HN + i, b = (j + HM) * HW + i + HM, y = h[o] = big[b], a = (big[b - 1] - big[b + 1]) / 20, c = (big[b - HW] - big[b + HW]) / 20;
@@ -157,8 +172,8 @@ export async function createGrown({ cc, cat, phone, group, cells, heights, overl
       s.lo = low; s.hi = this.top; P.needsUpdate = N.needsUpdate = this.hT.needsUpdate = true; this.root.position.set(s.x, 0, s.z); this.root.updateMatrixWorld(true);
       U.uM.value.set((s.x + W / 2) / W, 1 - (s.z + H / 2) / H, SIZE / W, -SIZE / H); U.uOff.value.set(s.x, s.z); U.uOrg.value.set(s.E % 50000, 50000 - s.N % 50000);
       this.ribbon(this.creekM, creeks); this.ribbon(this.pathM, paths); this.drawLines();
-      this.chunks = new Array(NC * NC); const S = 10, jobs = [];
-      for (let k = 0; k < S; k++) jobs.push(run({ zones, flow, strike, water: { reach: fl.soil, size: fl.rock, old }, E0: s.E, N0: s.N, creeks, paths, H: big, c0: k * NC / S, c1: (k + 1) * NC / S }, stale).then(r => {
+      this.chunks = new Array(NC * NC); this.hosts = []; this.asked = 0; const S = 10, jobs = [];
+      for (let k = 0; k < S; k++) jobs.push(run({ key: s.key, zones, flow, strike, water: { reach: fl.soil, size: fl.rock, old }, E0: s.E, N0: s.N, creeks, paths, H: big, c0: k * NC / S, c1: (k + 1) * NC / S }, stale, w => this.hosts[k] = w).then(r => {
         if (stale() || !r) return; this.soilT.image.data.set(r.soil, r.a * FN * 4); this.wetT.image.data.set(r.wet, r.a * FN); this.stoneT.image.data.set(r.stone, r.a * FN * 4);
         for (const c of r.chunks) if (inside(s.x + (c.cx + .5) * CH, s.z + (c.cy + .5) * CH)) this.chunks[c.cy * NC + c.cx] = c;
       }));
@@ -167,7 +182,8 @@ export async function createGrown({ cc, cat, phone, group, cells, heights, overl
       U.uBake.value = this.bake.texture; this.key = ''; this.ready = true; this.t0 = performance.now(); s.slot = this; shadowKey = ''; dirty = true;
       log.grown.push([s.key, Math.round(t1 - t0), Math.round(performance.now() - t1)]);
     }
-    drop() { this.job = null; if (this.sq && this.sq.slot === this) this.sq.slot = null; this.sq = null; this.ready = false; this.chunks = null; this.root.visible = false; dirty = true; }
+    gone() { if (this.held) { for (const w of new Set(this.hosts)) if (w) w.postMessage({ forget: this.held }); else forget(this.held); this.held = ''; } }
+    drop() { this.gone(); this.job = null; if (this.sq && this.sq.slot === this) this.sq.slot = null; this.sq = null; this.ready = false; this.chunks = null; this.root.visible = false; dirty = true; }
     drawLines() { const c = this.lines, g = c.getContext('2d'); g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, c.width, c.height); overlay(g, this.sq.x, this.sq.z, SIZE, c.width); this.linesT.needsUpdate = true; }
     ribbon(mesh, list) { // creeks and footpaths: a strip laid on the ground, [x, y, half width] per point
       const v = [], a = [], index = [];
@@ -181,22 +197,26 @@ export async function createGrown({ cc, cat, phone, group, cells, heights, overl
     piece(k) { // the grown square seen from above, drawn once in 64 pieces: the view from farther off
       const n = 8, S = SIZE / n, i = k % n, j = k / n | 0, x = (i + .5) * S, z = (j + .5) * S, w = TIER.bake / n, U = this.U, fade = ALL.uFade.value.clone(), gain = ALL.uGain.value.clone(), px = ALL.uPx.value; ALL.uPx.value = 0;
       const list = this.chunks.filter(c => Math.abs((c.cx + .5) * CH - x) < S / 2 + CH && Math.abs((c.cy + .5) * CH - z) < S / 2 + CH);
-      for (const p of this.pools) p.forEach((P, l) => fill(P, l === 2 ? list : []));
+      for (const [t, p] of this.pools.entries()) p.forEach((P, l) => fill(P, l === 2 && (t < NTREE || TYPES[t].kind === 'stone') ? list : [])); spread(this.cards[0], list); spread(this.cards[1], []);
+      const own = this.cards[0], cards = own.u.uCards.value.clone(), far = ALL.uFar.value.clone(); ALL.uFar.value.set(1e8, 1e9); own.u.uBaking.value = 1; Object.assign(own.mesh.material, { transparent: true, depthWrite: false, alphaToCoverage: false, blendDst: THREE.OneMinusSrcAlphaFactor });
       ALL.uFade.value.set(1e8, 1e9); ALL.uCurve.value = 0; ALL.uGain.value.set(1, 1, 1); ALL.uLive.value = 0; U.uBaking.value = 1; U.uSC.value.set(x, z, S / 2 + 12, 1); this.root.visible = true; render(shadowRT, this.shade, camera);
       oc.position.set(this.sq.x + x, this.top + 80, this.sq.z + z); oc.lookAt(this.sq.x + x, 0, this.sq.z + z); oc.updateMatrixWorld(); render(pieceRT, this.root, oc);
       this.bake.viewport.set(i * w, (n - 1 - j) * w, w, w); this.bake.texture.generateMipmaps = k === 63; render(this.bake, copy, oc, false);
-      this.root.visible = false; ALL.uFade.value.copy(fade); ALL.uGain.value.copy(gain); ALL.uLive.value = 1; ALL.uCurve.value = cc.curveK; ALL.uPx.value = px; U.uBaking.value = 0; shadowKey = '';
+      own.u.uCards.value.copy(cards); own.u.uBaking.value = 0; Object.assign(own.mesh.material, { transparent: false, depthWrite: true, alphaToCoverage: true, blendDst: THREE.ZeroFactor }); ALL.uFar.value.copy(far); this.root.visible = false; ALL.uFade.value.copy(fade); ALL.uGain.value.copy(gain); ALL.uLive.value = 1; ALL.uCurve.value = cc.curveK; ALL.uPx.value = px; U.uBaking.value = 0; shadowKey = '';
     }
     choose(R, K) { // which pieces of the square to draw as plants, and how finely
+      const R0 = TIER.near / K, A = [], B = [], SL = [[], [], []], ask = [];
       const eye = this.U.uEye.value.copy(camera.position).sub(this.root.position); eye.y += window.ccDrop(camera.position.x, camera.position.z);
       const L = [[], [], []], TL = [[], [], [], []], sink = window.ccDrop(this.sq.x + SIZE / 2, this.sq.z + SIZE / 2); let s = '';
       for (const c of this.chunks) {
         const x = c.cx * CH, z = c.cy * CH, y = c.g ??= bilinear(this.H, x + 16, z + 16), d = Math.hypot(Math.max(x - eye.x, 0, eye.x - x - CH), Math.max(z - eye.z, 0, eye.z - z - CH), eye.y - y), near = d < R, tree = c.off[NTREE] > 0;
         if (!near && !tree) continue; const X = x + this.sq.x, Z = z + this.sq.z; box.min.set(X - 9, y - 24 - sink, Z - 9); box.max.set(X + CH + 9, y + 74 - sink, Z + CH + 9); if (!frustum.intersectsBox(box)) continue;
         const p = 1 / (d * K), l = p > TIER.cut[0] ? 0 : p > TIER.cut[1] ? 1 : 2, i = c.cy * NC + c.cx;
-        if (near) { L[l].push(c); s += i + '.' + l + ','; } if (tree && p > .25) { const q = p > 34 ? 0 : p > 9 ? 1 : p > 2.4 ? 2 : 3; TL[q].push(c); s += 't' + i + q; }
+        if (near) { SL[l].push(c); const own = d < R0 && c.full; if (own) L[l].push(c.full); if (!own) A.push(c); else if (d + 46 > R0 * .72) B.push(c); s += i + '.' + l + (own ? 'n' : '') + ','; if (d < R0 * 1.15 && !c.full && !c.asked) ask.push([d, c]); } if (tree && p > .25) { const q = p > 34 ? 0 : p > 9 ? 1 : p > 2.4 ? 2 : 3; TL[q].push(c); s += 't' + i + q; }
       }
-      if (s !== this.key) { this.key = s; this.pools.forEach((p, t) => p.forEach((P, l) => fill(P, TYPES[t].kind === 'tree' ? TL[l] : L[l]))); shadowKey = ''; }
+      if (s !== this.key) { this.key = s; this.pools.forEach((p, t) => p.forEach((P, l) => fill(P, t < NTREE ? TL[l] : TYPES[t].kind === 'stone' ? SL[l] : L[l]))); spread(this.cards[0], A); spread(this.cards[1], B); shadowKey = ''; }
+      this.cards[0].u.uCards.value.set(-2, -1, R * .72, R); this.cards[1].u.uCards.value.set(R0 * .66, R0 * .92, R * .72, R);
+      ask.sort((a, b) => a[0] - b[0]); for (const [, c] of ask) { if (this.asked >= 24) break; this.asked++; c.asked = true; const mine = this.job, k = Math.floor(c.cy / (NC / 10)); run({ near: { key: this.sq.key, c0: k * NC / 10, cx: c.cx, cy: c.cy } }, () => this.job !== mine, null, this.hosts[k]).then(f => { if (this.job !== mine) return; this.asked--; c.full = f || c.full; dirty = true; }); }
     }
   }
 
@@ -205,16 +225,21 @@ export async function createGrown({ cc, cat, phone, group, cells, heights, overl
   function hire() { for (let i = Math.min(10, Math.max(2, (navigator.hardwareConcurrency || 4) - 1)); i > 0; i--) try {
     const w = new Worker(new URL('./grown/grow.js', import.meta.url), { type: 'module' }); workers++; idle.push(w);
     w.onmessage = e => { const j = w.job; w.job = null; idle.push(w); j.yes(e.data); pump(); };
-    w.onerror = () => { workers--; const k = idle.indexOf(w); if (k >= 0) idle.splice(k, 1); if (w.job) queue.unshift(w.job); w.job = null; w.terminate(); pump(); };
+    w.onerror = () => { workers--; const k = idle.indexOf(w); if (k >= 0) idle.splice(k, 1); if (w.job) queue.unshift(w.job); w.job = null; for (const j of queue) if (j.host === w) j.stale = () => true; w.terminate(); pump(); };
   } catch (e) { /* grown on the page itself instead */ } }
-  function pump() { while (queue.length && (idle.length || !workers)) { const j = queue.shift(); if (j.stale()) { j.yes(null); continue; } if (workers) { const w = idle.shift(); w.job = j; w.postMessage(j.d); } else { rest().then(() => { j.yes(strip(j.d)); pump(); }); return; } } }
-  const run = (d, stale) => new Promise(yes => { queue.push({ d, stale, yes }); pump(); });
+  function pump() { while (queue.length && (idle.length || !workers)) { const n = queue.findIndex(j => j.stale() || !j.host || idle.includes(j.host)); if (n < 0) return; const j = queue.splice(n, 1)[0]; if (j.stale()) { j.yes(null); continue; } if (workers) { const w = j.host || idle[0]; idle.splice(idle.indexOf(w), 1); w.job = j; if (j.took) j.took(w); w.postMessage(j.d); } else { rest().then(() => { j.yes(j.d.near ? nearby(j.d.near) : strip(j.d)); pump(); }); return; } } }
+  // took: hears which worker does the job. host: the one worker that can do it (it kept that ground)
+  const run = (d, stale, took, host) => new Promise(yes => { queue[d.near ? 'unshift' : 'push']({ d, stale, yes, took, host }); pump(); });
   hire();
 
   // ---- what this view needs
   const slots = [], frustum = new THREE.Frustum(), M = new THREE.Matrix4(), box = new THREE.Box3();
   let shadowKey = '', dirty = true, last = -1e9, shown = false;
   for (let k = 0; k < TIER.slots; k++) slots.push(new Slot());
+  { // the pictures are taken on level ground with the models of the first slot
+    const S = slots[0], U = S.U, eye = U.uEye.value.clone(); stage = { show(t, a) { const P = S.pools[t][1]; fill(P, []); const c = { a, off: new Uint32Array(TYPES.length + 1).fill(0) }; for (let i = t + 1; i < c.off.length; i++) c.off[i] = a.length / 4; fill(P, [c]); return { mesh: P.mesh, uEye: U.uEye, uPx: ALL.uPx, done: () => { fill(P, []); S.root.add(P.mesh); } }; } };
+    const keep = { px: ALL.uPx.value, curve: ALL.uCurve.value }; for (const [k, j] of pictures.jobs.entries()) { ALL.uCurve.value = 0; ALL.uLive.value = 0; U.uNew.value = 1; U.uBaking.value = 0; pictures.draw(j); ALL.uLive.value = 1; ALL.uCurve.value = keep.curve; ALL.uPx.value = keep.px; if (k % 24 === 23) await rest(); }
+    U.uBaking.value = 1; U.uEye.value.copy(eye); pictures.done(); }
   const waiting = () => slots.some(q => q.sq && !q.ready), growing = () => slots.some(q => q.sq && !q.ready && !q.drawing); // the next square starts while the last one is drawn
   const away = (s, p, y) => Math.hypot(Math.max(s.x - p.x, 0, p.x - s.x - SIZE), Math.max(s.z - p.z, 0, p.z - s.z - SIZE), Math.max(0, y - s.hi + s.drop));
   function want(K, now) {
@@ -236,7 +261,7 @@ export async function createGrown({ cc, cat, phone, group, cells, heights, overl
     const now = performance.now(), K = 2 * Math.tan(camera.fov * Math.PI / 360) / renderer.domElement.clientHeight;
     camera.updateMatrixWorld(); frustum.setFromProjectionMatrix(M.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
     if (now - last > 180) { last = now; want(K, now); }
-    const R = TIER.px / K, t = controls.target; ALL.uPx.value = K / renderer.getPixelRatio(); ALL.uFade.value.set(R * .72, R); let any = false, moved = dirty; dirty = false; shown = true;
+    const R = TIER.px / K, t = controls.target; ALL.uPx.value = K / renderer.getPixelRatio(); ALL.uFade.value.set(TIER.near / K * .72, TIER.near / K); ALL.uFar.value.set(R * .72, R); let any = false, moved = dirty; dirty = false; shown = true;
     slots.forEach((q, k) => { const u = q.U.uNew; q.root.visible = q.ready; cells[k].set(q.sq?.x || 0, q.sq?.z || 0, q.ready ? 1 : 0); if (!q.ready) return; any = true; u.value = Math.min(1, (now - q.t0) / 500); if (u.value < 1) moved = true; q.choose(R, K); });
     if (!any) return moved;
     const g = glow(); ALL.uGain.value.set(...g.map((v, i) => Math.pow(v / atRest[i], 1 / 2.2)));
@@ -249,5 +274,5 @@ export async function createGrown({ cc, cat, phone, group, cells, heights, overl
     // is the ground at this spot grown? (closer views are allowed there)
     at: (x, z) => slots.some(q => q.ready && x >= q.sq.x && z >= q.sq.z && x < q.sq.x + SIZE && z < q.sq.z + SIZE),
     clear: () => { for (const q of slots) q.drop(); } };
-  window.ccGrown = api; return api;
+  api.pictures = pictures; api.tier = TIER; window.ccGrown = api; return api;
 }

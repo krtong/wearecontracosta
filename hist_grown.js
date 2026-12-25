@@ -163,7 +163,7 @@ export async function createGrown({ cc, cat, phone, group, cells, heights, overl
       this.sq = s; this.ready = this.drawing = false; this.key = ''; const mine = this.job = {}, stale = () => this.job !== mine;
       for (const p of this.pools) for (const P of p) fill(P, []); for (const C of this.cards) spread(C, []); this.gone();
       const t0 = performance.now(), [p, big] = await Promise.all([pack(s), heights(s.E, s.N)]); if (stale()) return;
-      const id = s.key ??= `${s.E}_${s.N}`; this.held = id; const [zones, fl] = await Promise.all([regions(p.get(id)), regions(p.get(id, 'f'))]), { c: creeks, t: paths = [], k: dir, o: old = [] } = p.index[id], flow = fl.d, strike = Float32Array.from(dir, v => v / 100); if (stale()) return;
+      const id = s.key ??= `${s.E}_${s.N}`; this.held = id; const [zones, fl, mu] = await Promise.all([regions(p.get(id)), regions(p.get(id, 'f')), p.index[id].m && regions(p.get(id, 'm'))]), { c: creeks, t: paths = [], k: dir, o: old = [] } = p.index[id], flow = fl.d, strike = Float32Array.from(dir, v => v / 100); if (stale()) return;
       const h = this.H = new Float32Array(HN * HN), hx = this.hT.image.data, P = this.ground.attributes.position, N = this.ground.attributes.normal, v = new THREE.Vector3(), U = this.U; this.top = -1e9; let low = 1e9;
       for (let j = 0; j < HN; j++) for (let i = 0; i < HN; i++) {
         const o = j * HN + i, b = (j + HM) * HW + i + HM, y = h[o] = big[b], a = (big[b - 1] - big[b + 1]) / 20, c = (big[b - HW] - big[b + HW]) / 20;
@@ -174,7 +174,7 @@ export async function createGrown({ cc, cat, phone, group, cells, heights, overl
       U.uM.value.set((s.x + W / 2) / W, 1 - (s.z + H / 2) / H, SIZE / W, -SIZE / H); U.uOff.value.set(s.x, s.z); U.uOrg.value.set(s.E % 50000, 50000 - s.N % 50000);
       this.ribbon(this.creekM, creeks); this.ribbon(this.pathM, paths); this.settle(s); this.drawLines();
       this.chunks = new Array(NC * NC); this.hosts = []; this.asked = 0; const S = 10, jobs = [];
-      for (let k = 0; k < S; k++) jobs.push(run({ key: s.key, zones, flow, strike, water: { reach: fl.soil, size: fl.rock, old }, E0: s.E, N0: s.N, creeks, paths, H: big, c0: k * NC / S, c1: (k + 1) * NC / S }, stale, w => this.hosts[k] = w).then(r => {
+      for (let k = 0; k < S; k++) jobs.push(run({ key: s.key, zones, flow, strike, water: { reach: fl.soil, size: fl.rock, old }, mud: mu && { dw: mu.d, dl: mu.soil }, E0: s.E, N0: s.N, creeks, paths, H: big, c0: k * NC / S, c1: (k + 1) * NC / S }, stale, w => this.hosts[k] = w).then(r => {
         if (stale() || !r) return; this.soilT.image.data.set(r.soil, r.a * FN * 4); this.wetT.image.data.set(r.wet, r.a * FN); this.stoneT.image.data.set(r.stone, r.a * FN * 4);
         for (const c of r.chunks) if (inside(s.x + (c.cx + .5) * CH, s.z + (c.cy + .5) * CH)) this.chunks[c.cy * NC + c.cx] = c;
       }));

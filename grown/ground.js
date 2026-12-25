@@ -1,17 +1,29 @@
 // Bare ground of the 1500s map: dirt color, gravel and rock at every spot, before anything grows on it.
 // Dirt colors and stone shares: USDA soil survey. Rock kinds and the way their beds run: USGS bedrock map (OFR 94-622). Where exactly a ledge stands is worked out from the lay of the land.
 import { SOILS, MARSH } from './soils.js';
+import { MUD } from './rules.js';
 import { land, nz, st, rng, HM, HW, shoreline } from './gen.js';
 const cl = (v, a = 0, b = 1) => v < a ? a : v > b ? b : v, L = c => c.map(v => (v / 255) ** 2.2);
 // weathered faces of each kind of rock, light and dark, how readily it stands out of the ground, how far its ledges run along the beds
 export const ROCK = [[[140, 132, 120], [106, 100, 92], -.25, 0], [[152, 143, 128], [114, 107, 97], .35, 1], [[146, 136, 119], [112, 104, 92], .1, 1], [[130, 121, 106], [102, 95, 84], -.2, 1], [[172, 164, 149], [134, 126, 113], .1, 1], [[96, 90, 83], [66, 62, 57], .35, .35], [[118, 90, 76], [78, 58, 50], .4, .4], [[102, 97, 88], [68, 65, 59], .4, .3], [[106, 108, 98], [74, 78, 71], .35, .3], [[118, 106, 94], [84, 75, 66], .25, .3], [[148, 118, 92], [116, 88, 70], .6, 0], [[186, 178, 165], [150, 142, 130], .1, .8], [[138, 128, 114], [108, 100, 90], -.1, 1]].map(([a, b, h, s]) => ({ a: L(a), b: L(b), h, s }));
-const BEACH = [.36, .32, .255], PAN = [.128, .117, .101] /* bare gray mud; the white salt on it comes from crust() */, MUD = [.0285, .0255, .0222], MUDW = [.020, .0187, .0170] /* soaked mud, darker than the marsh beside it */;
+const BEACH = [.36, .32, .255], PAN = [.128, .117, .101] /* bare gray mud; the white salt on it comes from crust() */;
 // loose gravel weathers gray, with only a little of its rock's own color (shaders.js: gry)
 export const gravelGray = c => { const y = (.3 * c[0] + .59 * c[1] + .11 * c[2]) * .75; return [1.2 * (.25 * c[0] + 1.01 * y), 1.2 * (.25 * c[1] + .975 * y), 1.2 * (.25 * c[2] + .90 * y)]; };
+const MF = L(MUD.flat), MB = L(MUD.belt), MW = L(MUD.film), SH = [-.866, .5];
+// a mudflat between tides. dw, dl: meters to open water and to the marsh; (ux, uy): the way down to the water; returns color, how wrinkled, how much water stands on it
+function mudAt(E, N, dw, dl, ux, uy, bank, out) {
+  const a = nz(E, N, 170, 301), b = nz(E, N, 58, 302), c = nz(E, N, 21, 303), d = nz(E, N, 8, 304), e = nz(E, N, 3.2, 305), w = MUD.wide[0] + (MUD.wide[1] - MUD.wide[0]) * st(nz(E, N, 640, 306) + .35 * a, -.55, .6);
+  const belt = Math.max(1 - st(dl + 20 * b + 13 * c + 6 * d, w * .5, w * 1.3), .85 * (1 - st(bank + 5 * c + 3 * d, MUD.channel[0], MUD.channel[1] * (1 + .5 * b)))), s = dw + 46 * a + 26 * b + 11 * c + 4 * d; // strips that run along the water's edge, broken and uneven
+  const S = MUD.bands, up = .62 * nz(s, .16 * (E + N), S[0], 307) * (1 + .6 * a) + .5 * nz(s, .22 * (E - N), S[1], 308) * (1 + .9 * b) + .30 * nz(s, .3 * (E + N), S[2], 309) + .42 * a + .34 * b + .24 * c + .20 * d;
+  let run = 0, lit = 0; if (belt > .02) { const R = MUD.runnel[0]; let u = 0, v = 0; for (let t = -3; t < 4; t++) { const x = E + ux * t * R * .8 + 3 * c, y = N + uy * t * R * .8 + 3 * d; /* one noise drawn out along the way the tide drains: long hollows, not rings */ u += nz(x, y, R, 310); v += nz(x + 1.7 * SH[0], y + 1.7 * SH[1], R, 310); } u = u * .36 + .22 * e; v = v * .36 + .22 * e; run = belt * st(-u, .02, .42); lit = belt * cl(u - v, -.5, .5); }
+  const film = (1 - .8 * belt) * st(-up + .55 * (1 - st(dw + 20 * b, 0, 110)) - .30 * e, .42 - MUD.share, 1.12 - MUD.share), k = (1 + MUD.vary * cl(up, -.9, .9) + .07 * e + .06 * d) * (1 - MUD.soaked * (1 - st(s, -10, 90))) * (1 - .42 * run * MUD.runnel[1] * 2) * (1 + 1.1 * MUD.runnel[1] * lit);
+  for (let h = 0; h < 3; h++) { const m = (MF[h] + (MB[h] - MF[h]) * belt) * k; out[h] = m + (MW[h] * (1 + .06 * d) - m) * film * .8; }
+  out[3] = belt; out[4] = film; return out; }
 export const FS = 2, FM = 20;
 // q: { E0, N0, soil, rock, zones: 4 m grids (w wide, m meters of margin), flow: 10 m grid like the heights, H, strike: { a: angles every 100 m from E0-100, w }, bank(x,y) }
 export function bare(q, score, FN = (1600 + 2 * FM) / FS + 1, j0 = 0, j1 = FN) {
   const n = FN * FN, { E0, N0, w: W, m: M } = q, T = land(q.H), rim = shoreline(q.zones.map(v => v & 63), W, M), dirt = new Float32Array(n * 3), gravel = new Uint8Array(n), rock = new Uint8Array(n), rc = new Uint8Array(n), wet = new Uint8Array(n), crack = new Uint8Array(n), run_ = new Uint8Array(n), S = score && new Float32Array(n), un = score && new Uint8Array(n);
+  const mo = [0, 0, 0, 0, 0], dq = q.mud && [q.mud.dw, q.mud.dl].map(a => Float32Array.from(a, v => (v / 8) ** 2));
   for (let j = j0; j < j1; j++) for (let i = 0; i < FN; i++) {
     const o = j * FN + i, x = i * FS - FM, y = j * FS - FM, E = E0 + x, N = N0 - y, n17 = nz(E, N, 17, 2), n17b = nz(E, N, 17, 5), n6 = nz(E, N, 6, 3), n6b = nz(E, N, 6, 6);
     const lev = T.flat[Math.min(HW - 1, Math.max(0, Math.round(y / 10) + HM)) * HW + Math.min(HW - 1, Math.max(0, Math.round(x / 10) + HM))], n34 = nz(E, N, 36, 213), n34b = nz(E, N, 36, 214); // level ground: wider, looser borders
@@ -35,7 +47,10 @@ export function bare(q, score, FN = (1600 + 2 * FM) / FS + 1, j0 = 0, j1 = FN) {
     const big = nz(E, N, 420, 211), tone = (1 + .10 * a19 + .08 * n2 + .07 * n6b + .10 * a55 + .07 * a150 + .06 * big + .07 * n17 + .15 * nz(E, N, 3.4, 232) + .10 * nz(E, N, 8, 233)) * (1 - .06 * run) * (1 - .10 * bed); const o3 = o * 3;
     for (let h = 0; h < 3; h++) { const d = mx(1 + h) * (1 - under) + mx(7 + h) * under; dirt[o3 + h] = (d * (1 - moist) + mx(4 + h) * moist) * tone; }
     if (tidal || G.w && !(z > 13 && z < 18)) { const Y = .3 * dirt[o3] + .59 * dirt[o3 + 1] + .11 * dirt[o3 + 2], P0 = [1.17, .955, .77], e = (z === 13 && E < 566000 ? .036 : .029) * (1 + .35 * a19 + .25 * n2 + .3 * a55 + .3 * a150) / Math.max(Y, .004); for (let h = 0; h < 3; h++) dirt[o3 + h] = (.15 * dirt[o3 + h] + .85 * Y * P0[h]) * e; } // wetland ground is near-black peat, after Kevin's peat picture; Richmond's salt marsh a touch grayer, its survey soil is silty clay
-    if (z > 13 && z < 18 || z === 30) { const g = z === 17 ? st(.5 + a150 + .5 * a55, .1, .9) : (.78 + .12 * nz(E, N, 420, 211) + .05 * a150) * (.25 + .75 * st(bank + 2 * n17, 0, 16)); for (let h = 0; h < 3; h++) dirt[o3 + h] = z === 15 ? BEACH[h] * tone * .84 : z === 17 ? PAN[h] * tone * (.62 + .50 * g) : MUD[h] * g + MUDW[h] * (1 - g); wet[o] = z === 14 ? 127 : z > 15 && z !== 17 ? 254 : 0; rc[o] = 0; if (score) un[o] = 0; continue; }
+    if (z === 14 && dq) { const X = cl(x / 10 + HM, 1, HW - 2.001), Y = cl(y / 10 + HM, 1, HW - 2.001), a = X | 0, b = Y | 0, U = X - a, V = Y - b, p = b * HW + a, at = (f, p) => (f[p] * (1 - U) + f[p + 1] * U) * (1 - V) + (f[p + HW] * (1 - U) + f[p + HW + 1] * U) * V, [fw, fl] = dq;
+      let ux = at(fl, p + 1) - at(fl, p - 1) - .5 * (at(fw, p + 1) - at(fw, p - 1)), uy = -(at(fl, p + HW) - at(fl, p - HW)) + .5 * (at(fw, p + HW) - at(fw, p - HW)); const le = Math.hypot(ux, uy) || 1; ux /= le; uy /= le; mudAt(E, N, at(fw, p), at(fl, p), ux, uy, bank, mo);
+      for (let h = 0; h < 3; h++) dirt[o3 + h] = mo[h]; crack[o] = 255 * mo[3]; run_[o] = 255 * ((Math.atan2(-uy, ux) / Math.PI + 2) % 1); wet[o] = 127 + 21 * mo[4]; rc[o] = 0; if (score) un[o] = 0; continue; }
+    if (z > 13 && z < 18 || z === 30) { const g = z === 17 ? st(.5 + a150 + .5 * a55, .1, .9) : (.78 + .12 * nz(E, N, 420, 211) + .05 * a150) * (.25 + .75 * st(bank + 2 * n17, 0, 16)); for (let h = 0; h < 3; h++) dirt[o3 + h] = z === 15 ? BEACH[h] * tone * .84 : z === 17 ? PAN[h] * tone * (.62 + .50 * g) : MF[h] * g; wet[o] = z === 14 ? 127 : z > 15 && z !== 17 ? 254 : 0; rc[o] = 0; if (score) un[o] = 0; continue; }
     rc[o] = k; const hill = 1 - flat;
     // rock: beds stand out as broken ledges along their own direction, lava and Franciscan rock as separate knobs
     const af = q.strike, ax = cl((x + 100) / 100, 0, af.w - 1.001), ay = cl((y + 100) / 100, 0, af.w - 1.001), an = af.a[(ay | 0) * af.w + (ax | 0)], dE = Math.sin(an), dN = Math.cos(an); let sk = 0;

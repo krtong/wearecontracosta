@@ -18,11 +18,11 @@ const cardsOutdoors = (c, homes) => homes.length ? outdoors({ a: c, off: new Uin
 // one strip of the square: ground, stones and plants for chunk rows c0..c1
 // key: the ground worked out here is kept under this name, for the plants close by (near)
 const kept = new Map(), NTREE = TYPES.filter(T => T.kind === 'tree').length;
-export function strip({ key, zones: z, flow, strike, E0, N0, creeks, paths = [], H, water, c0, c1 }) {
-  const k = banks(creeks), q = { E0, N0, w: z.w, m: z.m, zones: z.d, soil: z.soil, rock: z.rock, H, flow, strike: { a: strike, w: 19 }, bank: k.at, B: k.B };
+export function strip({ key, zones: z, flow, strike, E0, N0, creeks, paths = [], H, water, mud, c0, c1 }) {
+  const k = banks(creeks), q = { E0, N0, w: z.w, m: z.m, zones: z.d, soil: z.soil, rock: z.rock, H, flow, strike: { a: strike, w: 19 }, bank: k.at, B: k.B, mud };
   const a = Math.max(0, Math.floor((c0 * CH + FM - 30) / FS)), b = Math.min(FN, Math.ceil((c1 * CH + FM + 32) / FS)), r = bare(q, false, FN, a, b), F = makeFields(z, E0, N0, creeks, H, water); F.rows(a, b); F.rock = r.rock; wash(F, r, a, b); crust(F, r, a, b); shores(F, r, a, b); tread(F, r, a, b);
   const lo = c0 ? a + 8 : 0, hi = c1 < NC ? b - 8 : FN, n = (hi - lo) * FN, soil = new Uint8Array(n * 4), stone = new Uint8Array(n * 4), wet = new Uint8Array(n);
-  for (let i = 0, o = lo * FN; i < n; i++, o++) { const g = r.wet[o] ? 1 : ground(F, o); for (let c = 0; c < 3; c++) soil[i * 4 + c] = S(r.dirt[o * 3 + c] * g) + .5; soil[i * 4 + 3] = r.crack[o] * (1 - .8 * Math.min(1, F.open[o])); stone[i * 4] = r.gravel[o]; stone[i * 4 + 1] = r.rock[o]; stone[i * 4 + 2] = r.rc[o]; stone[i * 4 + 3] = r.run[o]; wet[i] = r.wet[o] || (F.zone[o] === 13 || F.zone[o] === 18 || F.zone[o] === 19 ? 5 : 0); }
+  for (let i = 0, o = lo * FN; i < n; i++, o++) { const g = r.wet[o] ? 1 : ground(F, o); for (let c = 0; c < 3; c++) soil[i * 4 + c] = S(r.dirt[o * 3 + c] * g) + .5; soil[i * 4 + 3] = r.crack[o] * (r.wet[o] ? 1 : 1 - .8 * Math.min(1, F.open[o])); stone[i * 4] = r.gravel[o]; stone[i * 4 + 1] = r.rock[o]; stone[i * 4 + 2] = r.rc[o]; stone[i * 4 + 3] = r.run[o]; wet[i] = r.wet[o] || (F.zone[o] === 13 || F.zone[o] === 18 || F.zone[o] === 19 ? 5 : 0); }
   const homes = housesAt(E0, N0), chunks = []; for (let cy = c0; cy < c1; cy++) for (let cx = 0; cx < NC; cx++) { const p = outdoors(worn(growChunk(F, cx, cy, NSHRUB), cx * CH, cy * CH, paths), homes); chunks.push({ cx, cy, ...join(p, outdoors(growStones(r, q, cx, cy, STONES), homes)), ...pictures(p, cardsOutdoors(growCards(F, cx, cy), homes)) }); }
   if (key) kept.set(key + '/' + c0, { F, paths, homes });
   return { a: lo, b: hi, soil, stone, wet, chunks };

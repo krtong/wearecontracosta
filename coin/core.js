@@ -26,7 +26,7 @@ const LOAD = { pic: img('tod/pic_' + TOD[0] + '.webp'), bg: img('tod/bg_' + TOD[
   pic2: two ? img('tod/pic_' + TOD[1] + '.webp') : null, bg2: two ? img('tod/bg_' + TOD[1] + '.webp') : null, dz: img('dz.webp', true), mr: img('mr.webp', true), ao: img('ao.webp', true), nm: img('nm.webp', true),
   gl: import('./glyphs.js' + V).then(m => [m.IDX, Uint8Array.from(atob(m.DATA), c => c.charCodeAt(0)).buffer]) };
 const R = 1, T = 0.11, AR = 0.022, DEP = 0.9; // radius, coin thickness, raised lettering and lips, how deep the scene reaches behind the face
-const RINGS = 320, SEG = 720, REEDS = 150, SPIN = 24; // SPIN = seconds per turn
+const SEG = 720, REEDS = 150;
 const renderer = new THREE.WebGLRenderer({ canvas: cv, antialias: true, alpha: true, stencil: true });
 renderer.setPixelRatio(Math.min(E.dpr, PHONE ? 1.5 : 2)); renderer.setClearColor(0x000000, 0);
 renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.05;
@@ -96,12 +96,7 @@ const lettering = () => { const pos = [], idx = [];
   for (const [ch, d] of BOT) put(ch, d, .934, .086, true);
   for (const d of STARS) put('*', d, .855, .066, false);
   const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(pos), 3)); g.setIndex(idx); return g; };
-const CAMD = camera.position.z - T / 2;
 const coin = new THREE.Group(); scene.add(coin);
-const portal = (m, s) => { const c = m.clone(); c.onBeforeCompile = m.onBeforeCompile; c.customProgramCacheKey = m.customProgramCacheKey; Object.assign(c, { stencilWrite: true, stencilRef: s > 0 ? 1 : 2,
-  stencilFunc: THREE.EqualStencilFunc, stencilFail: THREE.KeepStencilOp, stencilZFail: THREE.KeepStencilOp, stencilZPass: THREE.KeepStencilOp }); return c; };
-// surface of the gold, drawn once over the whole face (no repeating tiles): fine grain, soft wear, a few hairline scratches,
-// polish on the high lips, and shade where the field meets the letters, stars, beads and lips
 // surface of the gold, made once by surf.py over the whole face (no repeating tiles): roughness (satin field, polished letters,
 // lips and ropes, soft wear, hairline scratches), shade where the field meets the raised parts, and fine grain
 const SURF = await (async () => { const [a, b, c] = await Promise.all([LOAD.mr, LOAD.ao, LOAD.nm]);
@@ -145,7 +140,7 @@ const TX = { pic: T2(pi, true), bg: T2(bi, true), dz: T2(zi, false) }; TX.pic2 =
 const FADE = { value: 1 }; // 1 = the landscape shows, 0 = the window is clear (see-through to the county behind)
 const NMAX = PHONE ? 110 : 160, STEPS = { value: NMAX }; // march steps: fewer while the landscape fades during the fly-through, when the
 // opening grows to fill the screen (all 160 steps over the whole screen made the hand-off drop to 20-30 frames a second)
-const glass = s => new THREE.ShaderMaterial({ glslVersion: THREE.GLSL3, toneMapped: false, transparent: true,
+const glass = () => new THREE.ShaderMaterial({ glslVersion: THREE.GLSL3, toneMapped: false, transparent: true,
   uniforms: { uPic: { value: TX.pic }, uBg: { value: TX.bg }, uPic2: { value: TX.pic2 }, uBg2: { value: TX.bg2 }, uMix: { value: TOD[2] }, uDz: { value: TX.dz }, uCam: { value: new THREE.Vector3() }, uFade: FADE, uN: STEPS },
   vertexShader: 'out vec3 vP; void main(){ vP = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }',
   fragmentShader: `precision highp float; in vec3 vP; out vec4 oc; uniform sampler2D uPic, uBg, uPic2, uBg2, uDz; uniform vec3 uCam; uniform float uFade, uN, uMix;
@@ -168,7 +163,7 @@ const glass = s => new THREE.ShaderMaterial({ glslVersion: THREE.GLSL3, toneMapp
     float rr = length(vP.xy) / ${r0.toFixed(4)}; c *= 1. - .25 * smoothstep(.93, 1., rr);           // a little shade where the glass meets the rim
     oc = vec4(c, uFade); }` });
 const panes = [];
-for (const s of [1, -1]) { const m = new THREE.Mesh(new THREE.CircleGeometry(r0 + .004, 180), glass(s)); m.position.z = s * T / 2; if (s < 0) m.rotation.y = Math.PI;
+for (const s of [1, -1]) { const m = new THREE.Mesh(new THREE.CircleGeometry(r0 + .004, 180), glass()); m.position.z = s * T / 2; if (s < 0) m.rotation.y = Math.PI;
   m.onBeforeRender = () => { m.material.uniforms.uCam.value.copy(camera.position); m.worldToLocal(m.material.uniforms.uCam.value); }; coin.add(m); panes.push(m); }
 coin.rotation.x = -0.12;
 // turning speed depends on how far the face is turned away: slow up to about 30 degrees, where the depth reads best,

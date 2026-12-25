@@ -111,11 +111,11 @@ for (const b of document.querySelectorAll('#mode button')) b.onclick = () => {
 // A module tab gets the bar's middle area (slot) while active; News/History hide their pins, card, outlines and track.
 let extTab = null; const tabs = new Map(), slot = document.createElement('div'); slot.id = 'tabslot'; slot.style.cssText = 'flex:1;height:100%;position:relative;display:none'; $('#mode').parentNode.append(slot);
 function leaveExt() { const t = extTab; extTab = null; try { t.leave && t.leave(); } catch (e) { console.error(e); }
-  slot.style.display = 'none'; slot.innerHTML = ''; track.style.display = ''; catVis(); $('#pins').style.display = ''; cv.style.display = ''; lastKey = ''; }
+  slot.style.display = 'none'; slot.innerHTML = ''; track.style.display = ''; catVis(); $('#pins').style.display = ''; lastKey = ''; }
 window.ccTabs = { add(t) { if (tabs.has(t.id)) return; tabs.set(t.id, t); const b = document.createElement('button'); b.dataset.tab = t.id; b.textContent = t.label; $('#mode').append(b);
   b.onclick = () => { if (extTab === t) return; if (extTab) leaveExt();
     document.querySelectorAll('#mode button').forEach(x => x.classList.toggle('on', x === b));
-    $('#card').classList.remove('show'); regionTerrain(false); histYear(null); eraTitle(null); track.style.display = 'none'; $('#pins').style.display = 'none'; cv.style.display = 'none';
+    $('#card').classList.remove('show'); regionTerrain(false); histYear(null); eraTitle(null); track.style.display = 'none'; $('#pins').style.display = 'none'; if (U.reset) U.reset();
     slot.style.display = ''; extTab = t; catVis(); try { t.enter && t.enter(slot); } catch (e) { console.error(e); } }; },
   get active() { return extTab ? extTab.id : mode === 'now' ? 'news' : 'history'; } };
 // interest categories: one picker; only categories with stories are listed, with counts
@@ -317,8 +317,9 @@ function fly(d) {
 // phones: use the screen's real pixels for the outline canvas and thinner lines, since iPhones draw 1 CSS px as 3 pixels
 const PHONE = matchMedia('(pointer: coarse)').matches && Math.min(screen.width, screen.height) < 900, LW = PHONE ? .6 : 1;
 let pc = null; // projection camera with a far plane that never clips the outlines (the page fits its own far plane to the block)
-const cv = document.createElement('canvas'); cv.id = 'shapes'; Object.assign(cv.style, { position: 'fixed', inset: '0', width: '100%', height: '100%', pointerEvents: 'none', zIndex: 19 });
-document.body.append(cv); const g2 = cv.getContext('2d');
+const U = window.ccOver || (window.ccOver = (() => { const cv = document.createElement('canvas'); cv.id = 'bounds'; Object.assign(cv.style, { position: 'fixed', inset: '0', width: '100%', height: '100%', pointerEvents: 'none', zIndex: 18 });
+  document.body.append(cv); return { cv, g2: cv.getContext('2d') }; })());
+const { cv, g2 } = U; // shared with bounds.js, which draws the town lines and names on it first
 // development sites in SimCity zone colours: residential green, commercial blue, industrial yellow (other sites stay orange)
 const ZONE = { res: { s: '#4cd964', f: 'rgba(76,217,100,.24)' }, com: { s: '#4f8dff', f: 'rgba(79,141,255,.24)' }, ind: { s: '#ffd23f', f: 'rgba(255,210,63,.24)' } };
 const zoneOf = d => { const c = catsOf(d); return c.includes('housing') && (c.includes('growth') || c.length === 1) ? 'res' : c.includes('industry') || c.includes('power') ? 'ind' : c.includes('commerce') ? 'com' : ''; };
@@ -558,12 +559,14 @@ function drawTribes(cam, v, w, h) {
     if (n.lang) { g2.save(); g2.font = '700 ' + (PHONE ? 12 : 17) + 'px system-ui, -apple-system, Segoe UI, sans-serif'; g2.letterSpacing = '4px'; g2.globalAlpha = .75; g2.strokeText(n.name, x, y); g2.fillText(n.name, x, y); g2.restore(); continue; } // language area (Bay Miwok, Karkin)
     g2.strokeText(n.name, x, y); g2.fillText(n.name, x, y); }
 }
+let depth = 0; U.busy = () => !extTab && !!cc;
 function drawShapes() {
+  if (extTab) return; // the other tabs draw their own
   const dpr = Math.min(devicePixelRatio, PHONE ? 3 : 2), w = innerWidth, h = innerHeight;
   const cw = Math.round(w * dpr), ch = Math.round(h * dpr); if (cv.width !== cw || cv.height !== ch) { cv.width = cw; cv.height = ch; lastKey = ''; } // resizing clears the canvas, so force a redraw (fractional zoom made this fire every frame)
   if (!cc) return; const { camera, THREE } = cc, v = new THREE.Vector3();
-  const key = (sel ? sel.id : '-') + mode + cat + TNOW + window.ccHistYear + camera.matrixWorld.elements.join() + camera.projectionMatrix.elements[0] + w + h + JSON.stringify(window.ccLayers); if (key === lastKey) return; lastKey = key; // redraw only when the view changes
-  g2.setTransform(dpr, 0, 0, dpr, 0, 0); g2.clearRect(0, 0, w, h); hitAreas = []; dimHits = [];
+  const key = (sel ? sel.id : '-') + mode + cat + TNOW + window.ccHistYear + camera.matrixWorld.elements.join() + camera.projectionMatrix.elements[0] + w + h + JSON.stringify(window.ccLayers); if (key === lastKey && !(U.stale && U.stale())) return; lastKey = key; // redraw only when the view changes
+  if (depth) g2.restore(); depth = 1; g2.save(); g2.setTransform(dpr, 0, 0, dpr, 0, 0); g2.clearRect(0, 0, w, h); if (U.under) { U.under(); g2.restore(); g2.save(); g2.setTransform(dpr, 0, 0, dpr, 0, 0); } hitAreas = []; dimHits = [];
   pc = pc || camera.clone(); pc.copy(camera); pc.near = 1; pc.far = 1e7; pc.updateProjectionMatrix(); const cam = pc;
   if (below(camera)) return; // looking from under the block
   if (mode === 'hist' && LAY.regions && window.ccHistYear >= 1769) drawRegions(cam, v, w, h); // ranchos and period maps
@@ -650,7 +653,7 @@ function updatePins(rebuild) {
 drawTrack(); $('#head').style.display = 'none'; addEventListener('resize', drawTrack);
 // redraw the dots whenever the track's width changes (a tab button or the topic picker joining the bar), so none run off the bar
 { let tw0 = track.clientWidth; new ResizeObserver(() => { const tw = track.clientWidth; if (tw && tw !== tw0) { tw0 = tw; drawTrack(); if (sel && $('#head').style.display !== 'none') setHead(sel); } }).observe(track); }
-import('./hist_ground.js?v=7'); // History tab: historic creeks and marshes painted into the terrain, not an overlay
+import('./hist_ground.js?v=8'); // History tab: historic creeks and marshes painted into the terrain, not an overlay
 
 // Seal reset button: top left; closes the card, eases the camera back to the overview and resumes the slow spin.
 // Quiet (75%) while the map turns on its own, brighter with a "Reset view" tip once the visitor has moved the map or opened a card.

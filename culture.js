@@ -203,7 +203,7 @@ addEventListener('pointerup', e => { if (!down || !active) return; const [x, y, 
 
 const tab = { id: 'culture', label: 'Culture',
   async enter(slot) { active = true; cv.style.display = ''; lastKey = ''; await load(); if (!active) return; mountTrack(slot); show(); },
-  leave() { active = false; cv.style.display = 'none'; card.classList.remove('show'); if (keyEl) keyEl.remove(); keyEl = null; slotEl = null; anim = null; } };
+  leave() { active = false; cv.style.display = 'none'; cv.width = cv.height = 1; /* a full-screen canvas holds tens of MB */ card.classList.remove('show'); if (keyEl) keyEl.remove(); keyEl = null; slotEl = null; anim = null; } };
 if (window.ccTabs) window.ccTabs.add(tab); else addEventListener('cctabs-ready', () => window.ccTabs.add(tab), { once: true });
 addEventListener('resize', () => { drawTrack(); lastKey = ''; });
 // deep links: /#c=<id> opens a Culture item

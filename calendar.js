@@ -264,9 +264,9 @@ addEventListener('pointerup', e => { if (!down || !active || !day) return; const
 const tab = { id: 'calendar', label: 'Calendar',
   async enter(slot) { active = true; cv.style.display = ''; lastKey = ''; await load(); if (!active) return; mountTrack(slot);
     if (!cat || !cat.n) cat = CATS.find(c => c.id === 'festivals' && c.n) || CATS.find(c => c.n); if (cat) { DAYS = daysFor(cat); const D = DAYS.find(D => day && D.date === day.date) || DAYS[0]; if (D) { selectDay(D); flyHome(); } } openMenu(); },
-  leave() { active = false; cv.style.display = 'none'; card.classList.remove('show'); closeMenu(); slotEl = null; anim = null; } };
+  leave() { active = false; cv.style.display = 'none'; cv.width = cv.height = 1; /* a full-screen canvas holds tens of MB */ card.classList.remove('show'); closeMenu(); slotEl = null; anim = null; } };
 // another click on the Calendar tab while it is open brings the menu back
 addEventListener('click', e => { if (active && e.target.closest && e.target.closest('#mode button[data-tab="calendar"]')) openMenu(); });
 if (window.ccTabs) window.ccTabs.add(tab); else addEventListener('cctabs-ready', () => window.ccTabs.add(tab), { once: true });
 addEventListener('resize', () => { drawTrack(); lastKey = ''; });
-import('./bounds.js?v=3');
+import('./bounds.js?v=4');

@@ -240,8 +240,11 @@ const nightVal = im => { const n = im.w * im.h, o = new Float32Array(n), d = im.
 // where the photo may glow at night: roads only, roofs cut out; 8 m (16 m on phones)
 wx.sbox.value.set(-cx, -cy, W, H);
 let maskPx = null;
-async function getMask() { try { const bm = await createImageBitmap(await (await fetch(PHONE || cc.renderer.capabilities.maxTextureSize < 10000 ? 'lights/mask_16m.webp' : 'lights/mask_8m.webp')).blob());
-  const { a, w, h } = window.ccOneByte(bm, false), t = new THREE.DataTexture(a, w, h, THREE.RedFormat, THREE.UnsignedByteType); t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearMipmapLinearFilter;
+// kept as strips of 544 rows and unpacked one at a time: whole, the 8 m picture is 215 MB in the browser before it is even used
+async function getMask() { try { const [n, w, h] = PHONE || cc.renderer.capabilities.maxTextureSize < 10000 ? ['16m', 5000, 2688] : ['8m', 10000, 5375], a = new Uint8Array(w * h), S = 544;
+  const files = Array.from({ length: Math.ceil(h / S) }, (_, k) => fetch(`lights/${n}_${k}.webp`).then(r => { if (!r.ok) throw Error(r.status); return r.blob(); }));
+  await Promise.all(files); for (let k = 0; k < files.length; k++) a.set(window.ccOneByte(await createImageBitmap(await files[k]), false).a, k * S * w);
+  const t = new THREE.DataTexture(a, w, h, THREE.RedFormat, THREE.UnsignedByteType); t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearMipmapLinearFilter;
   t.generateMipmaps = true; t.anisotropy = 4; t.needsUpdate = true; t.onUpdate = () => { t.image.data = null; }; wx.streets.value = t; maskPx = { a, w, h }; } catch (e) { } }
 // kept with the site (lights/night.png, the same picture), so the lights never wait on NASA's server; that server is only the spare
 async function getNight() { for (const u of ['lights/night.png', BM('VIIRS_Black_Marble'), BM('VIIRS_CityLights_2012')]) { try { const im = await pixelsOf(u); if (!im) continue;

@@ -280,9 +280,11 @@ export async function setupTiles({ THREE, model, camera, renderer, maskT, shadeT
     }
     // Keep the early terrain's 2.5 m pages out of the queue during broad
     // views. On low-memory devices let the visible level finish on its own.
-    const lookAhead = bounds && z >= 4 ? (lite ? 256 : 215) : 128;
-    if (!refine && kids.length && pixels > lookAhead * SHARP) for (const [a, b] of kids) {
-      const kk = `${z + 1}/${a}/${b}`; if (bounds && !inView(kk, box(z + 1, a, b))) continue; const cc = cache.get(kk); if (cc) cc.used = frame; else load(kk, true, pixels / 2); }
+    // Preparing the next level for the whole view meant four more tiles for each one on screen (1,300 in a low view across the
+    // county, about 1 MB each): only what is close to needing it is prepared, and only while there is room.
+    const lookAhead = lite && bounds && z >= 4 ? 256 : 215;
+    if (cache.size < KEEP && !refine && kids.length && pixels > lookAhead * SHARP) for (const [a, b] of kids) {
+      const kk = `${z + 1}/${a}/${b}`; if (bounds && !inView(kk, box(z + 1, a, b))) continue; const cc = cache.get(kk); if (cc) { if (cache.size < KEEP) cc.used = frame; } else load(kk, true, pixels / 2); }
     if (ready && detail && z === 7) c.photo = {x, y, pixels};
     if (ready) { c.quad = NONE; draw.push(c.mesh); drawE.push(c); return true; }
     return false;

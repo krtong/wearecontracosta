@@ -243,7 +243,8 @@ let maskPx = null;
 async function getMask() { try { const bm = await createImageBitmap(await (await fetch(PHONE || cc.renderer.capabilities.maxTextureSize < 10000 ? 'lights/mask_16m.webp' : 'lights/mask_8m.webp')).blob());
   const { a, w, h } = window.ccOneByte(bm, false), t = new THREE.DataTexture(a, w, h, THREE.RedFormat, THREE.UnsignedByteType); t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearMipmapLinearFilter;
   t.generateMipmaps = true; t.anisotropy = 4; t.needsUpdate = true; t.onUpdate = () => { t.image.data = null; }; wx.streets.value = t; maskPx = { a, w, h }; } catch (e) { } }
-async function getNight() { for (const l of ['VIIRS_Black_Marble', 'VIIRS_CityLights_2012']) { try { const im = await pixelsOf(BM(l)); if (!im) continue;
+// kept with the site (lights/night.png, the same picture), so the lights never wait on NASA's server; that server is only the spare
+async function getNight() { for (const u of ['lights/night.png', BM('VIIRS_Black_Marble'), BM('VIIRS_CityLights_2012')]) { try { const im = await pixelsOf(u); if (!im) continue;
   resample(im, nightVal, nightArr); nightT.needsUpdate = true; skyGlowBuild(); return; } catch (e) { } } }
 // ---- twinkle: distant town lights shimmer through the air. A made-up effect, not data: tiny points (about 2-3 pixels at any distance)
 // sit on the brightest speck of lit street in each ~48 m square (the same lit streets and Black Marble lights as the glow above), and

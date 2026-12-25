@@ -74,9 +74,9 @@ document.documentElement.dataset.tier = window.ccTier;
 <script type="module">
 import * as THREE from './three.module.js';
 import { OrbitControls } from './OrbitControls.js';
-import { setupTiles } from './tiles.js?v=3';
-import { historyURL } from './hist_water.js?v=1';
+import { setupTiles } from './tiles.js?v=4';
 import { createStream } from './stream.js';
+import { historyURL } from './hist_water.js?v=3';
 {
 // Earth's curve, at true size like everything else: the ground falls away from the county's middle by
 // d^2 / 2R (R = 6371 km), about 125 m at the east and west edges and 160 m at the corners. Every built-in material bends
@@ -198,8 +198,8 @@ function loadJSON(path) {
   return sharedData.get(path);
 }
 const historyCatalog = () => loadJSON('hist/catalog.json');
-const NEWS_MODULE = 'news.js?v=7';
-const WARM = ['news.json', 'categories.json', 'bridge3d.json', 'bridges3d.json', 'news.js', 'calendar.js', 'bounds.js', 'hist_ground.js', 'hist_water.js', 'hist_water.json', 'hist_franks.js', 'terrain.js', 'region_tin.json.gz', 'calendar.json', 'culture.json', 'culture.js', 'bounds/towns.json', 'bounds/places.json', 'weather.js', 'guestbook.js', 'fb.js', 'gb_towns.json',
+const NEWS_MODULE = 'news.js?v=9';
+const WARM = ['news.json', 'categories.json', 'bridge3d.json', 'bridges3d.json', 'news.js', 'calendar.js', 'bounds.js', 'hist_ground.js', 'hist_water.js', 'hist_franks.js', 'terrain.js', 'region_tin.json.gz', 'calendar.json', 'culture.json', 'culture.js', 'bounds/towns.json', 'bounds/places.json', 'weather.js', 'guestbook.js', 'fb.js', 'gb_towns.json',
   ...Object.keys(SIZES).filter(k => /^hist\/a_[0-4]_\d+_\d+_0\.webp$/.test(k)), ...Object.keys(SIZES).filter(k => /^tpk_naip\/(h_3_\d+_\d+_[45]\.webp|f_[45]_\d+_\d+\.avif)$/.test(k))]; /* and today's photo map at the two next sharper levels and the opening History ground down to level 4 */ // History's map atlases for the opening view are fetched by hist_ground.js (ccHistReady) behind the coin
 // the plan: everything the loading screen fetches, listed at the start so the bar's total is known from the first byte
 for (const k of [P + 'meta.json', P + 'ringz.json', PHONE ? P + 'mask.png' : 'mask.png', 'zone.png', 'strat.png', 'lut.json', P + 's120.png', PHONE ? P + 'water.png' : 'water.png', P + 'wc120.png']) want(k, 'files');
@@ -220,7 +220,7 @@ const warm = (async () => { await mapIn; const q = WARM.slice(); await Promise.a
       // Module preload and import share the browser's module map.
       const link = document.createElement('link');
       link.rel = 'modulepreload';
-      link.href = u === 'hist_ground.js' ? 'hist_ground.js?v=4' : u === 'hist_water.js' ? 'hist_water.js?v=1' : u === 'news.js' ? NEWS_MODULE : u === 'calendar.js' ? 'calendar.js?v=3' : u === 'bounds.js' ? 'bounds.js?v=3' : u === 'fb.js' ? 'fb.js?v=1' : u;
+      link.href = u === 'hist_ground.js' ? 'hist_ground.js?v=6' : u === 'hist_water.js' ? 'hist_water.js?v=3' : u === 'news.js' ? NEWS_MODULE : u === 'calendar.js' ? 'calendar.js?v=3' : u === 'bounds.js' ? 'bounds.js?v=3' : u === 'fb.js' ? 'fb.js?v=1' : u;
       link.onload = link.onerror = () => fin(want(u));
       document.head.append(link);
     } else if (u.endsWith('.json')) {
@@ -627,10 +627,25 @@ const fitDepth = () => {
   if (Math.abs(near / camera.near - 1) > 0.1 || Math.abs(far / camera.far - 1) > 0.1) { camera.near = near; camera.far = far; camera.updateProjectionMatrix(); }
 };
 // closest view, from the sharpest photo level
-const closest = () => { const tx = Math.min(zoom && zoom.texel || 1e9, aerial && aerial.texel || 1e9, W / 4096); return Math.max(12, tx * renderer.domElement.clientHeight / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2)) / 16); }; // overzoom: one photo pixel may cover ~16 screen points; History uses the NAIP limit too
+const NEAREST = 50, closest = () => { if (aerMeta && aerMeta.fine) return NEAREST; const near = zoom && zoom.closest && zoom.closest(); if (near) return near; const tx = Math.min(zoom && zoom.texel || 1e9, aerial && aerial.texel || 1e9, W / 4096); return Math.max(12, tx * renderer.domElement.clientHeight / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2)) / 16); }; // overzoom: one photo pixel may cover ~16 screen points; History uses the NAIP limit too
 const keepAbove = () => { const p = camera.position, g = ground(p.x, p.z), cl = closest(); controls.minDistance = cl; if (g !== null && p.y < g + cl && p.y > g - 10500) p.y = g + cl;
   // close in, the point the camera turns around and zooms toward sits on the ground, not inside the block under it
   const t = controls.target; if (p.distanceTo(t) < 3000) { const tg = ground(t.x, t.z); if (tg !== null && t.y < tg - 1) t.y = tg; } };
+// Every drag or zoom starts from the ground in the middle of the screen. Zooming at a spot off center used to leave the point the
+// camera turns around hanging in the air close in front of it; a drag is measured by that distance, so the map barely moved.
+const lookD = new THREE.Vector3(), lookF = new THREE.Vector3();
+const reach = (nx, ny) => { const p = camera.position; lookD.set(nx, ny, .5).unproject(camera).sub(p).normalize(); if (lookD.y > -.03) return 0;
+  for (let t = 0, i = 0; i < 400 && t < 3e5; i++) { const x = p.x + lookD.x * t, z = p.z + lookD.z * t, h = p.y + lookD.y * t - (ground(x, z) ?? -window.ccDrop(x, z)); if (h < .5) return i ? t : 0; t += Math.max(.5, h * .6); } return 0; };
+const aim = e => { if (e.target !== renderer.domElement || !controls.enabled || covered) return; camera.updateMatrixWorld(); const p = camera.position, h = p.y - (ground(p.x, p.z) ?? 0); let t = reach(0, 0); controls.panSpeed = 1; controls.flatPan = 0;
+  const c = reach(e.clientX / innerWidth * 2 - 1, 1 - e.clientY / innerHeight * 2), cd = c && c * lookD.dot(camera.getWorldDirection(lookF)); if (h < 0 || !t && !c) return; camera.getWorldDirection(lookF);
+  // looking far across the land, the turning point stays within a few heights of the camera, so a turn or a zoom never flings it away
+  t = Math.min(t || 1e9, Math.max(4 * h, 60)); if (e.type === 'wheel' && cd) t = Math.min(t, cd); t = Math.max(t, controls.minDistance);
+  // a tilt stops just above level, so the camera never swings down into the ground
+  if (controls.enableRotate) controls.maxPolarAngle = Math.max(1.5, Math.acos(Math.max(-1, Math.min(1, -lookF.y))));
+  controls.target.copy(p).addScaledVector(lookF, t); if (e.type === 'pointerdown') { controls.flatPan = -lookF.y > .25 ? -lookF.y : 0; if (cd) controls.panSpeed = Math.min(12, Math.max(.1, cd / t)); } };
+for (const ev of ['pointerdown', 'wheel']) addEventListener(ev, aim, { capture: true, passive: true });
+// up and down drags slide along the ground instead of lifting the camera
+{ const up = controls._panUp; controls._panUp = function (d, m) { const f = this.flatPan; if (!f) return up.call(this, d, m); this.screenSpacePanning = false; up.call(this, d / f, m); this.screenSpacePanning = true; }; }
 // draw only when something changed: the camera moved, tiles are loading or arrived, or the viewer touched the page;
 // otherwise a frame every half second. While moving, the drawing resolution follows the frame time (down to 1 pixel per
 // screen point when frames take over 25 ms, back up to the screen's own when under 14 ms).

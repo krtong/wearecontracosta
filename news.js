@@ -569,7 +569,7 @@ function drawShapes() {
   if (mode === 'hist' && LAY.regions && window.ccHistYear >= 1769) drawRegions(cam, v, w, h); // ranchos and period maps
   if (mode === 'hist' && LAY.tribes && window.ccLayers.towns !== false && window.ccHistYear >= -5000 && window.ccHistYear <= 1811) drawTribes(cam, v, w, h); // local tribes at Spanish entry (Milliken et al. 2009, fig. 12): the top (and everything drawn on it) is hidden
   const open = !!sel && $('#card').classList.contains('show');
-  if ((open && (sel.overlays || []).length) || window.ccLayers.rail || window.ccLayers.creeks || window.ccLayers.freeways) drawTransit(cam, v, w, h);
+  if (mode !== 'hist' && ((open && (sel.overlays || []).length) || window.ccLayers.rail || window.ccLayers.creeks || window.ccLayers.freeways)) drawTransit(cam, v, w, h); // today's train, bus, freeway and creek lines never lie over an old map
   // areas of interest stay on screen: every 2026 item's site/fire/road area, drawn dimmer when not selected
   const own = new Set(open ? sel.shapes || [] : []);
   const aoi = (mode === 'now' && window.ccLayers.areas && !$('#card').classList.contains('show') ? NOW : []).filter(d => life(d) > .02).flatMap(d => (d.shapes || []).filter(s => ['site', 'fire', 'road', 'water'].includes(s.kind) && !own.has(s)).map(s => ({ s, a: life(d), d })));
@@ -650,7 +650,7 @@ function updatePins(rebuild) {
 drawTrack(); $('#head').style.display = 'none'; addEventListener('resize', drawTrack);
 // redraw the dots whenever the track's width changes (a tab button or the topic picker joining the bar), so none run off the bar
 { let tw0 = track.clientWidth; new ResizeObserver(() => { const tw = track.clientWidth; if (tw && tw !== tw0) { tw0 = tw; drawTrack(); if (sel && $('#head').style.display !== 'none') setHead(sel); } }).observe(track); }
-import('./hist_ground.js?v=4'); // History tab: historic creeks and marshes painted into the terrain, not an overlay
+import('./hist_ground.js?v=6'); // History tab: historic creeks and marshes painted into the terrain, not an overlay
 
 // Seal reset button: top left; closes the card, eases the camera back to the overview and resumes the slow spin.
 // Quiet (75%) while the map turns on its own, brighter with a "Reset view" tip once the visitor has moved the map or opened a card.

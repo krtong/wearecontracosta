@@ -73,7 +73,7 @@ const css = document.createElement('style'); css.textContent = `
 }`; document.head.append(css);
 
 const esc = t => String(t).replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[m]);
-const PHONE = matchMedia('(pointer: coarse)').matches && Math.min(screen.width, screen.height) < 900, LW = PHONE ? .6 : 1;
+const PHONE = matchMedia('(pointer: coarse)').matches && Math.min(screen.width, screen.height) < 900;
 
 // ---- Firebase: sign-in in a pop-up window (the page and the map stay as they are), entries in Firestore
 let F = null, auth = null, db = null, S = null;

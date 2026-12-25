@@ -13,7 +13,7 @@
 <meta property="og:url" content="https://wearecontracosta.com/"><meta property="og:image" content="https://wearecontracosta.com/og.jpg">
 <meta property="og:image:width" content="1200"><meta property="og:image:height" content="630"><meta name="twitter:card" content="summary_large_image">
 <script type="application/ld+json">{"@context":"https://schema.org","@type":"WebSite","name":"We Are Contra Costa","url":"https://wearecontracosta.com/","description":"Contra Costa County, California history, culture and news on a 3D map.","about":{"@type":"AdministrativeArea","name":"Contra Costa County, California","containedInPlace":{"@type":"State","name":"California"}},"hasPart":[{"@type":"CollectionPage","name":"Contra Costa County history","url":"https://wearecontracosta.com/history/"},{"@type":"CollectionPage","name":"Contra Costa culture and heritage","url":"https://wearecontracosta.com/culture/"},{"@type":"CollectionPage","name":"Contra Costa County news","url":"https://wearecontracosta.com/news/"}]}</script>
-<link rel="modulepreload" href="coin/coin.js?v=16">
+<link rel="modulepreload" href="coin/coin.js?v=17">
 <style>
 html{background:#101418}
 html,body{margin:0;height:100%;height:100dvh;overflow:hidden}
@@ -70,11 +70,11 @@ document.documentElement.dataset.tier = window.ccTier;
 <body class="intro">
 <nav id="sitenav"><h1>We Are Contra Costa: history, culture and news of Contra Costa County on a 3D map</h1><a href="/history/">Contra Costa history</a><a href="/culture/">Culture and heritage</a><a href="/news/">Contra Costa news</a><a href="/about/">About</a></nav>
 <div id="load"><div id="loadbg"></div><div id="coinbox"><canvas id="coin" aria-hidden="true"></canvas></div><canvas id="loadbarcv" aria-hidden="true"></canvas><div id="loadtrack"><i id="loadbar"></i></div></div>
-<script type="module" src="coin/coin.js?v=16"></script>
+<script type="module" src="coin/coin.js?v=17"></script>
 <script type="module">
 import * as THREE from './three.module.js';
 import { OrbitControls } from './OrbitControls.js';
-import { setupTiles } from './tiles.js?v=5';
+import { setupTiles } from './tiles.js?v=6';
 import { createStream } from './stream.js';
 import { historyURL } from './hist_water.js?v=3';
 {
@@ -198,7 +198,7 @@ function loadJSON(path) {
   return sharedData.get(path);
 }
 const historyCatalog = () => loadJSON('hist/catalog.json');
-const NEWS_MODULE = 'news.js?v=9';
+const NEWS_MODULE = 'news.js?v=10';
 const WARM = ['news.json', 'categories.json', 'bridge3d.json', 'bridges3d.json', 'news.js', 'calendar.js', 'bounds.js', 'hist_ground.js', 'hist_water.js', 'hist_franks.js', 'terrain.js', 'region_tin.json.gz', 'calendar.json', 'culture.json', 'culture.js', 'bounds/towns.json', 'bounds/places.json', 'weather.js', 'guestbook.js', 'fb.js', 'gb_towns.json',
   ...Object.keys(SIZES).filter(k => /^hist\/a_[0-4]_\d+_\d+_0\.webp$/.test(k)), ...Object.keys(SIZES).filter(k => /^tpk_naip\/(h_3_\d+_\d+_[45]\.webp|f_[45]_\d+_\d+\.avif)$/.test(k))]; /* and today's photo map at the two next sharper levels and the opening History ground down to level 4 */ // History's map atlases for the opening view are fetched by hist_ground.js (ccHistReady) behind the coin
 // the plan: everything the loading screen fetches, listed at the start so the bar's total is known from the first byte
@@ -220,7 +220,7 @@ const warm = (async () => { await mapIn; const q = WARM.slice(); await Promise.a
       // Module preload and import share the browser's module map.
       const link = document.createElement('link');
       link.rel = 'modulepreload';
-      link.href = u === 'hist_ground.js' ? 'hist_ground.js?v=6' : u === 'hist_water.js' ? 'hist_water.js?v=3' : u === 'news.js' ? NEWS_MODULE : u === 'calendar.js' ? 'calendar.js?v=3' : u === 'bounds.js' ? 'bounds.js?v=3' : u === 'fb.js' ? 'fb.js?v=1' : u;
+      link.href = u === 'hist_ground.js' ? 'hist_ground.js?v=7' : u === 'hist_water.js' ? 'hist_water.js?v=3' : u === 'news.js' ? NEWS_MODULE : u === 'calendar.js' ? 'calendar.js?v=3' : u === 'bounds.js' ? 'bounds.js?v=3' : u === 'fb.js' ? 'fb.js?v=1' : u;
       link.onload = link.onerror = () => fin(want(u));
       document.head.append(link);
     } else if (u.endsWith('.json')) {
@@ -273,11 +273,8 @@ const gridMesh = (A, cpx, cols, rows, G) => {
 const maskS = document.createElement('canvas'); maskS.width = 1024; maskS.height = Math.round(1024 * maskIm.height / maskIm.width); { const g = maskS.getContext('2d'); g.translate(0, maskS.height); g.scale(1, -1); g.drawImage(maskIm, 0, 0, maskS.width, maskS.height); }
 const maskT = oneByteTex(oneByte(maskIm, true)); maskT.userData.small = maskS; // the outline again, small, for code that reads it
 const px1 = rgb => { const c = document.createElement('canvas'); c.width = c.height = 1; const x = c.getContext('2d'); x.fillStyle = rgb; x.fillRect(0, 0, 1, 1); return c; };
-// terrain shading baked from the 10 m DEM at 1:1 (cast shadows from the page's sun, less sky in valleys), multiplied into picker pictures; neutral until lateLoad
+// terrain shading baked from the 10 m DEM at 1:1 (cast shadows from the page's sun, less sky in valleys), multiplied into the photo; neutral until lateLoad
 const shadeT = tex(px1('rgb(182,182,182)'), false); shadeT.flipY = false;
-// tile shader hook for a picture laid over the tiles in county uv (unused: the page shows only the NAIP tiles)
-const map2U = { value: null }, mixU = { value: 0 };
-const pic = { tex: { value: null }, use: { value: 0 }, tex2: map2U, mix: mixU };
 // the Weather tab's light (weather.js): shared by every tile set, the rock walls and the base; off (0) on the other tabs
 const wx = { on: { value: 0 }, lit: { value: null }, cloud: { value: null }, night: { value: null }, streets: { value: null }, sbox: { value: new THREE.Vector4(0, 0, 1, 1) }, nk: { value: 0 }, rwOn: { value: 0 }, rwR: { value: 0 }, rwC: { value: Array.from({ length: 32 }, () => new THREE.Vector3()) }, box: { value: new THREE.Vector4(0, 0, 1, 1) }, dir: { value: new THREE.Vector3(0, 1, 0) }, h: { value: 0 }, k: { value: 0 } };
 
@@ -564,16 +561,16 @@ controls.update();
 
 const size = () => { const w = innerWidth, h = innerHeight; renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix(); };
 addEventListener('resize', size); size();
-window.cc = { loadJSON, historyCatalog, curveK: CC_K, curveKS: CC_KS, camera, controls, renderer, THREE, scene, model, pic, wx, lights: { hemi, sun, fill }, wallU: wallM.uniforms, maskT, meta, kick: n => { try { dirty = Math.max(dirty, n || 2); } catch (e) { } } }; // used by the flyover renderer, the news timeline (news.js) and History (hist_ground.js)
+window.cc = { loadJSON, historyCatalog, curveK: CC_K, curveKS: CC_KS, camera, controls, renderer, THREE, scene, model, wx, lights: { hemi, sun, fill }, wallU: wallM.uniforms, maskT, meta, kick: n => { try { dirty = Math.max(dirty, n || 2); } catch (e) { } } }; // used by the flyover renderer, the news timeline (news.js) and History (hist_ground.js)
 // the aerial tile set is the top surface: its whole-county levels decode before the first frame, then the tiles that view
 // needs (a few seconds at most); sharper tiles keep streaming in by view and zoom afterwards
-// zoom = the tile set drawn as the top surface: the picker's (zBase) unless another tab overrides it (History, zOver)
+// zoom = the tile set drawn as the top surface: today's photo map (zBase) unless another tab overrides it (History, zOver)
 let zoom = null, zBase = null, zOver = null, zKick = false;
 const applyZ = z => { if (zoom && zoom !== z) { zoom.setActive(false); if (PHONE && zoom.drop) zoom.drop(); } zoom = z || null; if (zoom) zoom.setActive(true); zKick = true; }; // phones free the hidden set's tiles
 const setZoom = z => { zBase = z || null; applyZ(zOver || zBase); };
 const { base: aerBase } = await photoSource;
 step('model', 1);   // the 3D county is built
-const aerial = await setupTiles({ THREE, model, camera, renderer, maskT, shadeT, meta, cx, cy, base: aerBase, manP: aerMan, pic, wx, lite: PHONE, fine: true }).catch(() => null);
+const aerial = await setupTiles({ THREE, model, camera, renderer, maskT, shadeT, meta, cx, cy, base: aerBase, manP: aerMan, wx, lite: PHONE, fine: true }).catch(() => null);
 const aerMeta = await aerMan;
 if (aerial) { await aerial.warm().catch(() => null); setZoom(aerial); camera.updateMatrixWorld(); const t0 = performance.now();
   while (performance.now() - t0 < 3000) { aerial.update(); step('photo', aerial.prog() * .98); if (!aerial.busy()) break; await new Promise(r => setTimeout(r, 40)); } }
@@ -627,7 +624,7 @@ const fitDepth = () => {
   if (Math.abs(near / camera.near - 1) > 0.1 || Math.abs(far / camera.far - 1) > 0.1) { camera.near = near; camera.far = far; camera.updateProjectionMatrix(); }
 };
 // closest view, from the sharpest photo level
-const NEAREST = 50, closest = () => { if (aerMeta && aerMeta.fine) return NEAREST; const near = zoom && zoom.closest && zoom.closest(); if (near) return near; const tx = Math.min(zoom && zoom.texel || 1e9, aerial && aerial.texel || 1e9, W / 4096); return Math.max(12, tx * renderer.domElement.clientHeight / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2)) / 16); }; // overzoom: one photo pixel may cover ~16 screen points; History uses the NAIP limit too
+const NEAREST = 50, closest = () => { if (aerMeta && aerMeta.fine) return NEAREST; const tx = Math.min(zoom && zoom.texel || 1e9, aerial && aerial.texel || 1e9, W / 4096); return Math.max(12, tx * renderer.domElement.clientHeight / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2)) / 16); }; // overzoom: one photo pixel may cover ~16 screen points; History uses the NAIP limit too
 const keepAbove = () => { const p = camera.position, g = ground(p.x, p.z), cl = closest(); controls.minDistance = cl; if (g !== null && p.y < g + cl && p.y > g - 10500) p.y = g + cl;
   // close in, the point the camera turns around and zooms toward sits on the ground, not inside the block under it
   const t = controls.target; if (p.distanceTo(t) < 3000) { const tg = ground(t.x, t.z); if (tg !== null && t.y < tg - 1) t.y = tg; } };

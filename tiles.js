@@ -1,12 +1,11 @@
 // Zoom tiles: the top surface as a quadtree of 256 px photo tiles with 65 x 65 heights, sharper levels loading as you zoom in.
 // Tile files come from build_zoom.py: tiles/{z}/{x}/{y}.jpg and .png, listed in tiles/manifest.json.
-// The tiles are the county's top surface at every distance (index.html draws no whole-county ground mesh); a county-wide
-// picture from the picker can be laid over them (pic: { tex, use, tex2, mix } uniforms shared with index.html).
+// The tiles are the county's top surface at every distance (index.html draws no whole-county ground mesh).
 // Weather uniforms for tile sets made without them (all off)
 let WXOFF = null;
 // how the 1500s ground is lit: strength of the hill shadows (1 = as on the photo map) and of its colors (1 = as in its pictures)
 window.ccLook ??= { shade: 1, color: 1.25 };
-export async function setupTiles({ THREE, model, camera, renderer, maskT, shadeT, meta, cx, cy, lite = false, base = 'tiles/', manP = null, pic = null, maxLevel = 99, bounds = null, paint = null, detail = null, water = false, allow = null, wx = null, fine = false, filesOf = null }) {
+export async function setupTiles({ THREE, model, camera, renderer, maskT, shadeT, meta, cx, cy, lite = false, base = 'tiles/', manP = null, maxLevel = 99, bounds = null, paint = null, water = false, allow = null, wx = null, fine = false, filesOf = null }) {
   // paint(key, z, x, y) may supply a texture plus either absolute relief or height offsets.
   let man;
   try { if (manP) man = await manP; else { const r = await fetch(base + 'manifest.json'); if (!r.ok) return null; man = await r.json(); } if (!man) return null; } catch (e) { return null; }
@@ -80,16 +79,15 @@ export async function setupTiles({ THREE, model, camera, renderer, maskT, shadeT
     const come = m.userData.come = { value: 1 }; // how far this tile has dissolved in over the coarser one
     m.onBeforeCompile = sh => {
       sh.uniforms.cMask = { value: maskT }; sh.uniforms.cQuad = quad; sh.uniforms.cCome = come; if (water) { sh.uniforms.cLook = { value: look }; } sh.uniforms.cShade = { value: shadeT };
-      const P0 = pic || { tex: { value: null }, use: { value: 0 }, tex2: { value: null }, mix: { value: 0 } }; sh.uniforms.cPic = P0.tex; sh.uniforms.cUse = P0.use; sh.uniforms.cPic2 = P0.tex2; sh.uniforms.cMix = P0.mix;
       // Weather tab (weather.js): real sun or moon light, cast shadows of the hills and the clouds' shadows; off elsewhere
       const X0w = wx || WXOFF; sh.uniforms.cWxOn = X0w.on; sh.uniforms.cWxLit = X0w.lit; sh.uniforms.cWxCloud = X0w.cloud; sh.uniforms.cWxBox = X0w.box; sh.uniforms.cWxSun = X0w.dir; sh.uniforms.cWxH = X0w.h; sh.uniforms.cWxK = X0w.k; sh.uniforms.cWxN = X0w.night || WXOFF.night; sh.uniforms.cWxS = X0w.streets || WXOFF.streets; sh.uniforms.cWxSB = X0w.sbox || WXOFF.sbox; sh.uniforms.cWxNk = X0w.nk || WXOFF.nk; sh.uniforms.cRwOn = X0w.rwOn || WXOFF.rwOn; sh.uniforms.cRwR = X0w.rwR || WXOFF.rwR; sh.uniforms.cRwC = X0w.rwC || WXOFF.rwC;
       sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec2 vMaskUv; varying vec3 vWxP;')
         .replace('#include <begin_vertex>', `#include <begin_vertex>\nvWxP = (modelMatrix * vec4(position, 1.0)).xyz; vMaskUv = vec2((position.x + ${cx.toFixed(1)}) / ${W.toFixed(1)}, 1.0 - (position.z + ${cy.toFixed(1)}) / ${H.toFixed(1)});`);
-      sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform sampler2D cMask; uniform vec4 cQuad; uniform float cCome; uniform sampler2D cShade; uniform sampler2D cPic, cPic2; uniform float cUse, cMix; varying vec2 vMaskUv;\nuniform float cWxOn, cWxH, cWxK, cWxNk, cRwOn, cRwR; uniform vec3 cRwC[32]; uniform sampler2D cWxLit, cWxCloud, cWxN, cWxS; uniform vec4 cWxBox, cWxSB; uniform vec3 cWxSun; varying vec3 vWxP;' + (water ? 'uniform float cLook;' : ''))
+      sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform sampler2D cMask; uniform vec4 cQuad; uniform float cCome; uniform sampler2D cShade; varying vec2 vMaskUv;\nuniform float cWxOn, cWxH, cWxK, cWxNk, cRwOn, cRwR; uniform vec3 cRwC[32]; uniform sampler2D cWxLit, cWxCloud, cWxN, cWxS; uniform vec4 cWxBox, cWxSB; uniform vec3 cWxSun; varying vec3 vWxP;' + (water ? 'uniform float cLook;' : ''))
         .replace('#include <clipping_planes_fragment>', '#include <clipping_planes_fragment>\nif (texture2D(cMask, vMaskUv).r < 0.5) discard;\n{ vec2 qs = step(0.5, vMapUv); float dq = mix(mix(cQuad.z, cQuad.w, qs.x), mix(cQuad.x, cQuad.y, qs.x), qs.y), dn = fract(52.9829189 * fract(dot(floor(gl_FragCoord.xy), vec2(0.06711056, 0.00583715)))); if (dn < dq || dn >= cCome) discard; }')
         // the aerial photo has no picture over part of San Pablo Bay off Point Pinole (black, "black square"): on open
         // water (at or below sea level) a black spot takes a plain bay-water colour like the photo's nearby water instead
-        .replace('#include <map_fragment>', '#include <map_fragment>\n' + (water ? '' : '{ float nd = (1.0 - clamp(max(diffuseColor.r, max(diffuseColor.g, diffuseColor.b)) / 0.2, 0.0, 1.0)) * (1.0 - smoothstep(1.0, 6.0, vWxP.y)); diffuseColor.rgb += vec3(0.37, 0.5, 0.44) * nd; }\n' /* edge texels, part black, get only the missing part added, so no dark seam */) + 'bool pk = cUse > 0.5; if (pk) { diffuseColor.rgb = texture2D(cPic, vMaskUv).rgb; if (cMix > 0.0) diffuseColor.rgb = mix(diffuseColor.rgb, texture2D(cPic2, vMaskUv).rgb, cMix); }\n' + (shaded ? 'if (pk) ' : '') + 'diffuseColor.rgb *= mix(texture2D(cShade, vMaskUv).r * 1.4, 1.0, cWxOn);' + (water ?
+        .replace('#include <map_fragment>', '#include <map_fragment>\n' + (water ? '' : '{ float nd = (1.0 - clamp(max(diffuseColor.r, max(diffuseColor.g, diffuseColor.b)) / 0.2, 0.0, 1.0)) * (1.0 - smoothstep(1.0, 6.0, vWxP.y)); diffuseColor.rgb += vec3(0.37, 0.5, 0.44) * nd; }\n' /* edge texels, part black, get only the missing part added, so no dark seam */) + (shaded ? '' : 'diffuseColor.rgb *= mix(texture2D(cShade, vMaskUv).r * 1.4, 1.0, cWxOn);') + (water ?
           // picture alpha = water code: bay < 0.75, creek ~0.784, land 1 (glossy water with the sky reflected, as hist_ground.js had it)
           // (so the drawn alpha is the material's opacity, not the picture's: a fading tile of a map change thins out)
           '\nfloat bay = clamp((0.75 - sampledDiffuseColor.a) * 4.0, 0.0, 1.0); float river = clamp(1.0 - abs(sampledDiffuseColor.a - 0.784) * 8.0, 0.0, 1.0) * (1.0 - bay); diffuseColor.a = opacity;\nif (cLook > 0.0) diffuseColor.rgb = mix(' + LOOK + ', diffuseColor.rgb, bay);' :
@@ -102,7 +100,7 @@ export async function setupTiles({ THREE, model, camera, renderer, maskT, shadeT
         .replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>' + '\nif (!gl_FrontFacing) normal = -normal;')
         .replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\n' + WXFS)
         .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>' + (water ? '\nfloat fres = 0.12 + 0.88 * pow(1.0 - abs(dot(normalize(vViewPosition), normal)), 4.0); totalEmissiveRadiance += bay * fres * vec3(0.30, 0.42, 0.55) * (1.0 - 0.55 * cLook);' : ''))
-        .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>' + (water ? '\nroughnessFactor = mix(mix(roughnessFactor, 0.08, bay), 0.4, river);' : '')); // a picker picture over the tiles; some tile sets carry the shading in their own pictures // some tile sets carry the shading in their pictures
+        .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>' + (water ? '\nroughnessFactor = mix(mix(roughnessFactor, 0.08, bay), 0.4, river);' : '')); // some tile sets carry the shading in their pictures
     };
     m.customProgramCacheKey = () => 'cc-tile' + (shaded ? '-s' : '') + (water ? '-w' : '');
     return m;
@@ -159,7 +157,7 @@ export async function setupTiles({ THREE, model, camera, renderer, maskT, shadeT
 
   const fadeOld = (m, ms) => { const t = m.material; t.transparent = true; t.depthWrite = false; t.polygonOffset = true; t.polygonOffsetFactor = -1; t.polygonOffsetUnits = -4; t.needsUpdate = true;
     outgoing.push({ m, t0: performance.now(), ms }); };
-  const kill = m => { m.visible = false; group.remove(m); m.geometry.deleteAttribute('uv'); m.geometry.setIndex(null); m.geometry.dispose(); m.userData.baseMap?.dispose(); m.material.map.dispose(); m.material.dispose(); };
+  const kill = m => { m.visible = false; group.remove(m); m.geometry.deleteAttribute('uv'); m.geometry.setIndex(null); m.geometry.dispose(); m.material.map.dispose(); m.material.dispose(); };
   const load = (key, pre = false, px = 0) => {
     if (cache.has(key)) return; cache.set(key, { state: 'queued', used: frame, pre, px }); queue.push(key);
   };
@@ -185,49 +183,6 @@ export async function setupTiles({ THREE, model, camera, renderer, maskT, shadeT
         .finally(() => { inflight--; });
     }
   };
-
-  // Keep the atlas on each mesh. Only the visible footprint can request a photo,
-  // independently of terrain prefetch, and only one decode/upload runs at a time.
-  let decoding = false, pending = false;
-  function restore(mesh) {
-    if (!mesh.userData.baseMap) return;
-    mesh.material.map.dispose();
-    mesh.material.map = mesh.userData.baseMap;
-    delete mesh.userData.baseMap;
-    photoChange = true;
-  }
-  function refinePhotos() {
-    pending = false;
-    const now = performance.now();
-    let best = null;
-    for (const c of drawE) {
-      if (!c.photo || c.gen !== gen) continue;
-      const {x, y, pixels} = c.photo, mesh = c.mesh;
-      const side = mesh.material.map.userData.photoSize || 256;
-      const want = detail.size(x, y, pixels, side);
-      if (want !== c.want) { c.want = want; c.since = now; }
-      if (want === side) continue;
-      if (want === 256) { restore(mesh); continue; }
-      pending = true;
-      if (now - c.since < 120 || (best && best.photo.pixels >= pixels)) continue;
-      best = c;
-    }
-    if (!best || decoding) return;
-    const {mesh, want, photo:{x,y}} = best, generation = gen;
-    decoding = true;
-    detail.read(x,y,want).then(tex => {
-      if (!tex) return;
-      if (!active || generation !== gen || mesh !== best.mesh || best.want !== want || !mesh.visible) {
-        tex.dispose(); return;
-      }
-      restore(mesh);
-      mesh.userData.baseMap = mesh.material.map;
-      tex.userData.photoSize = want;
-      mesh.material.map = tex;
-      photoChange = true;
-      fresh++;
-    }).finally(() => { decoding = false; });
-  }
 
   const frustum = new THREE.Frustum(), pm = new THREE.Matrix4(), bb = new THREE.Box3();
   // The shader lowers the vertices. Include the most distant corner in
@@ -285,7 +240,6 @@ export async function setupTiles({ THREE, model, camera, renderer, maskT, shadeT
     const lookAhead = lite && bounds && z >= 4 ? 256 : 215;
     if (cache.size < KEEP && !refine && kids.length && pixels > lookAhead * SHARP) for (const [a, b] of kids) {
       const kk = `${z + 1}/${a}/${b}`; if (bounds && !inView(kk, box(z + 1, a, b))) continue; const cc = cache.get(kk); if (cc) { if (cache.size < KEEP) cc.used = frame; } else load(kk, true, pixels / 2); }
-    if (ready && detail && z === 7) c.photo = {x, y, pixels};
     if (ready) { c.quad = NONE; draw.push(c.mesh); drawE.push(c); return true; }
     return false;
   };
@@ -305,7 +259,7 @@ export async function setupTiles({ THREE, model, camera, renderer, maskT, shadeT
   let next = [], nextT = 0;
   const soon = (keys, ms = 2500) => { next = keys.slice(0, lite ? 60 : 300); nextT = performance.now() + ms; };
 
-  let changed = true, photoChange = false;
+  let changed = true;
   let shown = [], viewOk = false; // viewOk: every part of the view has a built tile to draw (finer ones may still be coming)
   const update = () => { fresh = 0;
     for (let i = 0, n = hold ? PERH : PER; i < n && waiting.length; i++) waiting.shift()(); // while a map change is held the screen is still, so more pieces are built per frame
@@ -333,12 +287,7 @@ export async function setupTiles({ THREE, model, camera, renderer, maskT, shadeT
     if (!hold) for (const c of drawE) { const { quad, come } = c.mesh.material.userData, q = quad.value, k = c.quad || NONE, s = comeOf(c); if (q.x !== k[0] || q.y !== k[1] || q.z !== k[2] || q.w !== k[3] || come.value !== s) { q.fromArray(k); come.value = s; quads = true; } }
     for (const m of shown) m.visible = false;
     for (const m of draw) m.visible = true;
-    if (detail) {
-      for (const m of shown) if (!m.visible) restore(m);
-      refinePhotos();
-    }
-    changed = quads || photoChange || outgoing.length > 0 || draw.length !== shown.length || draw.some((m,i) => m !== shown[i]);
-    photoChange = false;
+    changed = quads || outgoing.length > 0 || draw.length !== shown.length || draw.some((m,i) => m !== shown[i]);
     shown = draw;
     if (outgoing.length) { const now = performance.now(); outgoing = outgoing.filter(o => { const u = (now - o.t0) / o.ms; if (u >= 1) { kill(o.m); return false; }
       o.m.visible = true; o.m.material.opacity = 1 - u * u * (3 - 2 * u); return true; }); if (outgoing.length) fresh++; }
@@ -371,5 +320,5 @@ export async function setupTiles({ THREE, model, camera, renderer, maskT, shadeT
     }
     return null;
   };
-  return { plan, files, soon, changed: () => changed, localFloor: bounds ? localFloor : null, prune, refresh: ms => { gen++; fadeMs = ms > 0 ? ms : FADE; if (!hold) { hold = active ? shown.slice() : []; holdS = new Set(hold); holdT = performance.now(); } }, drop: () => { hold = hold && []; holdS = new Set(); for (const c of cache.values()) { if (c.mesh) kill(c.mesh); if (c.next) kill(c.next.mesh); } cache.clear(); queue.length = 0; }, warm, group, label: man.imagery, texel: S0 / 2 ** LMAX / (man.px || 256), ready: () => active && viewOk && !hold, busy: () => active && (pending || decoding || inflight > 0 || queue.length > 0 || fresh > 0 || !!hold), prog: () => { let n = 0, r = 0; for (const c of cache.values()) if (c.used === frame) { n++; if (c.state === 'ready' || c.state === 'failed') r++; } return n ? r / n : 0; }, /* share of the tiles the view needs that are built (loading bar) */ setActive: v => { active = v; group.visible = v; if (!v) for (const m of shown) m.visible = false; }, update };
+  return { plan, files, soon, changed: () => changed, localFloor: bounds ? localFloor : null, prune, refresh: ms => { gen++; fadeMs = ms > 0 ? ms : FADE; if (!hold) { hold = active ? shown.slice() : []; holdS = new Set(hold); holdT = performance.now(); } }, drop: () => { hold = hold && []; holdS = new Set(); for (const c of cache.values()) { if (c.mesh) kill(c.mesh); if (c.next) kill(c.next.mesh); } cache.clear(); queue.length = 0; }, warm, group, texel: S0 / 2 ** LMAX / (man.px || 256), ready: () => active && viewOk && !hold, busy: () => active && (inflight > 0 || queue.length > 0 || fresh > 0 || !!hold), prog: () => { let n = 0, r = 0; for (const c of cache.values()) if (c.used === frame) { n++; if (c.state === 'ready' || c.state === 'failed') r++; } return n ? r / n : 0; }, /* share of the tiles the view needs that are built (loading bar) */ setActive: v => { active = v; group.visible = v; if (!v) for (const m of shown) m.visible = false; }, update };
 }

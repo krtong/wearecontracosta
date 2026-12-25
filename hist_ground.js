@@ -235,7 +235,7 @@ async function build() {
     if (Y >= 2024) return out; for (const l of [eraAt(Y), PRE]) if (l) { if (z <= L5 || D5.has(`5/${x >> (z - L5)}/${y >> (z - L5)}`)) add(l, z, x, y); if (z > L5) add(l, L5, x >> (z - L5), y >> (z - L5)); }
     if (Y < FIRSTMAP && cat.relief && sideOf(z) < cat.relief.overviewStep * (NV - 1)) { const k = sideOf(z) / cat.relief.step / cat.relief.samples; out.push(historyURL(`hist/relief_${Math.floor(x * k)}_${Math.floor(y * k)}.webp`, cat)); }
     return out; };
-  const set = await cc.makeTiles({ filesOf, base: cc.topSet.base, manP: Promise.resolve(man.fine ? { ...man, fine: { ...man.fine, levels: Math.max(man.fine.levels, DEEP) } } : man), fine: true, maxLevel: DEEP, bounds: cat.relief?.bounds, allow, paint, water: true, pic: null });
+  const set = await cc.makeTiles({ filesOf, base: cc.topSet.base, manP: Promise.resolve(man.fine ? { ...man, fine: { ...man.fine, levels: Math.max(man.fine.levels, DEEP) } } : man), fine: true, maxLevel: DEEP, bounds: cat.relief?.bounds, allow, paint, water: true });
   if (!set) return null;
   set.closest = () => Y < FIRSTMAP ? 50 : 0; // meters: about as near as the photo map lets you go
   // Repaint when an era or a visible overlay changes.
@@ -284,7 +284,6 @@ async function set(on) { want = on; if (on && !hs) { loading = loading || build(
   if (!window.cc || !window.cc.override) return;
   if (want && hs) { if (!pre && hs.prune) hs.prune(); pre = pre || preload(); await pre; if (want) { live = true; window.cc.override(hs); } }
   else { pre = null; live = false; window.cc.override(null); } }
-window.ccHistGround = set;
 // the loading screen (index.html) calls this behind the coin, with the camera at the view the intro lands on: the History tile
 // set is built and its tiles for that view drawn and sent to the graphics chip before the county is shown, so the first History
 // click finds them ready

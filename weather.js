@@ -173,7 +173,7 @@ const planG = new THREE.BufferGeometry(); planG.setAttribute('position', new THR
 planG.setAttribute('col', new THREE.BufferAttribute(Float32Array.from(PLAN.flatMap(p => p[1])), 3)); planG.boundingBox = new THREE.Box3(); planG.boundingSphere = new THREE.Sphere();
 const planets = new THREE.Points(planG, new THREE.ShaderMaterial({ uniforms: planU, vertexShader: starVS, fragmentShader: starFS, transparent: true, depthWrite: false, fog: false }));
 planets.frustumCulled = false; planets.renderOrder = 1; sky.add(planets);
-const pv = new THREE.Vector3(); window.ccStarU = starU;
+const pv = new THREE.Vector3();
 function nightSky(ms, sunAlt, moonAlt, moonFrac, cov) { const d = new Date(ms);
   // equatorial (J2000) -> horizon here -> scene: the columns are where the three equatorial axes point
   const R = A.Rotation_EQJ_HOR(d, OBS), col = [];
@@ -237,7 +237,7 @@ nightT.magFilter = nightT.minFilter = THREE.LinearFilter; nightT.needsUpdate = t
 let nightFade = 1; // the History rewind turns the lights down as today's map dissolves into the old one
 const BM = l => `https://gibs.earthdata.nasa.gov/wms/epsg4326/best/wms.cgi?SERVICE=WMS&REQUEST=GetMap&VERSION=1.3.0&LAYERS=${l}&CRS=EPSG:4326&BBOX=${bbox}&WIDTH=${PW}&HEIGHT=${PH}&FORMAT=image/png`;
 const nightVal = im => { const n = im.w * im.h, o = new Float32Array(n), d = im.d; for (let i = 0; i < n; i++) { const L = .3 * d[i * 4] + .59 * d[i * 4 + 1] + .11 * d[i * 4 + 2]; o[i] = Math.min(1, Math.max(0, (L - 40) / 215)) * 255; } return o; };
-// where the photo may glow at night: roads only, roofs cut out; 8 m (16 m on phones); lights/mask.py made it
+// where the photo may glow at night: roads only, roofs cut out; 8 m (16 m on phones)
 wx.sbox.value.set(-cx, -cy, W, H);
 let maskPx = null;
 async function getMask() { try { const bm = await createImageBitmap(await (await fetch(PHONE || cc.renderer.capabilities.maxTextureSize < 10000 ? 'lights/mask_16m.webp' : 'lights/mask_8m.webp')).blob());

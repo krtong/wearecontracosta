@@ -196,7 +196,7 @@ $('#card').addEventListener('click', e => { if (swiped) { swiped = false; return
 // next/previous story with a slide: buttons, arrow keys and a left/right swipe or drag on the card
 const card = $('#card'), EASE = 'transform .2s ease, opacity .2s ease';
 let sliding = false;
-function step(k, dx0 = 0) {
+function step(k) {
   if (sel && sel.kind === 'landmark') { card.style.transition = EASE; card.style.transform = ''; card.style.opacity = ''; return; }
   const i = list.indexOf(sel), j = Math.max(0, Math.min(list.length - 1, i + k)), d = list[j];
   if (!d || j === i || sliding) { card.style.transition = EASE; card.style.transform = ''; card.style.opacity = ''; return; } // at the ends it springs back
@@ -650,7 +650,7 @@ function updatePins(rebuild) {
 drawTrack(); $('#head').style.display = 'none'; addEventListener('resize', drawTrack);
 // redraw the dots whenever the track's width changes (a tab button or the topic picker joining the bar), so none run off the bar
 { let tw0 = track.clientWidth; new ResizeObserver(() => { const tw = track.clientWidth; if (tw && tw !== tw0) { tw0 = tw; drawTrack(); if (sel && $('#head').style.display !== 'none') setHead(sel); } }).observe(track); }
-import('./hist_ground.js?v=6'); // History tab: historic creeks and marshes painted into the terrain, not an overlay
+import('./hist_ground.js?v=7'); // History tab: historic creeks and marshes painted into the terrain, not an overlay
 
 // Seal reset button: top left; closes the card, eases the camera back to the overview and resumes the slow spin.
 // Quiet (75%) while the map turns on its own, brighter with a "Reset view" tip once the visitor has moved the map or opened a card.

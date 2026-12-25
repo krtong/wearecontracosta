@@ -29,7 +29,7 @@ async function build() {
   let Y = -1e5, paintYear = Y;
   // tiles come in atlases, one webp per layer per block of tiles (levels 0-3: the whole level; deeper: 8x8 tiles), empty slots
   // transparent; a few decoded atlases are kept (phones: 4)
-  const atlases = new Map(), KEEP = phone ? 4 : 16, N = z => z <= 3 ? 2 ** z : 8;
+  const atlases = new Map(), KEEP = phone ? 4 : 6, N = z => z <= 3 ? 2 ** z : 8;
   const resolveAtlas = key => cat.aliases?.[key] || key;
   const atlas = (z, x, y, li) => {
     const n = N(z), key = `a_${z}_${Math.floor(x/n)}_${Math.floor(y/n)}_${li}`;
@@ -84,7 +84,7 @@ async function build() {
   const eraAt = y0 => { let e = null; for (const l of BASE) if (l.y <= y0) e = l; return e; };
   // painted tiles are kept per era (computers: up to ~150 MB), so moving the dial back to an era already drawn only re-sends the
   // picture; the loading screen draws every era for the opening view this way
-  const memo = new Map(), MEMO = phone ? 0 : 600;
+  const memo = new Map(), MEMO = phone ? 0 : 200;
   // Painted tiles are also kept on the device between visits (Kevin 2026-12-22: "if i hit refresh i shouldnt reload everything
   // over again"): drawing every era for the opening view took ~12 s of the intro on each visit, most of it reading the era
   // atlases and mixing their layers pixel by pixel. A tile is stored compressed in Cache Storage under a fingerprint of
@@ -242,7 +242,16 @@ async function build() {
       const c = Math.min(dzW - 1, Math.max(0, Math.round(e / meta.grid))), r = Math.min(dzH - 1, Math.max(0, Math.round(n / meta.grid))); dz[j * NV + i] = DZ[r * dzW + c]; }
     return { out, dz };
   };
-  const set = await cc.makeTiles({ base: cc.topSet.base, manP: Promise.resolve(man), maxLevel: DEEP, bounds: cat.relief?.bounds, allow, paint, water: true, pic: null });
+  // the files a tile of the year on the dial is drawn from (stream.js fetches them ahead of the view)
+  const sideOf = z => S0 / 2 ** z; let grownMap = null; if (window.ccTier !== 'light') cc.loadJSON('hist/grown.json').then(m => { grownMap = { ...m, on: new Set(m.have.map(String)) }; }).catch(() => { });
+  const filesOf = (z, x, y) => { const out = [], n = N(z), add = (l, z, x, y) => { const id = resolveAtlas(`a_${z}_${Math.floor(x / n)}_${Math.floor(y / n)}_${l.i}`); if (AT.has(id)) out.push(historyURL('hist/' + id + '.webp', cat)); };
+    if (Y >= 2024) return out; for (const l of [eraAt(Y), PRE]) if (l) { if (z <= L5 || D5.has(`5/${x >> (z - L5)}/${y >> (z - L5)}`)) add(l, z, x, y); if (z > L5) add(l, L5, x >> (z - L5), y >> (z - L5)); }
+    if (Y < FIRSTMAP && cat.relief && sideOf(z) < cat.relief.overviewStep * (NV - 1)) { const k = sideOf(z) / cat.relief.step / cat.relief.samples; out.push(historyURL(`hist/relief_${Math.floor(x * k)}_${Math.floor(y * k)}.webp`, cat)); }
+    // the plants' data, nine 1600 m squares to a file
+    if (grownMap && Y < FIRSTMAP && z === 7) { const i = Math.floor((X0 + (x + .5) * sideOf(z) - grownMap.E0) / 1600), j = Math.floor((grownMap.N1 - Y1 + (y + .5) * sideOf(z)) / 1600);
+      if (grownMap.on.has(i + ',' + j)) out.push(historyURL(`hist/grown_${i / 3 | 0}_${j / 3 | 0}.bin`, cat)); }
+    return out; };
+  const set = await cc.makeTiles({ filesOf, base: cc.topSet.base, manP: Promise.resolve(man), maxLevel: DEEP, bounds: cat.relief?.bounds, allow, paint, water: true, pic: null });
   if (!set) return null;
   // close in, the ground before the first map is grown plant by plant (not on the light 2D map)
   if (window.ccTier !== 'light') createGrown({ cc, cat, phone: phone || window.ccTier !== 'full', group: set.group, cells: set.grown, heights: earlyHeights, overlay,
@@ -312,8 +321,7 @@ window.ccHistReady = async ms => {
   const z = hs; if (!z || want) return !!z; z.setActive(true); z.group.visible = false;
   // Wait for tribal boundaries before painting the opening view.
   { const t2 = performance.now(); while (!window.ccTribeLines && performance.now() - t2 < 8000) await new Promise(r => setTimeout(r, 50)); }
-  // every era the dial can show, drawn for this view (each era's pictures downloaded and painted), then back to the opening year
-  const ys = z.stops ? z.stops() : [1700], all = [...ys.slice(1), ys[0]];
+  const ys = z.stops ? z.stops() : [1700], all = [ys[0]]; // the other years are drawn when the dial reaches them, the year before staying up until they are ready
   const t1 = performance.now(); /* one time budget for all the eras together */
   let last = null; for (let i = 0; i < all.length && performance.now() - t1 < ms; i++) { if (z.yearNow) z.yearNow(last = all[i]);
     while (performance.now() - t1 < ms) { window.cc.camera.updateMatrixWorld(); z.update(); if (window.ccLoadPrep) window.ccLoadPrep('h', (i + z.prog()) / all.length); if (!z.busy()) break; await new Promise(r => setTimeout(r, 4)); } } // hidden behind the coin, so it may run flat out

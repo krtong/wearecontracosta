@@ -62,7 +62,7 @@ export async function createGrown({ cc, cat, phone, group, cells, heights, overl
 
   // the county line, for leaving out plants past it
   const mk = document.createElement('canvas'); mk.width = Math.round(W / 40); mk.height = Math.round(H / 40);
-  const mg = mk.getContext('2d', { willReadFrequently: true }); mg.drawImage(cc.maskT.image, 0, 0, mk.width, mk.height);
+  const mg = mk.getContext('2d', { willReadFrequently: true }); mg.drawImage(cc.maskT.userData.small, 0, 0, mk.width, mk.height);
   const mw = mk.width, mh = mk.height, md = mg.getImageData(0, 0, mw, mh).data, flip = cc.maskT.flipY ? 0 : 1;
   const inside = (x, z) => { const i = Math.floor((x + W / 2) / 40), r = Math.floor((z + H / 2) / 40), j = flip ? mh - 1 - r : r; return i >= 0 && j >= 0 && i < mw && j < mh && md[(j * mw + i) * 4] > 127; };
 

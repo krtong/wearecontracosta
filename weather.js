@@ -241,10 +241,8 @@ const nightVal = im => { const n = im.w * im.h, o = new Float32Array(n), d = im.
 wx.sbox.value.set(-cx, -cy, W, H);
 let maskPx = null;
 async function getMask() { try { const bm = await createImageBitmap(await (await fetch(PHONE || cc.renderer.capabilities.maxTextureSize < 10000 ? 'lights/mask_16m.webp' : 'lights/mask_8m.webp')).blob());
-  const c = document.createElement('canvas'); c.width = bm.width; c.height = bm.height; const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(bm, 0, 0);
-  const d = g.getImageData(0, 0, c.width, c.height).data, a = new Uint8Array(c.width * c.height); for (let i = 0; i < a.length; i++) a[i] = d[i * 4];
-  const t = new THREE.DataTexture(a, c.width, c.height, THREE.RedFormat, THREE.UnsignedByteType); t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearMipmapLinearFilter;
-  t.generateMipmaps = true; t.anisotropy = 4; t.needsUpdate = true; wx.streets.value = t; maskPx = { a, w: c.width, h: c.height }; } catch (e) { } }
+  const { a, w, h } = window.ccOneByte(bm, false), t = new THREE.DataTexture(a, w, h, THREE.RedFormat, THREE.UnsignedByteType); t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearMipmapLinearFilter;
+  t.generateMipmaps = true; t.anisotropy = 4; t.needsUpdate = true; t.onUpdate = () => { t.image.data = null; }; wx.streets.value = t; maskPx = { a, w, h }; } catch (e) { } }
 // kept with the site (lights/night.png, the same picture), so the lights never wait on NASA's server; that server is only the spare
 async function getNight() { for (const u of ['lights/night.png', BM('VIIRS_Black_Marble'), BM('VIIRS_CityLights_2012')]) { try { const im = await pixelsOf(u); if (!im) continue;
   resample(im, nightVal, nightArr); nightT.needsUpdate = true; skyGlowBuild(); return; } catch (e) { } } }
@@ -689,14 +687,18 @@ setInterval(async () => { if (!(active || live) || refreshing || document.hidden
 // ---- prepared during the loading screen: data, pictures, light and shaders, so the tab opens ready
 let ready = null;
 // the downloads start as soon as this file loads (while the intro's other steps run); the intro then waits for them here
-const fetched = (() => { const end = Math.floor(Date.now() / STEP) * STEP, times = []; for (let t = end; t >= dayStart() - STEP; t -= STEP) times.push(t);
-  return Promise.all([getObs(), getFrames(times), getForecast(), getTemps(), getNight(), getMask()]); })();
+// (the map opens under clear News light, so the newest cloud and radar pictures come once it is up, and the rest of the day's,
+// up to 150 of each, only when a tab that shows them is opened)
+const fetched = Promise.all([getObs(), getForecast(), getTemps(), getNight(), getMask()]);
+const lately = n => { const end = Math.floor(Date.now() / STEP) * STEP, out = []; for (let t = end; t >= dayStart() - STEP && out.length < n; t -= STEP) if (!sat.has(t) || !rad.has(t)) out.push(t); return out; };
+let dayJob = null; const newest = () => getFrames(lately(3)).then(() => { if (active || live) apply(); }).catch(() => { });
+const wholeDay = () => dayJob || (dayJob = getFrames(lately(400)).then(() => { if (active || live) apply(); }).catch(() => { dayJob = null; }));
 window.ccWxReady = () => ready || (ready = (async () => { prep(.02);
   await fetched; buildTwinkle(); T = Date.now();
   // build everything once, hidden behind the coin, so the first click shows it at once
   const was = wx.on.value; wx.on.value = 1; apply(); for (const o of [sky, clouds, rain]) o.visible = true;
   try { renderer.compile(scene, camera); } catch (e) { }
-  if (!active) { for (const o of [sky, clouds, rain]) o.visible = false; wx.on.value = was; restore(); if (glanceOK()) glance(); } prep(1); })());
+  if (!active) { for (const o of [sky, clouds, rain]) o.visible = false; wx.on.value = was; restore(); if (glanceOK()) glance(); } prep(1); setTimeout(newest, 9000); })());
 // the map opens on News under this moment's real light (sun or moon, stars, the towns' lights at night; no clouds),
 // and eases back to the plain daylight once a story is opened or another tab is picked. The background stays as it is.
 function glanceOK() { const b = document.querySelector('#mode button[data-m="now"]'); return !LIGHT && !active && !rw && b && b.classList.contains('on'); }
@@ -844,7 +846,7 @@ let wxLabels = (() => { try { return localStorage.getItem('cc-wxlabels') !== 'of
 const showLabels = () => { window.ccLabels = active && !wxLabels ? false : !window.ccLayers || window.ccLayers.towns !== false; window.ccWxBare = active && !wxLabels;
   if (labBtn) { labBtn.classList.toggle('off', !wxLabels); labBtn.setAttribute('aria-pressed', wxLabels); labBtn.title = wxLabels ? 'Hide town names, temperatures and town lines' : 'Show town names, temperatures and town lines'; } cc.kick(3); cc.controls.dispatchEvent({ type: 'change' }); };
 const tab = { id: 'weather', label: 'Weather',
-  enter(slot) { const was = shown && !fading; shown = true; unfade(); if (trails) trails.visible = false; active = true; rw = false; wx.on.value = 1; for (const o of [sky, clouds, rain]) o.visible = true; T = Date.now(); mountTrack(slot); apply(); faceLight(); if (fromGl) fromGl = false; else if (!was) fadeIn(); /* from the News opening light it is already lit */
+  enter(slot) { wholeDay(); const was = shown && !fading; shown = true; unfade(); if (trails) trails.visible = false; active = true; rw = false; wx.on.value = 1; for (const o of [sky, clouds, rain]) o.visible = true; T = Date.now(); mountTrack(slot); apply(); faceLight(); if (fromGl) fromGl = false; else if (!was) fadeIn(); /* from the News opening light it is already lit */
     const left = document.getElementById('stl'); labBtn = document.createElement('button'); labBtn.id = 'wxlab'; labBtn.textContent = 'Labels';
     labBtn.onclick = e => { e.stopPropagation(); wxLabels = !wxLabels; try { localStorage.setItem('cc-wxlabels', wxLabels ? 'on' : 'off'); } catch (er) { } showLabels(); };
     if (left) left.before(labBtn); else slot.before(labBtn); showLabels(); },

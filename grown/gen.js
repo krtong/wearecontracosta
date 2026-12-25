@@ -1,6 +1,6 @@
 // Plants, stones and soil for a piece of 1500s ground, worked out from the ecosystem map, the planting rules (rules.js) and one fixed seed.
 // Everything is tied to map coordinates (UTM 10N meters), so a place always grows the same and neighboring squares meet.
-import { BANK, GAPS, TYPES, PATCH, ZONES, ALIAS, FLOWERS, LIKES, GUEST, FLIKE, USUAL, NEAR, POOL, STANDS, MARSH, SALT, GRAVEL, DRY } from './rules.js';
+import { MUD, BANK, GAPS, TYPES, PATCH, ZONES, ALIAS, FLOWERS, LIKES, GUEST, FLIKE, USUAL, NEAR, POOL, STANDS, MARSH, SALT, GRAVEL, DRY } from './rules.js';
 import { VILLAGES, TROD } from './villages.js';
 export const SIZE = 1600, CH = 32, NC = SIZE / CH, FS = 2, FM = 20, FN = (SIZE + 2 * FM) / FS + 1;
 const SEED = 1500;
@@ -32,6 +32,13 @@ function near4(m, W) { const d = new Float32Array(W * W); for (let i = 0; i < W 
 // Shorelines as smooth curves. The map is a grid of 4 m cells; here every shore kind (mud, beach, open water, salt pan) is spread softly over its
 // neighbors and the strongest one wins, so its edge runs in a curve instead of in steps. at(x, y): the kind there, 0 for dry or planted ground; land[i]: the nearest planted kind
 const SHOREK = [14, 15, 16, 17, 30], KERN = [.026, .061, .121, .187, .21, .187, .121, .061, .026];
+// the still edge of a mudflat turns green: spots of the 4 m region grid next to the marsh or the land become marsh, except where streams keep moving or waves reach
+export function fringe(d, W, m, E0, N0, mud) {
+  if (!mud || !mud.old || !d.includes(14)) return d; const o = d.slice(), R = MUD.green, sq = v => (v / 8) ** 2;
+  for (let j = 0; j < W; j++) for (let i = 0; i < W; i++) { const k = j * W + i; if ((d[k] & 63) !== 14) continue; const x = i * 4 + 2 - m, y = j * 4 + 2 - m, E = E0 + x, N = N0 - y, g = Math.min(HW - 1, Math.max(0, Math.round(y / 10) + HM)) * HW + Math.min(HW - 1, Math.max(0, Math.round(x / 10) + HM)), dl = sq(mud.dl[g]); if (dl > R.wide[1] * R.out * 1.6) continue;
+    const act = mud.old.moved[Math.min(368, Math.max(0, Math.round(y / 5) + 24)) * 369 + Math.min(368, Math.max(0, Math.round(x / 5) + 24))] / 255, w = (R.wide[0] + (R.wide[1] - R.wide[0]) * st(nz(E, N, 380, 321) + .45 * nz(E, N, 120, 322), -.35, .75)) * (1 - st(act, .1, .6)) * st(sq(mud.dw[g]) + 20 * nz(E, N, 60, 323), R.shelter[0], R.shelter[1]);
+    const r = nz(E, N, 44, 324) + .7 * nz(E, N, 19, 325) + .5 * nz(E, N, 9, 326); if (dl - 6 + R.ragged * r < w || dl < w * R.out && nz(E, N, 23, 327) + .5 * nz(E, N, 9, 328) + .25 * nz(E, N, 90, 329) > .75 - R.stands + .4 * dl / (w * R.out)) o[k] = d[k] & 192 | (E0 < 566000 ? 13 : 19); }
+  return o; }
 export function shoreline(d, W, m) { const n = W * W, any = SHOREK.filter(k => d.includes(k)); if (!any.length) return { at: () => 0, land: d };
   const f = any.map(k => { const t = new Float32Array(n), o = new Float32Array(n); for (let j = 0; j < W; j++) for (let i = 0; i < W; i++) { let s = 0; for (let q = -4; q < 5; q++) if (d[j * W + Math.min(W - 1, Math.max(0, i + q))] === k) s += KERN[q + 4]; t[j * W + i] = s; } for (let j = 0; j < W; j++) for (let i = 0; i < W; i++) { let s = 0; for (let q = -4; q < 5; q++) s += KERN[q + 4] * t[Math.min(W - 1, Math.max(0, j + q)) * W + i]; o[j * W + i] = s; } return o; });
   let land = Uint8Array.from(d, v => SHOREK.includes(v) ? 0 : v); for (let r = 0; r < 8; r++) { const p = land.slice(); let left = 0; for (let j = 0; j < W; j++) for (let i = 0; i < W; i++) { const o = j * W + i; if (p[o]) continue; const v = i && p[o - 1] || i < W - 1 && p[o + 1] || j && p[o - W] || j < W - 1 && p[o + W]; if (v) land[o] = v; else left = 1; } if (!left) break; } for (let i = 0; i < n; i++) if (!land[i]) land[i] = d[i];
@@ -51,7 +58,7 @@ export function trodden(E0, N0) { let A = null; for (const v of VILLAGES) { cons
 export function makeFields(regions, E0, N0, creeks, H, water) { // water: reach (0 at the bank, 78 = one belt away) and size of the nearest stream, 10 m grids like H, and what shifting streams left behind
   // region number, and in the top two bits what its nearest edge follows: 1 an old map (kept close), 2 the terrain, 3 an estimate (wanders most)
   const zones = { w: regions.w, m: regions.m, d: regions.d.map(v => v & 63) }, edge = regions.d, WANDER = [1, .4, .9, 1.35]; // zones: {d,w,m} 4 m ids with an m meter margin
-  const n = FN * FN, F = { zone: new Uint8Array(n), patch: new Uint8Array(n), open: new Float32Array(n), fl: Array.from({ length: NF }, () => new Float32Array(n)), soil: new Uint8Array(n * 4), soil2: new Uint8Array(n * 4), mix: new Float32Array(n), tone: new Float32Array(n), grove: new Float32Array(n), fold: new Float32Array(n), wood: new Float32Array(n), wood2: new Float32Array(n), bank: new Float32Array(n).fill(99), wet: new Uint8Array(n), damp: new Float32Array(n), heat: new Float32Array(n), thin: new Float32Array(n), shade: new Float32Array(n), E0, N0 };
+  const n = FN * FN, F = { zone: new Uint8Array(n), patch: new Uint8Array(n), open: new Float32Array(n), fl: Array.from({ length: NF }, () => new Float32Array(n)), soil: new Uint8Array(n * 4), soil2: new Uint8Array(n * 4), mix: new Float32Array(n), tone: new Float32Array(n), grove: new Float32Array(n), fold: new Float32Array(n), wood: new Float32Array(n), wood2: new Float32Array(n), bank: new Float32Array(n).fill(99), wet: new Uint8Array(n), damp: new Float32Array(n), heat: new Float32Array(n), thin: new Float32Array(n), shade: new Float32Array(n), E0, N0, a: 0, b: FN };
   for (const k of ['near', 'size', 'cont']) F[k] = new Float32Array(n); F.edge = new Float32Array(n); F.across = new Float32Array(n).fill(9); F.face = new Float32Array(n); F.cut = new Float32Array(n); F.scar = new Float32Array(n); F.bar = new Float32Array(n); F.pool = new Float32Array(n); F.salt = new Float32Array(n); F.dry = new Float32Array(n); F.grav = new Float32Array(n); F.st = [0, 1, 2].map(() => new Float32Array(n)); F.trod = trodden(E0, N0);
   // bars inside the bends (1), arcs of earlier banks (2), cut-off loops (3), older courses (4)
   for (const c of water?.old || []) { const [kind, age] = c, A = kind === 1 ? F.bar : F.scar, str = kind === 1 ? 1 : kind === 2 ? .9 - .5 * age : 1 - .28 * age; for (let s = 2; s + 5 < c.length; s += 3) { const ax = c[s], ay = c[s + 1], dx = c[s + 3] - ax, dy = c[s + 4] - ay, q = dx * dx + dy * dy || 1, R = Math.max(c[s + 2], c[s + 5]) + 5, i0 = Math.max(0, Math.floor((Math.min(ax, ax + dx) - R + FM) / FS)), i1 = Math.min(FN - 1, Math.ceil((Math.max(ax, ax + dx) + R + FM) / FS)), j0 = Math.max(0, Math.floor((Math.min(ay, ay + dy) - R + FM) / FS)), j1 = Math.min(FN - 1, Math.ceil((Math.max(ay, ay + dy) + R + FM) / FS));
@@ -146,13 +153,16 @@ function tide(k, z, c, d, sm, ti, mid) { const lip = 1 - st(c + 15 * mid + 11 * 
   if (z === 13) return k === 11 ? 3.6 * lip - 2.4 * (1 - lip) : k === 10 ? .7 - 2.2 * lip : k === 16 ? 2.2 * top + .5 * far - 1 : k === 4 ? 1.4 * top - 1.2 : -.6;
   if (z === 19) return k === 12 ? 3.8 * lip - 2.9 * (1 - lip) : k === 16 ? 1.5 * top - 2.4 * lip + .4 : k === 10 ? .9 * far - 2.6 * lip + .4 : k === 4 ? 1.0 * top + .5 * (1 - lip) * (1 - far) - .5 : -.4;
   return k === 12 ? 2.6 * lip - .5 * (1 - lip) : k === 4 || k === 3 ? 1.0 * top + .5 * far - 1.2 * lip : 0; }
-const at = (F, x, y) => Math.min(FN - 1, Math.max(0, Math.round((y + FM) / FS))) * FN + Math.min(FN - 1, Math.max(0, Math.round((x + FM) / FS)));
+const at = (F, x, y) => (Math.min(F.b - 1, Math.max(F.a, Math.round((y + FM) / FS))) - F.a) * FN + Math.min(FN - 1, Math.max(0, Math.round((x + FM) / FS)));
+// only rows a..b, and only what growChunk reads: a whole set of fields is 100 MB, a strip of them a tenth of that
+const KEEP = ['zone', 'patch', 'open', 'fl', 'grove', 'fold', 'wood', 'wood2', 'bank', 'shade', 'near', 'size', 'cont', 'face', 'cut', 'scar', 'bar', 'dry', 'st', 'rock', 'trod'];
+export function crop(F, a, b) { const c = v => Array.isArray(v) ? v.map(c) : v && v.slice(a * FN, b * FN), o = { E0: F.E0, N0: F.N0, a, b }; for (const k of KEEP) o[k] = c(F[k]); return o; }
 const GT = new Float32Array(4096); { const r = rng(1, 2, 3); for (let i = 0; i < 4096; i++) GT[i] = Math.sqrt(-2 * Math.log(r() || 1e-6)) * Math.cos(6.2832 * r()); }
 // plants give way to bare rock; a few trees and shrubs root in its cracks
 // 0 by the bay, 1 inland of the first hills
-const inland = (F, o) => { const E = F.E0 + o % FN * FS, N = F.N0 - (o / FN | 0) * FS; return st(E + .9 * (4200000 - N) + 1500 * nz(E, N, 1100, 180), 563000, 573000); };
+const inland = (F, o) => { const E = F.E0 + o % FN * FS, N = F.N0 - (F.a + (o / FN | 0)) * FS; return st(E + .9 * (4200000 - N) + 1500 * nz(E, N, 1100, 180), 563000, 573000); };
 // the hills from Rodeo to Port Costa had no trees (1772 and 1776 diaries)
-const treeless = (F, o) => F.zone[o] > 4 && F.zone[o] < 12 && F.E0 + o % FN * FS > 560000 && F.E0 + o % FN * FS < 574000 && F.N0 - (o / FN | 0) * FS > 4204500;
+const treeless = (F, o) => F.zone[o] > 4 && F.zone[o] < 12 && F.E0 + o % FN * FS > 560000 && F.E0 + o % FN * FS < 574000 && F.N0 - (F.a + (o / FN | 0)) * FS > 4204500;
 export const dens = (F, t, T, o) => F.trod && F.trod[o] > 0 ? grow(F, t, T, o) * (1 - (T.kind === 'tree' || T.kind === 'shrub' ? 1 : TROD.bare) * st(F.trod[o], 0, .55)) : grow(F, t, T, o);
 const grow = (F, t, T, o) => { if (T.kind === 'tree' && !T.low && treeless(F, o)) return 0; const d = dens0(F, t, T, o), k = F.rock ? F.rock[o] / 255 : 0; return k < .1 ? d : T.kind === 'tree' ? d * (1 - .6 * k) + (T.id === 'coast live oak' || T.id === 'blue oak' ? .0004 * k * (F.zone[o] !== 27) : 0) : T.kind === 'shrub' ? d * (1 - .5 * k) + (T.id === 'coyote brush' ? .012 * k : 0) : d * (1 - .88 * k); };
 const stand = (F, t, T, o) => { if (T.kind === 'tree' || T.kind === 'stone') return 1; const v = F.st[t % 3][o] * (t % 2 ? 1 : -1), w = STANDS.mix; return 1 - w + w * 2.05 * st(v, -STANDS.edge, STANDS.edge); };

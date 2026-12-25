@@ -178,7 +178,11 @@ export const MARSH = { stands: 3.2, sort: 1.3, thin: .80, thick: 1.15, pond: 120
 // bare salt crust in alkali meadows and salt pans: size in meters, how much of the ground it takes (higher = less), its color; gravel lying open on thin rocky ground
 // bare mudflats at low tide. flat: the damp, smooth mud, belt: the darker, wrinkled mud along the marsh and beside channels, film: a skin of water, which takes the color of the sky (share: how much of the flat it covers)
 // wide: narrowest and widest belt in meters, runnel: how wide its small runnels are and how deep they look, bands: width in meters of the wetter and drier strips that follow the water's edge, vary: how much lighter and darker they get
-export const MUD = { flat: [78, 73, 67], belt: [59, 56, 52], film: [87, 92, 95], share: .20, wide: [16, 95], channel: [3, 20], runnel: [6.5, .5], bands: [62, 23, 9], vary: .28, soaked: .22 };
+export const MUD = { flat: [77, 74, 71], belt: [60, 58, 55], film: [86, 91, 95], share: .20, wide: [16, 95], channel: [3, 20], runnel: [6.5, .5], bands: [62, 23, 9], vary: .22, soaked: .22,
+  // what the streams left behind (mudhist.py works out where they ran): silt: pale fresh sediment of younger beds, bars and sheets, fill: dark fine mud in abandoned beds, hollows and gullies, rust: browner, drier mud, thickest at rust[0..3] meters from the marsh, sand: the streaky strip below a beach
+  silt: [120, 115, 107], fill: [44, 44, 46], brown: [88, 73, 60], rust: [15, 60, 170, 420], sand: [126, 119, 108], strength: [.80, .8, .42],
+  // green: plants take hold where the mud lies still, along the edge to the next ecosystem: narrowest and widest strip in meters, how ragged, how sheltered from open water (meters), how far out single round stands reach (times the strip), share of those
+  green: { wide: [6, 58], ragged: 15, shelter: [25, 120], out: 2.4, stands: .30 } };
 export const SALT = { size: 85, less: .20, group: .75, few: .22, color: [160, 153, 142], damp: [112, 104, 94], pan: .75 };
 export const GRAVEL = { size: 110, less: .02, group: .7, few: .20, most: 215 };
 // a few ecosystems elsewhere in the Bay Area, grown like their nearest relative until each has rules of its own

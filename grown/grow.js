@@ -1,6 +1,6 @@
 import { bare, banks, growStones, FS, FM } from './ground.js';
 import { TYPES, STONES, PATCH, BANK, POOL, SALT, GRAVEL } from './rules.js';
-import { makeFields, growChunk, growCards, NSHRUB, st, nz } from './gen.js';
+import { fringe, makeFields, crop, growChunk, growCards, NSHRUB, st, nz } from './gen.js';
 import { TROD, VILLAGES } from './villages.js';
 const FN = 821, CH = 32, NC = 50, S = v => 255 * Math.pow(Math.min(1, Math.max(0, v)), 1 / 2.2);
 // plants trodden away along a footpath: segments [x, y, half width] in meters
@@ -17,20 +17,26 @@ function outdoors(c, homes) { if (!homes.length) return c; const a = new Uint16A
 const cardsOutdoors = (c, homes) => homes.length ? outdoors({ a: c, off: new Uint32Array([0, c.length / 4]) }, homes).a : c;
 // one strip of the square: ground, stones and plants for chunk rows c0..c1
 // key: the ground worked out here is kept under this name, for the plants close by (near)
-const kept = new Map(), NTREE = TYPES.filter(T => T.kind === 'tree').length;
-export function strip({ key, zones: z, flow, strike, E0, N0, creeks, paths = [], H, water, mud, c0, c1 }) {
-  const k = banks(creeks), q = { E0, N0, w: z.w, m: z.m, zones: z.d, soil: z.soil, rock: z.rock, H, flow, strike: { a: strike, w: 19 }, bank: k.at, B: k.B, mud };
+const kept = new Map(), FULL = 3, NTREE = TYPES.filter(T => T.kind === 'tree').length;
+// (their inputs are; the fields themselves only for the strips used last, and worked out again if they are asked for later)
+function fields({ zones: z, flow, strike, E0, N0, creeks, H, water, mud, c0, c1 }) {
+  z = { ...z, d: fringe(z.d, z.w, z.m, E0, N0, mud) }; const k = banks(creeks), q = { E0, N0, w: z.w, m: z.m, zones: z.d, soil: z.soil, rock: z.rock, H, flow, strike: { a: strike, w: 19 }, bank: k.at, B: k.B, mud };
   const a = Math.max(0, Math.floor((c0 * CH + FM - 30) / FS)), b = Math.min(FN, Math.ceil((c1 * CH + FM + 32) / FS)), r = bare(q, false, FN, a, b), F = makeFields(z, E0, N0, creeks, H, water); F.rows(a, b); F.rock = r.rock; wash(F, r, a, b); crust(F, r, a, b); shores(F, r, a, b); tread(F, r, a, b);
+  return { F, r, q, a, b };
+}
+function hold(k, F, a, b) { k.F = crop(F, a, b); let n = 0; for (const o of [...kept.values()].reverse()) if (o.F && ++n > FULL) o.F = null; }
+export function strip(d) {
+  const { key, E0, N0, paths = [], c0, c1 } = d, { F, r, q, a, b } = fields(d);
   const lo = c0 ? a + 8 : 0, hi = c1 < NC ? b - 8 : FN, n = (hi - lo) * FN, soil = new Uint8Array(n * 4), stone = new Uint8Array(n * 4), wet = new Uint8Array(n);
   for (let i = 0, o = lo * FN; i < n; i++, o++) { const g = r.wet[o] ? 1 : ground(F, o); for (let c = 0; c < 3; c++) soil[i * 4 + c] = S(r.dirt[o * 3 + c] * g) + .5; soil[i * 4 + 3] = r.crack[o] * (r.wet[o] ? 1 : 1 - .8 * Math.min(1, F.open[o])); stone[i * 4] = r.gravel[o]; stone[i * 4 + 1] = r.rock[o]; stone[i * 4 + 2] = r.rc[o]; stone[i * 4 + 3] = r.run[o]; wet[i] = r.wet[o] || (F.zone[o] === 13 || F.zone[o] === 18 || F.zone[o] === 19 ? 5 : 0); }
   const homes = housesAt(E0, N0), chunks = []; for (let cy = c0; cy < c1; cy++) for (let cx = 0; cx < NC; cx++) { const p = outdoors(worn(growChunk(F, cx, cy, NSHRUB), cx * CH, cy * CH, paths), homes); chunks.push({ cx, cy, ...join(p, outdoors(growStones(r, q, cx, cy, STONES), homes)), ...pictures(p, cardsOutdoors(growCards(F, cx, cy), homes)) }); }
-  if (key) kept.set(key + '/' + c0, { F, paths, homes });
+  if (key) { const k = { d, paths, homes }; kept.set(key + '/' + c0, k); hold(k, F, a, b); }
   return { a: lo, b: hi, soil, stone, wet, chunks };
 }
 // shrubs, then groups of small plants, each to be shown by its flat picture (flat.js)
 function pictures({ a, off }, small) { const s = off[NTREE], n = off[NSHRUB] - s, cards = new Uint16Array(n * 4 + small.length); for (let t = NTREE, i = s; t < NSHRUB; t++) for (; i < off[t + 1]; i++) { const o = (i - s) * 4; cards[o] = a[i * 4]; cards[o + 1] = a[i * 4 + 1]; cards[o + 2] = a[i * 4 + 2]; cards[o + 3] = t << 10 | a[i * 4 + 3] & 1023; } cards.set(small, n * 4); return { cards, shrubs: n }; }
 // every single plant of one cell, for the ground right in front of the viewer
-export function near({ key, c0, cx, cy }) { const k = kept.get(key + '/' + c0); return k ? outdoors(worn(growChunk(k.F, cx, cy), cx * CH, cy * CH, k.paths), k.homes) : null; }
+export function near({ key, c0, cx, cy }) { const id = key + '/' + c0, k = kept.get(id); if (k) { kept.delete(id); kept.set(id, k); if (!k.F) { const f = fields(k.d); hold(k, f.F, f.a, f.b); } } return k ? outdoors(worn(growChunk(k.F, cx, cy), cx * CH, cy * CH, k.paths), k.homes) : null; }
 export function forget(key) { for (const k of kept.keys()) if (k.startsWith(key + '/')) kept.delete(k); }
 // bars inside the bends: washed gravel by a stream, wet mud in a tidal marsh
 export function wash(F, r, a, b) { for (let o = a * FN; o < b * FN; o++) { const v = F.bar[o], z = F.zone[o]; if (v > .1 && !r.wet[o] && z !== 13 && z !== 18 && z !== 19) r.gravel[o] = Math.max(r.gravel[o], 235 * v * Math.min(1, .4 + F.size[o])); } }

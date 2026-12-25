@@ -7,6 +7,7 @@ import { creekV, creekF, pathF, plantV, plantF, stoneF, shadowV, shadowF, ground
 import { SIZE, CH, NC, FN, HM, HW } from './grown/gen.js';
 import { strip, near as nearby, forget } from './grown/grow.js';
 import { drawPictures, cardV, cardF, cardShadeV, cardShadeF } from './grown/flat.js';
+import { villagesOf, buildVillage } from './grown/houses.js';
 import { historyURL } from './hist_water.js?v=2';
 
 const TYPES = [...PLANTS, ...STONES];
@@ -171,7 +172,7 @@ export async function createGrown({ cc, cat, phone, group, cells, heights, overl
       EDGE.forEach(([i, j], e) => { const o = j * HN + i, k = HN * HN + e; P.setXYZ(k, i * 10, h[o] - 4, j * 10); N.setXYZ(k, N.getX(o), N.getY(o), N.getZ(o)); });
       s.lo = low; s.hi = this.top; P.needsUpdate = N.needsUpdate = this.hT.needsUpdate = true; this.root.position.set(s.x, 0, s.z); this.root.updateMatrixWorld(true);
       U.uM.value.set((s.x + W / 2) / W, 1 - (s.z + H / 2) / H, SIZE / W, -SIZE / H); U.uOff.value.set(s.x, s.z); U.uOrg.value.set(s.E % 50000, 50000 - s.N % 50000);
-      this.ribbon(this.creekM, creeks); this.ribbon(this.pathM, paths); this.drawLines();
+      this.ribbon(this.creekM, creeks); this.ribbon(this.pathM, paths); this.settle(s); this.drawLines();
       this.chunks = new Array(NC * NC); this.hosts = []; this.asked = 0; const S = 10, jobs = [];
       for (let k = 0; k < S; k++) jobs.push(run({ key: s.key, zones, flow, strike, water: { reach: fl.soil, size: fl.rock, old }, E0: s.E, N0: s.N, creeks, paths, H: big, c0: k * NC / S, c1: (k + 1) * NC / S }, stale, w => this.hosts[k] = w).then(r => {
         if (stale() || !r) return; this.soilT.image.data.set(r.soil, r.a * FN * 4); this.wetT.image.data.set(r.wet, r.a * FN); this.stoneT.image.data.set(r.stone, r.a * FN * 4);
@@ -185,6 +186,11 @@ export async function createGrown({ cc, cat, phone, group, cells, heights, overl
     gone() { if (this.held) { for (const w of new Set(this.hosts)) if (w) w.postMessage({ forget: this.held }); else forget(this.held); this.held = ''; } }
     drop() { this.gone(); this.job = null; if (this.sq && this.sq.slot === this) this.sq.slot = null; this.sq = null; this.ready = false; this.chunks = null; this.root.visible = false; dirty = true; }
     drawLines() { const c = this.lines, g = c.getContext('2d'); g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, c.width, c.height); overlay(g, this.sq.x, this.sq.z, SIZE, c.width); this.linesT.needsUpdate = true; }
+    settle(s) { // the houses of this square
+      for (const v of this.built || []) for (const m of [v.ground, v.houses, v.shade]) { m.removeFromParent(); m.geometry.dispose(); m.material.dispose(); }
+      this.built = villagesOf(s.E, s.N, SIZE).map(v => buildVillage({ THREE, raw, mute, uniforms: this.U }, v, (x, y) => bilinear(this.H, x, y)));
+      for (const v of this.built) { this.root.add(v.ground, v.houses); this.shade.add(v.shade); }
+    }
     ribbon(mesh, list) { // creeks and footpaths: a strip laid on the ground, [x, y, half width] per point
       const v = [], a = [], index = [];
       for (const c of list) { let s = 0; for (let k = 0; k < c.length; k += 3) {

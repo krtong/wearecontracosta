@@ -53,7 +53,7 @@ export const TYPES = [
   { id: 'blue wild rye', kind: 'blade', dia: [.35, .85], h: [.95, 1.3], a: [86, 108, 82], b: [110, 128, 100], lean: [.05, .55], bow: .9, w: .0050, old: .03, stalk: [.12, [124, 128, 106]], max: 1.4, clump: [.6, 4, 1.6], only: { 3: 1, 4: .4, 8: .4, 9: 1, 12: 1, 22: .8, 23: 1, 25: .3, 28: .4, 31: 1 } },
   { id: 'low herbs', kind: 'blade', small: 1, dia: [.2, .6], h: [.20, .36], a: [84, 104, 68], b: [108, 124, 88], lean: [.5, 1.3], bow: .4, w: .009, leafy: 1, old: .01, max: 3.4, clump: [.75, 10, .9] },
   { id: 'fern', kind: 'blade', dia: [.6, 1.3], h: [.5, .7], a: [72, 94, 52], b: [100, 116, 64], dry: [122, 80, 52], lean: [.25, 1.1], bow: .9, w: .030, leafy: 1, old: .02, room: 0.3, max: 2.4, clump: [.75, 8, 1.6] },
-  { id: 'pickleweed', kind: 'blade', dia: [1.0, 2.2], h: [.24, .38], a: [82, 98, 70], b: [112, 106, 86], dry: [112, 80, 68], lean: [.15, 1.25], bow: -.25, w: .0115, leafy: 1, old: .03, base: 1, room: 0.12, max: 8, clump: [.5, 6, 1.6] },
+  { id: 'pickleweed', kind: 'blade', dia: [1.0, 2.2], h: [.24, .38], a: [82, 98, 70], b: [106, 103, 84], dry: [88, 74, 64], lean: [.15, 1.25], bow: -.25, w: .0115, leafy: 1, old: .03, base: 1, room: 0.12, max: 8, clump: [.5, 6, 1.6] },
   { id: 'cordgrass', kind: 'blade', reed: 2, dia: [.6, 1.4], h: [.6, 1.05], a: [80, 100, 68], b: [106, 122, 86], dry: [114, 98, 78], lean: [.04, .42], bow: .55, w: .0075, base: 1, old: .08, room: 0.15, max: 6.5, clump: [.75, 12, 1.5] },
   // reeds: h = true height in meters; 1 = round stems straight up from the whole footprint, 2 = flat upright leaves; head = [from, to, half width] of the brown spike on its stalk
   { id: 'tule', kind: 'blade', reed: 1, dia: [1.1, 2.6], h: [2.1, 3.1], a: [62, 80, 54], b: [94, 105, 72], dry: [104, 88, 70], lean: [.03, .30], bow: .16, w: .0085, old: .14, base: 1, tip: 1, stalk: [.22, [82, 72, 60]], room: 0.11, max: 3.6, clump: [.8, 9, 2.4] },
@@ -144,7 +144,7 @@ export const ZONES = {
   14: { id: 'mudflat', share: [1], full: -9, soil: [122, 112, 102], soil2: [108, 100, 93], crack: 0, wet: 1, flowers: [0, 0, 0, 0, 0] },
   15: { id: 'beach', share: [.9, .1], full: .08, soil: [204, 187, 157], soil2: [186, 168, 138], crack: 0, flowers: [0, .06, 0, .1, .1] },
   16: { id: 'open water', share: [1], full: -9, soil: [84, 88, 82], soil2: [80, 84, 80], crack: 0, wet: 2, flowers: [0, 0, 0, 0, 0] },
-  17: { id: 'salt pan', share: [1], full: -9, soil: [176, 168, 155], soil2: [156, 146, 132], crack: .5, flowers: [0, 0, 0, 0, 0] },
+  17: { id: 'salt pan', share: [1], full: -9, soil: [112, 107, 99], soil2: [94, 89, 83], crack: .3, flowers: [0, 0, 0, 0, 0] },
   18: { id: 'fresh marsh', share: [.03, 0, 0, .09, .10, 0, 0, 0, 0, 0, 0, 0, .78], full: .86, soil: [80, 71, 64], soil2: [73, 65, 58], crack: 0, flowers: [0, .12, 0, .1, 0] },
   19: { id: 'brackish marsh', share: [.04, 0, 0, 0, .08, 0, 0, 0, 0, 0, .17, 0, .48, 0, 0, 0, .23], full: .86, soil: [89, 79, 71], soil2: [79, 70, 63], crack: 0, flowers: [0, .09, 0, .05, 0] },
   20: { id: 'vernal pool fields', share: [.259, .28, .02, 0, .06, 0, .3, 0, .07], full: 0.6, soil: [124, 110, 99], soil2: [108, 96, 86], crack: 1, flowers: [.1, .6, .9, 1.0, .7, 1] },
@@ -170,9 +170,13 @@ export const POOL = { size: 44, less: .16, ring: { 1: [.02, .10, .30, .48], 3: [
 // marshes grow in big solid stands, not in small tufts: how many times wider their stands are than on dry land, how deep the gaps between plants, and the
 // ponds far from the channels: how big across in meters, how much of the marsh they take (higher = less)
 // pull: how far shapes are stretched along slow bends, in meters; group: how strongly ponds keep to some parts of a marsh; even: how evenly the rest is covered
-export const MARSH = { stands: 3.2, sort: 1.3, thin: .80, thick: 1.15, pond: 120, less: { 13: .74, 18: .86, 19: .74 }, pull: 60, group: .9, even: .30 };
+export const MARSH = { stands: 3.2, sort: 1.3, thin: .80, thick: 1.15, pond: 120, less: { 13: .74, 18: .86, 19: .98 }, pull: 60, group: .9, even: .30,
+  // round stands of tule and bulrush out on the plain of a brackish marsh, each spread from one plant: grid in meters, smallest and biggest half width, share of the grid with a stand (they gather in some parts of a marsh and leave others out), how ragged their edges are, green = how much less brown they are
+  // plain: how much browner the low plants of a brackish plain are than DRY makes them
+  // belt: how wide the reeds along the smallest and the biggest channel are, against the full belt
+  round: { grid: 40, r: [4, 40], share: .16, rough: .16, pull: 8, green: .75 }, belt: [.34, 1.15], plain: .30 };
 // bare salt crust in alkali meadows and salt pans: size in meters, how much of the ground it takes (higher = less), its color; gravel lying open on thin rocky ground
-export const SALT = { size: 85, less: .20, group: .75, few: .22, color: [160, 153, 142], damp: [112, 104, 94] };
+export const SALT = { size: 85, less: .20, group: .75, few: .22, color: [160, 153, 142], damp: [112, 104, 94], pan: .75 };
 export const GRAVEL = { size: 110, less: .02, group: .7, few: .20, most: 215 };
 // a few ecosystems elsewhere in the Bay Area, grown like their nearest relative until each has rules of its own
 export const ALIAS = { 26: 12, 29: 8, 30: 16 };

@@ -1,6 +1,7 @@
 import { bare, banks, growStones, FS, FM } from './ground.js';
 import { TYPES, STONES, PATCH, BANK, POOL, SALT, GRAVEL } from './rules.js';
-import { makeFields, growChunk, growCards, NSHRUB, st } from './gen.js';
+import { makeFields, growChunk, growCards, NSHRUB, st, nz } from './gen.js';
+import { TROD } from './villages.js';
 const FN = 821, CH = 32, NC = 50, S = v => 255 * Math.pow(Math.min(1, Math.max(0, v)), 1 / 2.2);
 // plants trodden away along a footpath: segments [x, y, half width] in meters
 function worn(c, x0, y0, paths) { const seg = []; for (const p of paths) for (let k = 0; k + 5 < p.length; k += 3) if (Math.max(p[k], p[k + 3]) > x0 - 4 && Math.min(p[k], p[k + 3]) < x0 + CH + 4 && Math.max(p[k + 1], p[k + 4]) > y0 - 4 && Math.min(p[k + 1], p[k + 4]) < y0 + CH + 4) seg.push(k, p);
@@ -13,7 +14,7 @@ function worn(c, x0, y0, paths) { const seg = []; for (const p of paths) for (le
 const kept = new Map(), NTREE = TYPES.filter(T => T.kind === 'tree').length;
 export function strip({ key, zones: z, flow, strike, E0, N0, creeks, paths = [], H, water, c0, c1 }) {
   const k = banks(creeks), q = { E0, N0, w: z.w, m: z.m, zones: z.d, soil: z.soil, rock: z.rock, H, flow, strike: { a: strike, w: 19 }, bank: k.at, B: k.B };
-  const a = Math.max(0, Math.floor((c0 * CH + FM - 30) / FS)), b = Math.min(FN, Math.ceil((c1 * CH + FM + 32) / FS)), r = bare(q, false, FN, a, b), F = makeFields(z, E0, N0, creeks, H, water); F.rows(a, b); F.rock = r.rock; wash(F, r, a, b); crust(F, r, a, b); shores(F, r, a, b);
+  const a = Math.max(0, Math.floor((c0 * CH + FM - 30) / FS)), b = Math.min(FN, Math.ceil((c1 * CH + FM + 32) / FS)), r = bare(q, false, FN, a, b), F = makeFields(z, E0, N0, creeks, H, water); F.rows(a, b); F.rock = r.rock; wash(F, r, a, b); crust(F, r, a, b); shores(F, r, a, b); tread(F, r, a, b);
   const lo = c0 ? a + 8 : 0, hi = c1 < NC ? b - 8 : FN, n = (hi - lo) * FN, soil = new Uint8Array(n * 4), stone = new Uint8Array(n * 4), wet = new Uint8Array(n);
   for (let i = 0, o = lo * FN; i < n; i++, o++) { const g = r.wet[o] ? 1 : ground(F, o); for (let c = 0; c < 3; c++) soil[i * 4 + c] = S(r.dirt[o * 3 + c] * g) + .5; soil[i * 4 + 3] = r.crack[o] * (1 - .8 * Math.min(1, F.open[o])); stone[i * 4] = r.gravel[o]; stone[i * 4 + 1] = r.rock[o]; stone[i * 4 + 2] = r.rc[o]; stone[i * 4 + 3] = r.run[o]; wet[i] = r.wet[o] || (F.zone[o] === 13 || F.zone[o] === 18 || F.zone[o] === 19 ? 5 : 0); }
   const chunks = []; for (let cy = c0; cy < c1; cy++) for (let cx = 0; cx < NC; cx++) { const p = worn(growChunk(F, cx, cy, NSHRUB), cx * CH, cy * CH, paths); chunks.push({ cx, cy, ...join(p, growStones(r, q, cx, cy, STONES)), ...pictures(p, growCards(F, cx, cy)) }); }
@@ -31,6 +32,8 @@ export function wash(F, r, a, b) { for (let o = a * FN; o < b * FN; o++) { const
 export function crust(F, r, a, b) { const lin = c => c.map(v => (v / 255) ** 2.2), s1 = lin(SALT.color), s0 = lin(SALT.damp); for (let o = a * FN; o < b * FN; o++) { if (r.wet[o]) continue; const s = F.salt[o], g = F.grav[o];
   if (s > .01) { const k = st(s, .05, .4), w = st(s, .3, 1); for (let c = 0; c < 3; c++) r.dirt[o * 3 + c] += ((s0[c] + (s1[c] - s0[c]) * w) - r.dirt[o * 3 + c]) * k * .85; }
   if (g > .01) r.gravel[o] = Math.max(r.gravel[o], GRAVEL.most * g); } }
+// trampled earth around the houses of a village: paler, smooth, no cracks, gravel or ledges
+export function tread(F, r, a, b) { if (!F.trod) return; const c = TROD.color.map(v => (v / 255) ** 2.2); for (let o = a * FN; o < b * FN; o++) { const k = F.trod[o]; if (k <= 0 || r.wet[o]) continue; const E = F.E0 + o % FN * FS, N = F.N0 - (o / FN | 0) * FS, m = 1 + .2 * nz(E, N, 13, 303) + .16 * nz(E, N, 4, 304); for (let q = 0; q < 3; q++) r.dirt[o * 3 + q] += (c[q] * m - r.dirt[o * 3 + q]) * k * .8; r.rock[o] *= 1 - k; r.gravel[o] *= 1 - .8 * k; r.crack[o] *= 1 - k; } }
 // the banks of every stream: a dark wet rim, a raw face lit or shaded by the way it faces, a shaded lip; bare wet mud where the tide runs
 const SUN = [-.784, .482, .453];
 export function shores(F, r, a, b) { const lin = c => c.map(v => (v / 255) ** 2.2), silt = lin(BANK.silt), mud = lin(BANK.mud);

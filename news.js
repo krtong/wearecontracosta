@@ -309,7 +309,7 @@ function fly(d) {
     const dist = p1.distanceTo(t1), mpp = 2 * dist * Math.tan(camera.fov * Math.PI / 360) / innerHeight, shift = ($('#card').offsetWidth + 12) / 2 * mpp;
     const fwd = t1.clone().sub(p1).normalize(), right = new THREE.Vector3().crossVectors(fwd, camera.up).normalize();
     t1.addScaledVector(right, shift); p1.addScaledVector(right, shift); }
-  const p0 = camera.position.clone(), t0 = controls.target.clone(), T = performance.now();
+  const p0 = camera.position.clone(), t0 = controls.target.clone(), T = performance.now(); window.ccAhead?.(p1, t1);
   anim = () => { let u = Math.min(1, (performance.now() - T) / 1600); u = u < .5 ? 2 * u * u : 1 - (-2 * u + 2) ** 2 / 2;
     camera.position.lerpVectors(p0, p1, u); controls.target.lerpVectors(t0, t1, u); controls.update(); if (u >= 1) anim = null; };
 }
@@ -650,7 +650,7 @@ function updatePins(rebuild) {
 drawTrack(); $('#head').style.display = 'none'; addEventListener('resize', drawTrack);
 // redraw the dots whenever the track's width changes (a tab button or the topic picker joining the bar), so none run off the bar
 { let tw0 = track.clientWidth; new ResizeObserver(() => { const tw = track.clientWidth; if (tw && tw !== tw0) { tw0 = tw; drawTrack(); if (sel && $('#head').style.display !== 'none') setHead(sel); } }).observe(track); }
-import('./hist_ground.js?v=3'); // History tab: historic creeks and marshes painted into the terrain, not an overlay
+import('./hist_ground.js?v=4'); // History tab: historic creeks and marshes painted into the terrain, not an overlay
 
 // Seal reset button: top left; closes the card, eases the camera back to the overview and resumes the slow spin.
 // Quiet (75%) while the map turns on its own, brighter with a "Reset view" tip once the visitor has moved the map or opened a card.
@@ -741,7 +741,7 @@ import('./hist_ground.js?v=3'); // History tab: historic creeks and marshes pain
       if (!ok || hx - lx > 1.8 || hy - ly > (yt - yb) * .94) continue;
       const up = new THREE.Vector3().setFromMatrixColumn(probe.matrixWorld, 1), right = new THREE.Vector3().setFromMatrixColumn(probe.matrixWorld, 0), hpp = L * Math.tan(camera.fov * Math.PI / 360);
       const mv = up.multiplyScalar(((ly + hy) / 2 - (yb + yt) / 2) * hpp).add(right.multiplyScalar((lx + hx) / 2 * hpp * camera.aspect)); P = C.add(mv); T = F.clone().add(mv); break; }
-    if (!P) return; const p0 = camera.position.clone(), t0 = controls.target.clone(), T0 = performance.now();
+    if (!P) return; const p0 = camera.position.clone(), t0 = controls.target.clone(), T0 = performance.now(); window.ccAhead?.(P, T);
     anim = () => { let k = Math.min(1, (performance.now() - T0) / 1600); k = k < .5 ? 2 * k * k : 1 - (-2 * k + 2) ** 2 / 2; camera.position.lerpVectors(p0, P, k); controls.target.lerpVectors(t0, T, k); controls.update(); if (k >= 1) anim = null; }; };
   const pickPlace = P => { city = P; refilter(); flyTo(P); shut(); };
   const clearPlace = () => { city = null; refilter(); const s = $('#seal'); if (s) s.click(); };

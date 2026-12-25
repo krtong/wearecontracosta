@@ -265,7 +265,7 @@ function flyTo(e) { const p = posOf(e), cc = window.cc; if (!p || !cc) return; c
     for (let h = 2e4; h < 1.2e6 && !P; h *= 1.08) { const C = M.clone(), T_ = M.clone(); C.y = h; C.z += .001; const hpp = h * Math.tan(camera.fov * Math.PI / 360); C.z += cy * hpp; T_.z += cy * hpp; C.x -= (x0 + x1) / 2 * hpp * camera.aspect; T_.x -= (x0 + x1) / 2 * hpp * camera.aspect;
       if (on(D, C, T_) && on(S_, C, T_)) { P = C; T = T_; } } }
   if (!P) return; controls.autoRotate = false; const sl = document.getElementById('seal'); if (sl) sl.classList.add('moved');
-  const p0 = camera.position.clone(), t0 = controls.target.clone(), k0 = performance.now(), dist = Math.max(controls.maxDistance, P.distanceTo(T) * 1.2); controls.maxDistance = dist;
+  const p0 = camera.position.clone(), t0 = controls.target.clone(), k0 = performance.now(), dist = Math.max(controls.maxDistance, P.distanceTo(T) * 1.2); controls.maxDistance = dist; window.ccAhead?.(P, T);
   anim = () => { let k = Math.min(1, (performance.now() - k0) / 1800); k = k < .5 ? 2 * k * k : 1 - (-2 * k + 2) ** 2 / 2; camera.position.lerpVectors(p0, P, k); controls.target.lerpVectors(t0, T, k); controls.update(); if (cc.kick) cc.kick(2); if (k >= 1) anim = null; }; }
 function draw() { const { camera, THREE } = window.cc, dpr = Math.min(devicePixelRatio, PHONE ? 3 : 2), w = innerWidth, h = innerHeight, cw = Math.round(w * dpr), ch = Math.round(h * dpr);
   if (cv.width !== cw || cv.height !== ch) { cv.width = cw; cv.height = ch; lastKey = ''; }

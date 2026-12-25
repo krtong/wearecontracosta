@@ -74,8 +74,9 @@ document.documentElement.dataset.tier = window.ccTier;
 <script type="module">
 import * as THREE from './three.module.js';
 import { OrbitControls } from './OrbitControls.js';
-import { setupTiles } from './tiles.js';
+import { setupTiles } from './tiles.js?v=2';
 import { historyURL } from './hist_water.js?v=1';
+import { createStream } from './stream.js';
 {
 // Earth's curve, at true size like everything else: the ground falls away from the county's middle by
 // d^2 / 2R (R = 6371 km), about 125 m at the east and west edges and 160 m at the corners. Every built-in material bends
@@ -108,11 +109,12 @@ const bar = document.getElementById('loadbar');
 const LOCAL0 = /^(localhost|127\.|\[::1\])/.test(location.hostname);
 let shown = 0; const LD = { it: new Map(), on: true, g: {} }; window.ccLoading = true;
 // map picture pieces are kept on the device between visits (sw.js)
+const FIRSTV = 'serviceWorker' in navigator && !LOCAL0 && !navigator.serviceWorker.controller; if (FIRSTV) performance.setResourceTimingBufferSize(3000);
 if ('serviceWorker' in navigator && !LOCAL0) navigator.serviceWorker.register('sw.js').catch(() => { });
 const SIZES = await fetch('sizes.json', { cache: 'no-cache' }).then(r => r.json()).catch(() => ({}));
 const BASE = new URL('.', location.href).href;
 const keyOf = u => { try { const h = new URL(u, location.href).href.split(/[?#]/)[0]; return h.startsWith(BASE) ? h.slice(BASE.length) : null; } catch (e) { return null; } };
-const STEPS = { files: 2, model: 1, photo: 1, late: .5, tabs: 2, deep: 30, tiles: 1.5, hist: 2.5, wx: 2 }; // seconds: a first visit's guess, replaced by measured times
+const STEPS = { files: 2, model: 1, photo: 1, late: .5, tabs: 2, deep: 4, tiles: 1.5, hist: 2.5, wx: 2 }; // seconds: a first visit's guess, replaced by measured times
 let STW = STEPS; try { const m = JSON.parse(localStorage.getItem('cc-loadt')); if (m && typeof m.files === 'number') STW = { ...STEPS, ...m }; } catch (e) { }
 const SF = {}, SD = {}, LT0 = performance.now(); let DEEPF = 1; const DEEP0 = STW.deep;
 const show = () => { let a = 0, t = 0; for (const k in STW) { t += STW[k]; a += STW[k] * (SF[k] || 0); }
@@ -143,7 +145,7 @@ const pixels = im => { const c = document.createElement('canvas'); c.width = im.
 const tex = (im, srgb) => { const t = new THREE.Texture(im); t.flipY = true; if (srgb) t.colorSpace = THREE.SRGBColorSpace; t.needsUpdate = true; return t; };
 
 // Local high-resolution tiles take priority when installed.
-const manifest = base => fetch(base + 'manifest.json').then(r => r.ok ? r.json() : null).catch(() => null);
+const manifest = base => fetch(base + 'manifest.json', { cache: 'no-cache' }).then(r => r.ok ? r.json() : null).catch(() => null); // always the current list, since it says which picture files exist
 const photoSource = (async () => {
   const local = LOCAL0 && await manifest('tiles/');
   return local ? { base: 'tiles/', data: local } : { base: 'tpk_naip/', data: await manifest('tpk_naip/') };
@@ -170,6 +172,15 @@ const fitPic = im => shrink(im, PIC, Math.round(im.height * Math.min(1, PIC / im
 const fitMask = im => shrink(im, MASK, Math.round(im.height * Math.min(1, MASK / im.width)));
 const [maskIm, wIm, wallIm] = await Promise.all([fitMask(maskIm0), fitMask(wIm0), shrink(wallIm0, MAXT, wallIm0.height, false)]);
 // flipY on ImageBitmap is ignored by WebGL, so build flipped bitmaps for textures
+// a black and white picture as a one-byte-a-pixel texture. As an ordinary picture the 8000 x 4300 county outline alone held about
+// 450 MB (three copies at four bytes a pixel); read in strips it holds about 45 MB on the graphics chip and nothing beside it
+window.ccOneByte = (im, up) => oneByte(im, up);
+const oneByte = (im, up) => { const w = im.width, h = im.height, S = 256, a = new Uint8Array(w * h), c = document.createElement('canvas'); c.width = w; c.height = Math.min(S, h); const g = c.getContext('2d', { willReadFrequently: true });
+  for (let y = 0; y < h; y += S) { const n = Math.min(S, h - y); g.clearRect(0, 0, w, n); g.drawImage(im, 0, y, w, n, 0, 0, w, n); const d = g.getImageData(0, 0, w, n).data;
+    for (let r = 0; r < n; r++) for (let i = 0, o = (up ? h - 1 - y - r : y + r) * w, k = r * w * 4; i < w; i++, k += 4) a[o + i] = d[k]; }
+  c.width = c.height = 1; im.close && im.close(); return { a, w, h }; };
+const oneByteTex = ({ a, w, h }) => { const t = new THREE.DataTexture(a, w, h, THREE.RedFormat, THREE.UnsignedByteType); t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearMipmapLinearFilter; t.generateMipmaps = true; t.needsUpdate = true;
+  t.onUpdate = () => { t.image.data = null; }; return t; };
 const flip = async im => createImageBitmap(im, { imageOrientation: 'flipY', colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
 // Warm tab resources while the terrain loads. The modules use the same JSON promises.
 const sharedData = new Map();
@@ -187,16 +198,17 @@ function loadJSON(path) {
   return sharedData.get(path);
 }
 const historyCatalog = () => loadJSON('hist/catalog.json');
-const NEWS_MODULE = 'news.js?v=6';
+const NEWS_MODULE = 'news.js?v=7';
 const WARM = ['news.json', 'categories.json', 'bridge3d.json', 'bridges3d.json', 'news.js', 'calendar.js', 'bounds.js', 'hist_ground.js', 'hist_water.js', 'hist_water.json', 'hist_franks.js', 'terrain.js', 'region_tin.json.gz', 'calendar.json', 'culture.json', 'culture.js', 'bounds/towns.json', 'bounds/places.json', 'weather.js', 'guestbook.js', 'fb.js', 'gb_towns.json',
-  ...Object.keys(SIZES).filter(k => /^hist\/a_[0-4]_/.test(k)), ...Object.keys(SIZES).filter(k => /^tpk_naip\/[hp]_3_\d+_\d+_[45]\.webp$/.test(k))]; /* and today's photo map at the two next sharper levels and every History era down to level 4 */ // History's map atlases for the opening view are fetched by hist_ground.js (ccHistReady) behind the coin
+  ...Object.keys(SIZES).filter(k => /^hist\/a_[0-4]_\d+_\d+_0\.webp$/.test(k)), ...Object.keys(SIZES).filter(k => /^tpk_naip\/(h_3_\d+_\d+_[45]\.webp|f_[45]_\d+_\d+\.avif)$/.test(k))]; /* and today's photo map at the two next sharper levels and the opening History ground down to level 4 */ // History's map atlases for the opening view are fetched by hist_ground.js (ccHistReady) behind the coin
 // the plan: everything the loading screen fetches, listed at the start so the bar's total is known from the first byte
 for (const k of [P + 'meta.json', P + 'ringz.json', PHONE ? P + 'mask.png' : 'mask.png', 'zone.png', 'strat.png', 'lut.json', P + 's120.png', PHONE ? P + 'water.png' : 'water.png', P + 'wc120.png']) want(k, 'files');
 for (const k of ['tpk_naip/manifest.json', ...Object.keys(SIZES).filter(k => /^tpk_naip\/[hp]_t_[0-3]\.webp$/.test(k))]) want(k, 'photo');
 for (const k of [P + 'shade' + (PHONE ? '_2k' : '') + '.jpg', P + 'g120.png']) want(k, 'late');
 for (const k of WARM) want(k, 'tabs');
-// Preload close views when storage allows. Keep the overview even on low-storage devices.
-const DEEP = Object.keys(SIZES).filter(k => /^(tpk_naip\/[hp]_3_\d+_\d+_[67]|hist\/a_[567]_|hist\/photo_)/.test(k) && k.endsWith('.webp'));
+// Behind the loading screen: the whole county at medium sharpness, today's photo (5 m) and the opening History ground (10 m), so
+// nothing within a normal zoom has to wait. Finer pictures are fetched for the place being looked at (stream.js).
+const DEEP = Object.keys(SIZES).filter(k => /^(tpk_naip\/(h_3_\d+_\d+_6\.webp|f_6_\d+_\d+\.avif)|hist\/(a_5_\d+_\d+_0|relief_\w+)\.webp)$/.test(k));
 for (const k of DEEP) want(k, 'deep');
 // only into the browser's cache, four at a time: each file is read and let go, nothing is decoded or kept in memory
 let mapGo; const mapIn = new Promise(r => { mapGo = r; });   // the map's own pictures go first; this waits for them
@@ -208,7 +220,7 @@ const warm = (async () => { await mapIn; const q = WARM.slice(); await Promise.a
       // Module preload and import share the browser's module map.
       const link = document.createElement('link');
       link.rel = 'modulepreload';
-      link.href = u === 'hist_ground.js' ? 'hist_ground.js?v=3' : u === 'hist_water.js' ? 'hist_water.js?v=1' : u === 'news.js' ? NEWS_MODULE : u === 'calendar.js' ? 'calendar.js?v=3' : u === 'bounds.js' ? 'bounds.js?v=3' : u === 'fb.js' ? 'fb.js?v=1' : u;
+      link.href = u === 'hist_ground.js' ? 'hist_ground.js?v=4' : u === 'hist_water.js' ? 'hist_water.js?v=1' : u === 'news.js' ? NEWS_MODULE : u === 'calendar.js' ? 'calendar.js?v=3' : u === 'bounds.js' ? 'bounds.js?v=3' : u === 'fb.js' ? 'fb.js?v=1' : u;
       link.onload = link.onerror = () => fin(want(u));
       document.head.append(link);
     } else if (u.endsWith('.json')) {
@@ -222,12 +234,10 @@ const warm = (async () => { await mapIn; const q = WARM.slice(); await Promise.a
 } })); })();
 const TC = 'cc-tiles-v1', TILE_SW = !LOCAL0 && 'serviceWorker' in navigator;
 const deep = (async () => { await warm; if (!window.caches) { for (const k of DEEP) fin(want(k)); return; }
-  let q = DEEP.slice(); const fine = k => /^(tpk_naip\/[hp]_3_\d+_\d+_7|hist\/a_[67]_|hist\/photo_)/.test(k);
-  let room = Infinity; try { const e = await navigator.storage.estimate(); room = (e.quota || 0) - (e.usage || 0); } catch (e) { }
-  const need = q.reduce((a, k) => a + (SIZES[k] || 0), 0);
-  if (room < need * 1.2) { for (const k of q) if (fine(k)) fin(want(k)); q = q.filter(k => !fine(k)); }
+  let q = DEEP.slice(); navigator.storage?.persist && !/firefox/i.test(navigator.userAgent) && navigator.storage.persist().catch(() => { }); // asks the browser not to clear the saved map (Firefox would show a question)
   if (TILE_SW) await Promise.race([navigator.serviceWorker.ready, new Promise(r => setTimeout(r, 3000))]);
   const c = await caches.open(TC);
+  c.keys().then(ks => { for (const k of ks) if (/\/tpk_naip\/p_3_/.test(k.url)) c.delete(k); }).catch(() => { }); // the photo's earlier, bigger files
   /* what an earlier visit already left on the device: only the rest is downloaded, and the bar's share for this step shrinks to it */
   const catalog = q.some(k => k.startsWith('hist/')) ? await historyCatalog().catch(() => null) : null;
   const url = k => k.startsWith('hist/') && catalog ? historyURL(k, catalog) : k;
@@ -239,7 +249,7 @@ const deep = (async () => { await warm; if (!window.caches) { for (const k of DE
     try { const w = url(k);
       const r = await fetch(w, { priority: 'low' }); if (!r.ok) continue;
       if (navigator.serviceWorker && navigator.serviceWorker.controller) await r.arrayBuffer(); else await c.put(w, r); } catch (e) { fin(want(k)); } } })); })().catch(() => { for (const k of DEEP) fin(want(k)); }); /* sw.js stores what passes through it; if the device's storage can't be opened, the intro goes on without */
-const [maskF, wallF] = await Promise.all([flip(maskIm), flip(wallIm)]);
+const wallF = await flip(wallIm);
 
 const { zmax, zmin } = meta;
 const W = meta.x1 - meta.x0, H = meta.y1 - meta.y0, cx = W / 2, cy = H / 2;
@@ -260,7 +270,8 @@ const gridMesh = (A, cpx, cols, rows, G) => {
   g.setAttribute('position', new THREE.BufferAttribute(P, 3)); g.setAttribute('uv', new THREE.BufferAttribute(U, 2));
   g.setIndex(new THREE.BufferAttribute(I, 1)); g.computeVertexNormals(); return g;
 };
-const maskT = tex(maskF, false); maskT.flipY = false;
+const maskS = document.createElement('canvas'); maskS.width = 1024; maskS.height = Math.round(1024 * maskIm.height / maskIm.width); { const g = maskS.getContext('2d'); g.translate(0, maskS.height); g.scale(1, -1); g.drawImage(maskIm, 0, 0, maskS.width, maskS.height); }
+const maskT = oneByteTex(oneByte(maskIm, true)); maskT.userData.small = maskS; // the outline again, small, for code that reads it
 const px1 = rgb => { const c = document.createElement('canvas'); c.width = c.height = 1; const x = c.getContext('2d'); x.fillStyle = rgb; x.fillRect(0, 0, 1, 1); return c; };
 // terrain shading baked from the 10 m DEM at 1:1 (cast shadows from the page's sun, less sky in valleys), multiplied into picker pictures; neutral until lateLoad
 const shadeT = tex(px1('rgb(182,182,182)'), false); shadeT.flipY = false;
@@ -494,8 +505,9 @@ model.add(new THREE.Mesh(wallG, wallM), new THREE.Mesh(baseG, baseM));
 const SC = sIm.width, SRw = sIm.height, sp2 = pixels(sIm), wcp = pixels(wcIm), surf = new Float32Array(SC * SRw);
 for (let i = 0; i < SC * SRw; i++) surf[i] = (sp2[i * 4] * 256 + sp2[i * 4 + 1]) / 50 - 60;
 const watG = gridMesh(surf, wcp, SC, SRw, 120);
-const wMaskT = tex(await flip(wIm), false); wMaskT.flipY = false;
+const wMaskT = oneByteTex(oneByte(wIm, true));
 const watM = new THREE.MeshStandardMaterial({ color: 0x3a7f9c, roughness: 0.15, metalness: 0, transparent: true, opacity: 0.32, alphaMap: wMaskT, depthWrite: false, side: THREE.DoubleSide });
+watM.onBeforeCompile = s => { s.fragmentShader = s.fragmentShader.replace('#include <alphamap_fragment>', 'diffuseColor.a *= texture2D(alphaMap, vAlphaMapUv).r;'); }; // the water picture has one channel
 const watMesh = new THREE.Mesh(watG, watM); watMesh.renderOrder = 2;
 // water on the side walls, from the floor up to the surface
 const fw = [], fi = [];
@@ -561,13 +573,16 @@ const applyZ = z => { if (zoom && zoom !== z) { zoom.setActive(false); if (PHONE
 const setZoom = z => { zBase = z || null; applyZ(zOver || zBase); };
 const { base: aerBase } = await photoSource;
 step('model', 1);   // the 3D county is built
-const aerial = await setupTiles({ THREE, model, camera, renderer, maskT, shadeT, meta, cx, cy, base: aerBase, manP: aerMan, pic, wx, lite: PHONE }).catch(() => null);
+const aerial = await setupTiles({ THREE, model, camera, renderer, maskT, shadeT, meta, cx, cy, base: aerBase, manP: aerMan, pic, wx, lite: PHONE, fine: true }).catch(() => null);
+const aerMeta = await aerMan;
 if (aerial) { await aerial.warm().catch(() => null); setZoom(aerial); camera.updateMatrixWorld(); const t0 = performance.now();
   while (performance.now() - t0 < 3000) { aerial.update(); step('photo', aerial.prog() * .98); if (!aerial.busy()) break; await new Promise(r => setTimeout(r, 40)); } }
 step('photo', 1);
 Object.assign(window.cc, { topSet: { base: aerBase, manifest: aerMan }, override: z => { zOver = z || null; applyZ(zOver || zBase); },
   zoomNow: () => zoom, // the tile set drawn now (weather.js fades it over the History map during the History rewind)
   makeTiles: o => setupTiles({ THREE, model, camera, renderer, maskT, shadeT, meta, cx, cy, lite: PHONE, wx, ...o }) });
+const ahead = createStream({ THREE, camera, controls, set: () => zoom, saving: !!(navigator.connection && navigator.connection.saveData) });
+window.ccAhead = (p, t) => { try { ahead.fly(p, t); } catch (e) { } }; // news.js and guestbook.js call this as a flight starts
 // draw the model right away; the full loop below takes over once the zoom photo sets are set up
 // while the loading screen covers it, the county draws only once a second, so it does not take the graphics chip from the coin
 let covered = !!document.getElementById('load'), lastCov = 0;
@@ -643,7 +658,7 @@ renderer.setAnimationLoop(t => { if (covered && t - lastDraw < 2500) { lastT = 0
   if (lastT) { const dt = t - lastT; acc += dt; gapMax = Math.max(gapMax, dt); if (++cnt === 20) { const ms = acc / cnt; acc = cnt = 0; if (!covered && moving && gapMax < 250 && document.visibilityState === 'visible') fmsNote(ms); gapMax = 0; /* this device's frame time while moving and on screen (no stall or hidden-tab gap in the sample), for later visits' quality level */
     const np = ms > 25 ? Math.max(PRMIN, pr - 0.25) : ms < 14 ? Math.min(top, pr + 0.25) : pr; if (np !== pr) { pr = np; renderer.setPixelRatio(pr); size(); } } }
   fitDepth();
-  if (zoom && !hold) zoom.update();
+  if (zoom && !hold) { zoom.update(); if (!covered) ahead.idle(t); }
   if (waitingOnly && !zoom.changed()) { lastT = 0; return; }
   lastT = t; lastDraw = t; underView(); renderer.render(scene, camera); });
 // the loading screen stays until the map's own pictures are in and the coin has started
@@ -653,13 +668,19 @@ renderer.setAnimationLoop(t => { if (covered && t - lastDraw < 2500) { lastT = 0
 // the coin keeps turning at its own pace only until the next face comes round, then hands off
 const barTimer = setTimeout(() => { if (!window.coinReady) document.getElementById('loadtrack').classList.add('on'); }, LIGHT ? 0 : 2000); // light: no coin, the plain bar at once
 // Bound startup waits so an unavailable asset cannot block the map.
-const cap = (p, ms) => Promise.race([p, new Promise(r => setTimeout(r, ms))]);
-await cap(lateLoad(), 15000); step('late', 1); mapGo(); await cap(warm, 60000); step('tabs', 1); await cap(deep, 240000); step('deep', 1); /* the sharp map pieces: on a slow line the intro gives up waiting after 4 minutes and they finish behind the map */ // all of it (a stalled download gives up after a minute)
+// A step that fails is skipped: one missing file used to leave the loading screen up for good.
+const cap = (p, ms) => Promise.race([Promise.resolve(p).catch(e => { console.error(e); return null; }), new Promise(r => setTimeout(r, ms))]);
+await cap(lateLoad(), 15000); step('late', 1); mapGo(); await cap(warm, 60000); step('tabs', 1); await cap(deep, 60000); step('deep', 1); /* the medium map pieces: on a slow line the intro gives up waiting after a minute and they finish behind the map */ // all of it (a stalled download gives up after a minute)
 // on a slow device the coin may still be starting: give it a few seconds, so the loading screen always ends with the coin
 if (!LIGHT) await Promise.race([new Promise(r => { const f = () => window.coinReady ? r() : setTimeout(f, 100); f(); }), new Promise(r => setTimeout(r, 8000))]);
 // once everything is ready the bar fills, shows full a moment (1.4 s, then .8 s fade) and is removed, so it can never show again;
 // the coin hands off at its very next face-on, with no extra turns
-const barDone = () => { clearTimeout(barTimer); saveSteps(); LD.on = false; window.ccLoading = false; document.getElementById('loadbar').style.width = '100%'; window.coinBar && window.coinBar(100, true);
+// On a first visit sw.js starts too late to keep the page's own files. Once the map is up they are read again from the browser's
+// cache, not the network, so it stores them and the next visit does not download them.
+const keepFirst = async () => { if (!FIRSTV || !navigator.serviceWorker.controller) return;
+  const L = [...new Set(performance.getEntriesByType('resource').map(e => e.name))].filter(u => u.startsWith(BASE) && !/\/(tpk_naip|hist)\//.test(u));
+  for (const u of L) { try { await (await F0(u, { cache: 'force-cache', priority: 'low' })).arrayBuffer(); } catch (e) { } } };
+const barDone = () => { setTimeout(keepFirst, 9000); clearTimeout(barTimer); saveSteps(); LD.on = false; window.ccLoading = false; document.getElementById('loadbar').style.width = '100%'; window.coinBar && window.coinBar(100, true);
   setTimeout(() => { const t = document.getElementById('loadtrack'); if (t) t.classList.remove('on'); }, 1400);
   setTimeout(() => { const c = document.getElementById('loadbarcv'); if (c) c.style.visibility = 'hidden'; }, 2300); };
 { const L = document.getElementById('load'), MS = 5200, end = camera.position.clone(), dir = end.clone().sub(controls.target), dEnd = dir.length(); dir.normalize();
@@ -694,7 +715,7 @@ const barDone = () => { clearTimeout(barTimer); saveSteps(); LD.on = false; wind
         if (window.ccHistReady) await window.ccHistReady(15000).catch(() => null); }
       // the Weather tab's live satellite, radar and sky, prepared now too (weather.js)
       { const t3 = performance.now(); while (!window.ccWxReady && performance.now() - t3 < 5000) await new Promise(r => setTimeout(r, 50));
-        if (window.ccWxReady) await cap(window.ccWxReady(), 45000); }
+        if (window.ccWxReady) await cap(window.ccWxReady(), 12000); }
       // the guest book and story comments (guestbook.js), fetched now too
       { const t4 = performance.now(); while (!window.ccGbReady && performance.now() - t4 < 5000) await new Promise(r => setTimeout(r, 50));
         if (window.ccGbReady) await cap(window.ccGbReady(), 8000); }
@@ -725,7 +746,7 @@ const barDone = () => { clearTimeout(barTimer); saveSteps(); LD.on = false; wind
   } else { { const t2 = performance.now(); while (!window.ccHistReady && performance.now() - t2 < 5000) await new Promise(r => setTimeout(r, 50)); // no coin: History's ground for this view is still made before the map shows
       if (window.ccHistReady) { camera.updateMatrixWorld(); await window.ccHistReady(15000).catch(() => null); }
       { const t3 = performance.now(); while (!window.ccWxReady && performance.now() - t3 < 5000) await new Promise(r => setTimeout(r, 50));
-        if (window.ccWxReady) await cap(window.ccWxReady(), 45000); }
+        if (window.ccWxReady) await cap(window.ccWxReady(), 12000); }
       { const t4 = performance.now(); while (!window.ccGbReady && performance.now() - t4 < 5000) await new Promise(r => setTimeout(r, 50));
         if (window.ccGbReady) await cap(window.ccGbReady(), 8000); } }
     barDone(); covered = false; dirty = 60; L.style.transition = 'opacity .6s'; L.style.opacity = 0; await new Promise(r => setTimeout(r, 650)); }

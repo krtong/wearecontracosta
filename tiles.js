@@ -128,8 +128,9 @@ export async function setupTiles({ THREE, model, camera, renderer, maskT, shadeT
   let UV = null, uvA = null, indexA = null;
   const build = (z, x, y, hIm, img, pt = null) => {
     const { S, x0, z0 } = box(z, x, y), sp = S / (NV - 1), own = pt?.height || (hIm instanceof Float32Array ? hIm : null), hp = own ? null : pixels(hIm), N = NV * NV;
-    const h = own || new Float32Array(N);
+    const shift = !!own && !pt?.height && !!pt?.dz, h = shift ? own.slice() : own || new Float32Array(N); // a copy: other years share the stored heights
     if (hp) for (let i = 0; i < N; i++) h[i] = (hp[i * 4] * 256 + hp[i * 4 + 1]) / 50 - 60 + (pt && pt.dz ? pt.dz[i] : 0);
+    if (shift) for (let i = 0; i < N; i++) h[i] += pt.dz[i]; // the old ground, where a year's map changes it
     const sk = Math.max(4, S / 30), nE = 4 * NV, P = new Float32Array((N + nE) * 3), U = UV || new Float32Array((N + nE) * 2), Nn = new Float32Array((N + nE) * 3);
     for (let j = 0; j < NV; j++) for (let i = 0; i < NV; i++) {
       const k = j * NV + i; P[k * 3] = x0 + i * sp; P[k * 3 + 1] = h[k]; P[k * 3 + 2] = z0 + j * sp; if (!UV) U[k * 2] = (0.5 + 255 * i / (NV - 1)) / 256; if (!UV) U[k * 2 + 1] = 1 - (0.5 + 255 * j / (NV - 1)) / 256; // texel centres at the edges, so no bleed

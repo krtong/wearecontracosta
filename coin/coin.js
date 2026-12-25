@@ -17,7 +17,7 @@ if (cv && window.ccTier !== 'light') { // the weakest devices get no coin (index
     cv.style.opacity = 1 - t * t * (3 - 2 * t); if (k < 1 && cv.isConnected) requestAnimationFrame(step); }; step(); };
   if (bcv) { bcv.width = Math.round(bcv.clientWidth * devicePixelRatio) || 340; bcv.height = Math.max(2, Math.round(bcv.clientHeight * devicePixelRatio)) || 4; }
   let pend = [0, false]; window.coinBar = (p, fin) => { pend = [p, !!fin]; };   // progress before the coin has started
-  const [w, h, b] = geo(), init = { w, h, box: b, dpr: devicePixelRatio, phone: PHONE, fixed: parseFloat(new URLSearchParams(location.search).get('coin')), now: Date.parse(new URLSearchParams(location.search).get('coinT')) || 0 };
+  const [w, h, b] = geo(), init = { w, h, box: b, dpr: devicePixelRatio, phone: PHONE, fixed: parseFloat(new URLSearchParams(location.search).get('coin')), hold: typeof GestureEvent !== 'undefined', now: Date.parse(new URLSearchParams(location.search).get('coinT')) || 0 };
   let ok = false; try { ok = 'transferControlToOffscreen' in cv && (!bcv || 'transferControlToOffscreen' in bcv) && !!new OffscreenCanvas(1, 1).getContext('webgl2') && !!new OffscreenCanvas(1, 1).getContext('2d'); } catch (e) { }
   const page = async () => { const { start } = await import('./core.js' + V); const C = await start({ ...init, canvas: cv, bar: bcv, emit: on });
     window.coinBar = (p, fin) => C.bar(p, fin); C.bar(...pend);
@@ -25,7 +25,7 @@ if (cv && window.ccTier !== 'light') { // the weakest devices get no coin (index
     window.coinFly = ms => { flyMs = ms; const start = new Promise(r => { started = r; }), done = new Promise(r => { flown = r; }); C.fly(ms); return { start, done }; }; window.coinStop = () => C.stop(); };
   if (ok) {
     const W = new Worker(new URL('./worker.js' + V, import.meta.url), { type: 'module' }), off = cv.transferControlToOffscreen();
-    W.onmessage = e => { if (e.data === 'fail') W.terminate(); else on(e.data); }; W.onerror = () => W.terminate();
+    W.onmessage = e => { if (e.data === 'f') W.postMessage({ f: 1 }); else if (e.data === 'fail') W.terminate(); else on(e.data); }; W.onerror = () => W.terminate();
     const boff = bcv ? bcv.transferControlToOffscreen() : null;
     W.postMessage({ init: { ...init, canvas: off, bar: boff } }, boff ? [off, boff] : [off]);
     window.coinBar = (p, fin) => W.postMessage({ bar: [p, !!fin] }); W.postMessage({ bar: pend });

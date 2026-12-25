@@ -294,7 +294,7 @@ addEventListener('pointerup', e => { if (!down || !active) return; const [x, y, 
 const tab = { id: 'guestbook', label: 'Guestbook',
   enter(slot) { active = true; cv.style.display = ''; selDay = 0; mountTrack(slot); if (window.ccWxLive) window.ccWxLive(true); /* the sky as it is right now */
     if (innerWidth >= 700) card.classList.add('show'); paintGB(); }, // phones: the map first; the list opens from the Write button or a dot
-  leave() { active = false; anim = null; if (window.ccWxLive) window.ccWxLive(false); cv.style.display = 'none'; card.classList.remove('show'); slotEl = null; if (keyW) keyW.remove(); keyW = null; town = null; onId = null; } };
+  leave() { active = false; anim = null; if (window.ccWxLive) window.ccWxLive(false); cv.style.display = 'none'; cv.width = cv.height = 1; /* a full-screen canvas holds tens of MB */ card.classList.remove('show'); slotEl = null; if (keyW) keyW.remove(); keyW = null; town = null; onId = null; } };
 if (window.ccTabs) window.ccTabs.add(tab); else addEventListener('cctabs-ready', () => window.ccTabs.add(tab), { once: true });
 
 // ---- prepared behind the loading screen: towns, the signed-in user, every entry

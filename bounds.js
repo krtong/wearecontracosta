@@ -7,8 +7,11 @@ let cc = null, pc = null, lastKey = '';
 const PL = (await window.cc.loadJSON('bounds/places.json')).places;
 const drape = f => { const o = new Float32Array(f.length / 2 * 3); for (let i = 0, j = 0; i < f.length; i += 2, j += 3) { o[j] = f[i]; o[j + 1] = ground(f[i], f[i + 1]) + 6; o[j + 2] = f[i + 1]; } return o; };
 
-const cv = document.createElement('canvas'); cv.id = 'bounds'; Object.assign(cv.style, { position: 'fixed', inset: '0', width: '100%', height: '100%', pointerEvents: 'none', zIndex: 18 });
-document.body.append(cv); const g2 = cv.getContext('2d');
+// One see-through canvas over the map for the town lines and names (here) and the story shapes (news.js), which are painted on
+// top of them: each full-screen canvas costs about 100 MB of graphics memory. While News or History is up news.js does the painting.
+const U = window.ccOver || (window.ccOver = (() => { const cv = document.createElement('canvas'); cv.id = 'bounds'; Object.assign(cv.style, { position: 'fixed', inset: '0', width: '100%', height: '100%', pointerEvents: 'none', zIndex: 18 });
+  document.body.append(cv); return { cv, g2: cv.getContext('2d') }; })());
+const { cv, g2 } = U;
 
 // the year shown: the History dial, else today
 const NOW = (() => { const t = new Date(); return t.getFullYear() + (t.getMonth() + t.getDate() / 31) / 12; })();
@@ -16,14 +19,15 @@ const rwY = () => typeof window.ccRwYear === 'number'; // History rewind (weathe
 const year = () => { const y = window.ccHistYear; return typeof y === 'number' && isFinite(y) ? y : NOW; };
 const dy = s => { const [y, m, d] = s.split('-').map(Number); return y + (m - 1 + (d - 1) / 31) / 12; };
 const version = (p, Y) => { if (p.end && Y >= p.end) return null; let v = null; for (const k of p.v) if (k.y <= Y) v = k; return v; };
-function draw() {
+function draw(force) {
   const dpr = Math.min(devicePixelRatio, PHONE ? 3 : 2), w = innerWidth, h = innerHeight, cw = Math.round(w * dpr), ch = Math.round(h * dpr);
   if (cv.width !== cw || cv.height !== ch) { cv.width = cw; cv.height = ch; lastKey = ''; }
   const { camera, THREE } = cc, Y = year(), tab = window.ccTabs ? window.ccTabs.active : '';
   const ps = PL.map(p => [p, version(p, Y)]);
   const state = ps.map(([p, v]) => v ? v.y : (p.inc && dy(p.inc) <= Y ? 'i' : '-')).join();
   const key = state + camera.matrixWorld.elements.join() + camera.projectionMatrix.elements[0] + w + h + tab + window.ccLabels + !!window.ccWxBare + JSON.stringify(window.ccLayers || 0) + window.ccPinSig + window.ccTempSig + rwY();
-  if (key === lastKey) return; lastKey = key;
+  if (force === 'ask') return key !== lastKey;
+  if (key === lastKey && !force) return; lastKey = key;
   g2.setTransform(dpr, 0, 0, dpr, 0, 0); g2.clearRect(0, 0, w, h);
   pc = pc || camera.clone(); pc.copy(camera); pc.far = 1e7; pc.updateProjectionMatrix(); pc.updateMatrixWorld();
   const m = new THREE.Matrix4().multiplyMatrices(pc.projectionMatrix, pc.matrixWorldInverse).elements, q = [0, 0];
@@ -62,4 +66,5 @@ function draw() {
   }
 }
 addEventListener('histyear', () => { lastKey = ''; });
-(function loop() { requestAnimationFrame(loop); if (!cc) { cc = window.cc || null; return; } if (document.body.classList.contains('intro')) return; /* hidden during the intro fly-in */ cc.camera.updateMatrixWorld(); draw(); })();
+(function loop() { requestAnimationFrame(loop); if (!cc) { cc = window.cc || null; return; } if (document.body.classList.contains('intro')) return; /* hidden during the intro fly-in */ cc.camera.updateMatrixWorld(); if (!U.busy || !U.busy()) draw(); })();
+U.stale = () => !!cc && draw('ask'); U.under = () => { if (cc) draw(true); }; U.reset = () => { lastKey = ''; };

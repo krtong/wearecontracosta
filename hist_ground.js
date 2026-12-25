@@ -9,7 +9,7 @@ async function build() {
   const phone = matchMedia('(pointer: coarse)').matches && Math.min(screen.width, screen.height) < 900;
   const bmp = async u => createImageBitmap(await (await fetch(u)).blob(), { colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
   const px = im => { const cv = document.createElement('canvas'); cv.width = im.width; cv.height = im.height;
-    const x = cv.getContext('2d', { willReadFrequently: true }); x.drawImage(im, 0, 0); return x.getImageData(0, 0, cv.width, cv.height).data; };
+    const x = cv.getContext('2d', { willReadFrequently: true }); x.drawImage(im, 0, 0); const d = x.getImageData(0, 0, cv.width, cv.height).data; cv.width = cv.height = 1; return d; };
   const [cat, meta, dzIm, cdIm] = await Promise.all([cc.historyCatalog(), cc.meta, bmp('hist_dz.png'), bmp('map1900_2k.png')]);
   // height change to the pre-colonial ground (60 m cells, whole metres + 100) and where the 1900 sheets map anything (2048-wide codes)
   const dzW = dzIm.width, dzH = dzIm.height, dzP = px(dzIm), DZ = new Int8Array(dzW * dzH); for (let i = 0; i < DZ.length; i++) DZ[i] = dzP[i * 4] - 100;
@@ -32,7 +32,9 @@ async function build() {
   // transparent; a few decoded atlases are kept (phones: 4)
   const atlases = new Map(), KEEP = phone ? 4 : 6, N = z => z <= 3 ? 2 ** z : 8;
   const resolveAtlas = key => cat.aliases?.[key] || key, fileOf = id => 'hist/' + id + (id.startsWith('a_8') ? '.avif' : '.webp');
-  const atlas = (z, x, y, li) => {
+  let used = 0; // a sheet not asked for in 6 s: all are let go (the files stay on the device)
+  setInterval(() => { if (!atlases.size || performance.now() - used < 6000) return; for (const q of atlases.values()) q.then(im => im && im.close && setTimeout(() => im.close(), 4000)); atlases.clear(); }, 3000);
+  const atlas = (z, x, y, li) => { used = performance.now();
     const n = N(z), key = `a_${z}_${Math.floor(x/n)}_${Math.floor(y/n)}_${li}`;
     const id = resolveAtlas(key);
     if (!AT.has(id)) return null;
@@ -80,7 +82,7 @@ async function build() {
   const eraAt = y0 => { let e = null; for (const l of BASE) if (l.y <= y0) e = l; return e; };
   // painted tiles are kept per era (computers: up to ~150 MB), so moving the dial back to an era already drawn only re-sends the
   // picture; the loading screen draws every era for the opening view this way
-  const memo = new Map(), MEMO = phone ? 0 : 200;
+  const memo = new Map(), MEMO = phone ? 0 : 80;
   // Painted tiles are also kept on the device between visits (Kevin 2026-12-22: "if i hit refresh i shouldnt reload everything
   // over again"): drawing every era for the opening view took ~12 s of the intro on each visit, most of it reading the era
   // atlases and mixing their layers pixel by pixel. A tile is stored compressed in Cache Storage under a fingerprint of

@@ -1,6 +1,7 @@
 // Zoom tiles: the top surface as a quadtree of 256 px photo tiles with 65 x 65 heights, sharper levels loading as you zoom in.
 // Tile files come from build_zoom.py: tiles/{z}/{x}/{y}.jpg and .png, listed in tiles/manifest.json.
 // The tiles are the county's top surface at every distance (index.html draws no whole-county ground mesh).
+import { meldEdges } from './seams.js';
 // Weather uniforms for tile sets made without them (all off)
 let WXOFF = null;
 // how the 1500s ground is lit: strength of the hill shadows (1 = as on the photo map) and of its colors (1 = as in its pictures)
@@ -49,8 +50,21 @@ export async function setupTiles({ THREE, model, camera, renderer, maskT, shadeT
     const t = new Float32Array(n * n), o = new Float32Array(n * n); for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) t[j * n + i] = at(h, j * n, 1, x0 + i * step);
     for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) o[j * n + i] = at(t, i, n, y0 + j * step); return o; };
   const finePair = async key => { const [z, x, y] = key.split('/').map(Number), k = Math.max(z - BASE, 0), m = (1 << k) - 1, id = photoFile(z, x, y);
-    const [h, p] = await Promise.all([landOf(parent(key)), recent(sheets, id, lite ? 4 : 8, () => loadImg(base + id))]); await turn();
-    const step = 1 / (1 << k), side = (man.nv - 1) * step; return [k ? smooth(h, (x & m) * side, (y & m) * side, step) : h.slice(), cut(p, x & 7, y & 7, man.px)]; };
+    // the pictures of the tiles around it, so the edges meet: from the same sheet, and at the closest level from the next sheet too
+    const sheet = f => recent(sheets, f, lite ? 4 : 8, () => loadImg(base + f)), around = [-1, 0, 1].flatMap(dy => [-1, 0, 1].map(dx => [x + dx, y + dy]));
+    // only where a tile can be seen enlarged: the last two levels, and any tile with nothing sharper under it
+    const close = z > LMAX - 2 || !has(`${z + 1}/${2 * x}/${2 * y}`) || !has(`${z + 1}/${2 * x + 1}/${2 * y + 1}`);
+    const next = !close || z < LMAX ? [] : [...new Set(around.filter(([i, j]) => has(`${z}/${i}/${j}`)).map(([i, j]) => photoFile(z, i, j)))].filter(f => f !== id), near = new Map();
+    const [h] = await Promise.all([landOf(parent(key)), sheet(id), ...next.map(async f => near.set(f, await sheet(f).catch(() => null)))]); await turn();
+    const p = await sheet(id); near.set(id, p); // asked for again: it may have been let go while the others loaded
+    const step = 1 / (1 << k), side = (man.nv - 1) * step, pic = cut(p, x & 7, y & 7, man.px);
+    if (close) meldEdges(pic.getContext('2d'), man.px, (dx, dy) => { const i = x + dx, j = y + dy, im = has(`${z}/${i}/${j}`) && near.get(photoFile(z, i, j)); return im ? { im, sx: (i & 7) * man.px, sy: (j & 7) * man.px } : null; });
+    const land = (h, x, y) => k ? smooth(h, (x & m) * side, (y & m) * side, step) : h, n = man.nv, own = k ? land(h, x, y) : h.slice();
+    // the neighbours' first heights past each edge, so the slope there (its light and shadow) is the same from both sides
+    if (close) own.past = await Promise.all([[-1, 0], [1, 0], [0, -1], [0, 1]].map(async ([dx, dy]) => { const i = x + dx, j = y + dy, q = `${z}/${i}/${j}`; if (!has(q)) return null;
+      const there = await landOf(parent(q)).catch(() => null); if (!there) return null; const t = land(there, i, j), out = new Float32Array(n);
+      for (let e = 0; e < n; e++) out[e] = dx ? t[e * n + (dx < 0 ? n - 2 : 1)] : t[(dy < 0 ? n - 2 : 1) * n + e]; return out; }));
+    return [own, pic]; };
   const pair = async key => {
     if (small(+key.split('/')[0])) return finePair(key);
     if (!man.atlas) return Promise.all([src(key, 'png').then(loadImg), src(key, 'jpg').then(loadImg)]);
@@ -127,7 +141,7 @@ export async function setupTiles({ THREE, model, camera, renderer, maskT, shadeT
 
   let UV = null, uvA = null, indexA = null;
   const build = (z, x, y, hIm, img, pt = null) => {
-    const { S, x0, z0 } = box(z, x, y), sp = S / (NV - 1), own = pt?.height || (hIm instanceof Float32Array ? hIm : null), hp = own ? null : pixels(hIm), N = NV * NV;
+    const { S, x0, z0 } = box(z, x, y), sp = S / (NV - 1), own = pt?.height || (hIm instanceof Float32Array ? hIm : null), hp = own ? null : pixels(hIm), N = NV * NV, past = !pt?.height && own?.past;
     const shift = !!own && !pt?.height && !!pt?.dz, h = shift ? own.slice() : own || new Float32Array(N); // a copy: other years share the stored heights
     if (hp) for (let i = 0; i < N; i++) h[i] = (hp[i * 4] * 256 + hp[i * 4 + 1]) / 50 - 60 + (pt && pt.dz ? pt.dz[i] : 0);
     if (shift) for (let i = 0; i < N; i++) h[i] += pt.dz[i]; // the old ground, where a year's map changes it
@@ -136,7 +150,10 @@ export async function setupTiles({ THREE, model, camera, renderer, maskT, shadeT
       const k = j * NV + i; P[k * 3] = x0 + i * sp; P[k * 3 + 1] = h[k]; P[k * 3 + 2] = z0 + j * sp; if (!UV) U[k * 2] = (0.5 + 255 * i / (NV - 1)) / 256; if (!UV) U[k * 2 + 1] = 1 - (0.5 + 255 * j / (NV - 1)) / 256; // texel centres at the edges, so no bleed
       if (pt?.normal) continue;
       const hl = h[j * NV + Math.max(i - 1, 0)], hr = h[j * NV + Math.min(i + 1, NV - 1)], hu = h[Math.max(j - 1, 0) * NV + i], hd = h[Math.min(j + 1, NV - 1) * NV + i];
-      const dx = (hr - hl) / (sp * ((i > 0) + (i < NV - 1))), dz = (hd - hu) / (sp * ((j > 0) + (j < NV - 1)));
+      let dx = (hr - hl) / (sp * ((i > 0) + (i < NV - 1))), dz = (hd - hu) / (sp * ((j > 0) + (j < NV - 1)));
+      if (past) { const [l, r, u, d] = past; // on an edge: across it, on the heights as stored, which both tiles know
+        if (!i && l) dx = (own[k + 1] - l[j]) / (2 * sp); else if (i === NV - 1 && r) dx = (r[j] - own[k - 1]) / (2 * sp);
+        if (!j && u) dz = (own[k + NV] - u[i]) / (2 * sp); else if (j === NV - 1 && d) dz = (d[i] - own[k - NV]) / (2 * sp); }
       const L = Math.hypot(dx, 1, dz); Nn[k * 3] = -dx / L; Nn[k * 3 + 1] = 1 / L; Nn[k * 3 + 2] = -dz / L;
     }
     if (pt?.normal) Nn.set(pt.normal);

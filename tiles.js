@@ -281,6 +281,17 @@ export async function setupTiles({ THREE, model, camera, renderer, maskT, shadeT
   let next = [], nextT = 0;
   const soon = (keys, ms = 2500) => { next = keys.slice(0, lite ? 60 : 300); nextT = performance.now() + ms; };
 
+  // While a map change holds the earlier tiles on screen, the view can be turned to ground none of them covers. That ground is drawn
+  // from the best tiles there are now, in place of a hole down to the rock walls; held tiles stay wherever those leave a gap.
+  const keyOf = m => m.userData.ccTile, over = (key, set) => { let [z, x, y] = key.split('/').map(Number); for (; z >= 0; z--, x >>= 1, y >>= 1) if (set.has(`${z}/${x}/${y}`)) return true; return false; };
+  const above = keys => { const s = new Set(); for (const key of keys) { let [z, x, y] = key.split('/').map(Number); while (z-- > 0) s.add(`${z}/${x >>= 1}/${y >>= 1}`); } return s; };
+  const holdView = (held, now) => {
+    const keys = new Set(held.map(keyOf)), up = above(keys);
+    const covers = key => { if (over(key, keys)) return true; if (!up.has(key)) return false; const [z, x, y] = key.split('/').map(Number);
+      return [[0, 0], [1, 0], [0, 1], [1, 1]].every(([i, j]) => { const k = `${z + 1}/${2 * x + i}/${2 * y + j}`; return !has(k) || !inView(k, box(z + 1, 2 * x + i, 2 * y + j)) || covers(k); }); };
+    if (viewOk && now.every(m => covers(keyOf(m)))) return held;
+    const nk = new Set(now.map(keyOf)), nu = above(nk); return now.concat(held.filter(m => !over(keyOf(m), nk) && !nu.has(keyOf(m)))); };
+
   let changed = true;
   let shown = [], viewOk = false; // viewOk: every part of the view has a built tile to draw (finer ones may still be coming)
   const update = () => { fresh = 0;
@@ -289,11 +300,12 @@ export async function setupTiles({ THREE, model, camera, renderer, maskT, shadeT
     // Use the screen resolution for LOD, independently of the drawing buffer.
     focalPixels = renderer.domElement.clientHeight * PR / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2));
     pm.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse); frustum.setFromProjectionMatrix(pm);
-    let draw = [], ok; drawE = []; ok = visit(0, 0, 0, draw); viewOk = ok && draw.length > 0;
+    let draw = [], ok, filling = false; drawE = []; ok = visit(0, 0, 0, draw); viewOk = ok && draw.length > 0;
     if (next.length) { if (performance.now() > nextT) next = []; for (const k of next) { const c = cache.get(k); if (c) c.used = frame; else load(k, true, 0); } }
     if (hold) { const now = performance.now(), ok2 = c => c.gen === gen || (c.next && c.next.gen === gen) || c.bad === gen || c.state === 'failed';
       for (const m of hold) { const c = m.userData.ccTile && cache.get(m.userData.ccTile); if (c) c.used = frame; } // held pictures stay in memory
-      if ((viewOk && drawE.every(ok2)) || now - holdT > 60000) { // every tile of the view has its new picture (a stalled change gives up after a minute)
+      const root = cache.get('0/0/0'); // the whole-county tile: with it, any part of the map turned to next has ground
+      if ((viewOk && root && ok2(root) && drawE.every(ok2)) || now - holdT > 60000) { // every tile of the view has its new picture (a stalled change gives up after a minute)
         const fadeIt = group.visible && fadeMs > 0, swapped = new Set();
         for (const c of cache.values()) if (c.next && c.next.gen > c.gen) { const old = c.mesh; c.mesh = c.next.mesh; c.gen = c.next.gen; c.next = null; swapped.add(old);
           if (fadeIt && holdS.has(old)) fadeOld(old, fadeMs); else kill(old); }
@@ -303,10 +315,10 @@ export async function setupTiles({ THREE, model, camera, renderer, maskT, shadeT
         for (const [key, c] of cache) if (c.gen !== gen && c.state !== 'loading' && c.mesh && !inNew.has(c.mesh)) {
           if (c.next) kill(c.next.mesh); if (fadeIt && holdS.has(c.mesh)) fadeOld(c.mesh, fadeMs); else kill(c.mesh); cache.delete(key); }
         hold = null; holdS = new Set(); fresh++; }
-      else draw = hold; } // until then the old map stays exactly as it was
+      else { const d = holdView(hold, draw); filling = d !== hold; draw = d; } } // until then the old map stays as it was
     else if (drawE.some(c => c.next && c.next.gen > c.gen)) { for (const c of drawE) if (c.next && c.next.gen > c.gen) { const old = c.mesh; c.mesh = c.next.mesh; c.gen = c.next.gen; c.next = null; if (group.visible) fadeOld(old, FADE); else kill(old); } draw = drawE.map(c => c.mesh); } // a late repaint outside a change (should not happen) still fades in
     let quads = false;
-    if (!hold) for (const c of drawE) { const { quad, come } = c.mesh.material.userData, q = quad.value, k = c.quad || NONE, s = comeOf(c); if (q.x !== k[0] || q.y !== k[1] || q.z !== k[2] || q.w !== k[3] || come.value !== s) { q.fromArray(k); come.value = s; quads = true; } }
+    if (!hold || filling) for (const c of drawE) { const { quad, come } = c.mesh.material.userData, q = quad.value, k = c.quad || NONE, s = comeOf(c); if (q.x !== k[0] || q.y !== k[1] || q.z !== k[2] || q.w !== k[3] || come.value !== s) { q.fromArray(k); come.value = s; quads = true; } }
     for (const m of shown) m.visible = false;
     for (const m of draw) m.visible = true;
     changed = quads || outgoing.length > 0 || draw.length !== shown.length || draw.some((m,i) => m !== shown[i]);
@@ -355,5 +367,5 @@ export async function setupTiles({ THREE, model, camera, renderer, maskT, shadeT
     }
     return null;
   };
-  return { plan, files, soon, changed: () => changed, localFloor: bounds ? localFloor : null, prune, trim, refresh: ms => { gen++; fadeMs = ms > 0 ? ms : FADE; if (!hold) { hold = active ? shown.slice() : []; holdS = new Set(hold); holdT = performance.now(); } }, drop: () => { hold = hold && []; holdS = new Set(); for (const c of cache.values()) { if (c.mesh) kill(c.mesh); if (c.next) kill(c.next.mesh); } cache.clear(); queue.length = 0; }, warm, group, texel: S0 / 2 ** LMAX / (man.px || 256), ready: () => active && viewOk && !hold, busy: () => active && (inflight > 0 || queue.length > 0 || fresh > 0 || !!hold), prog: () => { let n = 0, r = 0; for (const c of cache.values()) if (c.used === frame) { n++; if (c.state === 'ready' || c.state === 'failed') r++; } return n ? r / n : 0; }, /* share of the tiles the view needs that are built (loading bar) */ setActive: v => { active = v; group.visible = v; if (!v) for (const m of shown) m.visible = false; }, update };
+  return { plan, files, soon, changed: () => changed, localFloor: bounds ? localFloor : null, prune, trim, refresh: ms => { gen++; fadeMs = ms > 0 ? ms : FADE; if (!hold) { hold = active ? shown.slice() : []; holdS = new Set(hold); holdT = performance.now(); } }, drop: () => { hold = hold && []; holdS = new Set(); for (const c of cache.values()) { if (c.mesh) kill(c.mesh); if (c.next) kill(c.next.mesh); } cache.clear(); queue.length = 0; }, warm, group, texel: S0 / 2 ** LMAX / (man.px || 256), ready: () => active && viewOk && !hold, whole: () => active && viewOk, busy: () => active && (inflight > 0 || queue.length > 0 || fresh > 0 || !!hold), prog: () => { let n = 0, r = 0; for (const c of cache.values()) if (c.used === frame) { n++; if (c.state === 'ready' || c.state === 'failed') r++; } return n ? r / n : 0; }, /* share of the tiles the view needs that are built (loading bar) */ setActive: v => { active = v; group.visible = v; if (!v) for (const m of shown) m.visible = false; }, update };
 }

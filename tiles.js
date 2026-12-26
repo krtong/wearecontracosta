@@ -83,7 +83,7 @@ export async function setupTiles({ THREE, model, camera, renderer, maskT, shadeT
   let drawE = [], frame = 0, active = false, inflight = 0, fresh = 0, gen = 0;
   // Hold the previous view until all visible tiles are ready, then crossfade the entire map.
   const FADE = 1500;
-  let hold = null, holdS = new Set(), holdT = 0, fadeMs = FADE, outgoing = [];
+  let hold = null, holdS = new Map(), holdT = 0, fadeMs = FADE, outgoing = [];
   const MAXQ = lite ? 4 : 16, SHARP = 1.0, KEEP = lite ? 180 : 250, RESTKEEP = lite ? 100 : 160; // phones: about 60 MB of tile pictures at most // phones: fewer parallel loads and a smaller cache, same sharpness
   const queue = [], PR = Math.min(devicePixelRatio, 2);
 
@@ -139,7 +139,7 @@ export async function setupTiles({ THREE, model, camera, renderer, maskT, shadeT
 
   const pixels = im => { const c = document.createElement('canvas'); c.width = im.width; c.height = im.height; const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(im, 0, 0); const d = g.getImageData(0, 0, im.width, im.height).data; c.width = c.height = 1; if (im.getContext) im.width = im.height = 1; return d; };
 
-  let UV = null, uvA = null, indexA = null;
+  let UV = null, uvA = null, indexA = null; const NOPAST = [];
   const build = (z, x, y, hIm, img, pt = null) => {
     const { S, x0, z0 } = box(z, x, y), sp = S / (NV - 1), own = pt?.height || (hIm instanceof Float32Array ? hIm : null), hp = own ? null : pixels(hIm), N = NV * NV, past = !pt?.height && own?.past;
     const shift = !!own && !pt?.height && !!pt?.dz, h = shift ? own.slice() : own || new Float32Array(N); // a copy: other years share the stored heights
@@ -151,9 +151,9 @@ export async function setupTiles({ THREE, model, camera, renderer, maskT, shadeT
       if (pt?.normal) continue;
       const hl = h[j * NV + Math.max(i - 1, 0)], hr = h[j * NV + Math.min(i + 1, NV - 1)], hu = h[Math.max(j - 1, 0) * NV + i], hd = h[Math.min(j + 1, NV - 1) * NV + i];
       let dx = (hr - hl) / (sp * ((i > 0) + (i < NV - 1))), dz = (hd - hu) / (sp * ((j > 0) + (j < NV - 1)));
-      if (past) { const [l, r, u, d] = past; // on an edge: across it, on the heights as stored, which both tiles know
-        if (!i && l) dx = (own[k + 1] - l[j]) / (2 * sp); else if (i === NV - 1 && r) dx = (r[j] - own[k - 1]) / (2 * sp);
-        if (!j && u) dz = (own[k + NV] - u[i]) / (2 * sp); else if (j === NV - 1 && d) dz = (d[i] - own[k - NV]) / (2 * sp); }
+      if (past) { const [l, r, u, d] = past, [L, R, U, D] = shift && pt.dzPast || NOPAST; // on an edge: across it, on the ground as drawn on both sides (the old ground where a year's map changes it)
+        if (!i && l) dx = (h[k + 1] - l[j] - (L?.[j] || 0)) / (2 * sp); else if (i === NV - 1 && r) dx = (r[j] + (R?.[j] || 0) - h[k - 1]) / (2 * sp);
+        if (!j && u) dz = (h[k + NV] - u[i] - (U?.[i] || 0)) / (2 * sp); else if (j === NV - 1 && d) dz = (d[i] + (D?.[i] || 0) - h[k - NV]) / (2 * sp); }
       const L = Math.hypot(dx, 1, dz); Nn[k * 3] = -dx / L; Nn[k * 3 + 1] = 1 / L; Nn[k * 3 + 2] = -dz / L;
     }
     if (pt?.normal) Nn.set(pt.normal);
@@ -314,11 +314,15 @@ export async function setupTiles({ THREE, model, camera, renderer, maskT, shadeT
         // (it is loaded afresh for this era when needed); those that were on screen fade out with the rest
         for (const [key, c] of cache) if (c.gen !== gen && c.state !== 'loading' && c.mesh && !inNew.has(c.mesh)) {
           if (c.next) kill(c.next.mesh); if (fadeIt && holdS.has(c.mesh)) fadeOld(c.mesh, fadeMs); else kill(c.mesh); cache.delete(key); }
-        hold = null; holdS = new Set(); fresh++; }
+        hold = null; holdS = new Map(); fresh++; }
       else { const d = holdView(hold, draw); filling = d !== hold; draw = d; } } // until then the old map stays as it was
     else if (drawE.some(c => c.next && c.next.gen > c.gen)) { for (const c of drawE) if (c.next && c.next.gen > c.gen) { const old = c.mesh; c.mesh = c.next.mesh; c.gen = c.next.gen; c.next = null; if (group.visible) fadeOld(old, FADE); else kill(old); } draw = drawE.map(c => c.mesh); } // a late repaint outside a change (should not happen) still fades in
     let quads = false;
-    if (!hold || filling) for (const c of drawE) { const { quad, come } = c.mesh.material.userData, q = quad.value, k = c.quad || NONE, s = comeOf(c); if (q.x !== k[0] || q.y !== k[1] || q.z !== k[2] || q.w !== k[3] || come.value !== s) { q.fromArray(k); come.value = s; quads = true; } }
+    const mask = (m, k, s) => { const { quad, come } = m.material.userData, q = quad.value; if (q.x !== k[0] || q.y !== k[1] || q.z !== k[2] || q.w !== k[3] || come.value !== s) { q.fromArray(k); come.value = s; quads = true; } };
+    if (!hold || filling) for (const c of drawE) mask(c.mesh, c.quad || NONE, comeOf(c));
+    // a held tile goes back to the quarters it had when the change began: finer tiles that came since are not drawn with the held ones,
+    // so a quarter left to them was a hole
+    if (hold) { const now = new Set(filling ? drawE.map(c => c.mesh) : []); for (const m of draw) if (!now.has(m) && holdS.has(m)) mask(m, ...holdS.get(m)); }
     for (const m of shown) m.visible = false;
     for (const m of draw) m.visible = true;
     changed = quads || outgoing.length > 0 || draw.length !== shown.length || draw.some((m,i) => m !== shown[i]);
@@ -367,5 +371,5 @@ export async function setupTiles({ THREE, model, camera, renderer, maskT, shadeT
     }
     return null;
   };
-  return { plan, files, soon, changed: () => changed, localFloor: bounds ? localFloor : null, prune, trim, refresh: ms => { gen++; fadeMs = ms > 0 ? ms : FADE; if (!hold) { hold = active ? shown.slice() : []; holdS = new Set(hold); holdT = performance.now(); } }, drop: () => { hold = hold && []; holdS = new Set(); for (const c of cache.values()) { if (c.mesh) kill(c.mesh); if (c.next) kill(c.next.mesh); } cache.clear(); queue.length = 0; }, warm, group, texel: S0 / 2 ** LMAX / (man.px || 256), ready: () => active && viewOk && !hold, whole: () => active && viewOk, busy: () => active && (inflight > 0 || queue.length > 0 || fresh > 0 || !!hold), prog: () => { let n = 0, r = 0; for (const c of cache.values()) if (c.used === frame) { n++; if (c.state === 'ready' || c.state === 'failed') r++; } return n ? r / n : 0; }, /* share of the tiles the view needs that are built (loading bar) */ setActive: v => { active = v; group.visible = v; if (!v) for (const m of shown) m.visible = false; }, update };
+  return { plan, files, soon, changed: () => changed, localFloor: bounds ? localFloor : null, prune, trim, refresh: ms => { gen++; fadeMs = ms > 0 ? ms : FADE; if (!hold) { hold = active ? shown.slice() : []; holdS = new Map(hold.map(m => { const { quad, come } = m.material.userData; return [m, [quad.value.toArray(), come.value]]; })); /* each with the quarters finer tiles drew for it then */ holdT = performance.now(); } }, drop: () => { hold = hold && []; holdS = new Map(); for (const c of cache.values()) { if (c.mesh) kill(c.mesh); if (c.next) kill(c.next.mesh); } cache.clear(); queue.length = 0; }, warm, group, texel: S0 / 2 ** LMAX / (man.px || 256), ready: () => active && viewOk && !hold, whole: () => active && viewOk, busy: () => active && (inflight > 0 || queue.length > 0 || fresh > 0 || !!hold), prog: () => { let n = 0, r = 0; for (const c of cache.values()) if (c.used === frame) { n++; if (c.state === 'ready' || c.state === 'failed') r++; } return n ? r / n : 0; }, /* share of the tiles the view needs that are built (loading bar) */ setActive: v => { active = v; group.visible = v; if (!v) for (const m of shown) m.visible = false; }, update };
 }

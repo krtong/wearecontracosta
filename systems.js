@@ -61,7 +61,7 @@ let G = null, L3 = null; // the 3D system on show
 const drop3 = () => { if (G) G.dispose(); G = L3 = null; };
 async function open3(id) { const g = G = make3d(cc), l = await (await IN3D[id]()).open(id, g); if (G !== g) return null; L3 = l;
   const Q = l.kinds, K = { id: 'st', label: SYS.find(s => s[0] === id)[1], one: id === 'fire' ? 'Fire station' : 'Police station', color: id === 'fire' ? '#d8402f' : '#2f6fd8', draw: 'dot', ...l.kind };
-  return { kinds: [], rows: l.key, K: Q || { st: K }, feats: l.labels.map(({ at, t, f }) => ({ ...f, k: Q ? f.k : 'st', grp: null, id: null, sid: f.id, t: Q ? t : f.n, p: [at[0], at[2]], y: at[1], col: Q ? Q[f.k].color : K.color, bare: 1, lab: 1, f3: f })) }; }
+  return { kinds: [], rows: l.key, K: Q || { st: K }, feats: l.labels.map(({ at, t, f }) => ({ ...f, k: Q ? f.k : 'st', grp: null, id: null, sid: f.id, t, p: [at[0], at[2]], y: at[1], col: Q ? Q[f.k].color : K.color, bare: 1, lab: 1, f3: f })) }; }
 async function choose(id) { if (cur === id) return; drop3(); cur = id; D = null; sel = null; off.clear(); const w = ++wants; paintKey(); show(); lastKey = ''; clear();
   try { if (IN3D[id]) { const d = await open3(id); if (!d || w !== wants || !active) return; D = d; paintKey(); show(); lastKey = ''; return; }
     const r = await fetch('sys/' + id + '.json'); if (!r.ok) throw Error('sys/' + id + '.json returned ' + r.status); const d = prep(await r.json()); if (w !== wants || !active) return; D = d; for (const k of d.kinds) if (k.off) off.add(k.id); } catch (e) { console.error(e); if (w === wants) { cur = null; drop3(); } }

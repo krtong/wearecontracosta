@@ -31,15 +31,15 @@ jobs:
           echo "Pages source: $t (publishing here unless it is legacy, i.e. Deploy from a branch)"
           echo "type=$t" >> "$GITHUB_OUTPUT"
       - if: steps.src.outputs.type != 'legacy'
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
       - if: steps.src.outputs.type != 'legacy'
         run: python3 make_sizes.py
       - if: steps.src.outputs.type != 'legacy'
-        uses: actions/configure-pages@v5
+        uses: actions/configure-pages@v6
       - if: steps.src.outputs.type != 'legacy'
-        uses: actions/upload-pages-artifact@v3
+        uses: actions/upload-pages-artifact@v5
         with:
           path: .
       - id: deployment
         if: steps.src.outputs.type != 'legacy'
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@v5

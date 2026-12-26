@@ -287,10 +287,10 @@ async function build() {
   return set;
 }
 // no blank hole when History opens. Today's map stays on screen while the History tiles for this view are
-// built hidden (up to 4 s), then the ground switches over in one step
+// built hidden (up to 4 s, longer only while part of the view has none at all), then the ground switches over in one step
 let pre = null;
 const preload = async () => { const z = hs; z.setActive(true); z.group.visible = false; const t0 = performance.now();
-  while (want && performance.now() - t0 < 4000) { window.cc.camera.updateMatrixWorld(); z.update(); if (z.ready()) break; /* shows once the whole view has History pieces (sharper ones follow); before, it also waited for the look-ahead pieces */ await new Promise(r => setTimeout(r, 4)); }
+  while (want && performance.now() - t0 < (z.whole() ? 4000 : 20000)) { window.cc.camera.updateMatrixWorld(); z.update(); if (z.ready()) break; /* shows once the whole view has History pieces (sharper ones follow); before, it also waited for the look-ahead pieces */ await new Promise(r => setTimeout(r, 4)); }
   if (want) z.group.visible = true; else z.setActive(false); };
 async function set(on) { want = on; if (on && !hs) { loading = loading || build(); hs = await loading; }
   if (!window.cc || !window.cc.override) return;

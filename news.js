@@ -14,10 +14,11 @@ delete data.sharedShapes;
 window.ccLayers = Object.assign({ towns: true, rail: false, creeks: false, freeways: false, dots: true, areas: true, sites: true, tribes: true, ranchos: true, oldmaps: true }, (() => { try { const o = JSON.parse(localStorage.getItem('cc-layers2') || '{}'); return o; } catch (e) { return {}; } })());
 window.ccLabels = window.ccLayers.towns; // town names go with town boundaries
 const ALL = data.items, HIST = ALL.filter(d => d.kind === 'history'), NOWALL = ALL.filter(d => d.kind === 'issue');
-let inCity = d => true; // place filter set by the search box
 let NOW = NOWALL, cat = ''; // interest category filter; categories.json
 const CATS = await window.cc.loadJSON('categories.json').catch(() => null);
 const catsOf = d => !CATS ? [] : CATS.tags[d.id] || d.cats || CATS.topics[d.topic] || [];
+const groupOf = c => (CATS && (CATS.pairs || []).find(p => p[0] === c) || [])[2] || [c]; // a pair shows two topics at once, each in its own colour
+const inCat = (d, c) => !c || groupOf(c).some(g => catsOf(d).includes(g));
 const CCOL = Object.fromEntries((CATS ? CATS.categories : []).map(c => [c[0], c[2]]));
 // History colours: events grouped by their dataset category
 const HGROUPS = [['native', 'Native peoples', '#e8a75a', ['indigenous']], ['colonial', 'Spanish and Mexican era', '#d0644a', ['mission', 'rancho', 'exploration']],
@@ -28,7 +29,7 @@ const HGROUPS = [['native', 'Native peoples', '#e8a75a', ['indigenous']], ['colo
 const HG_OF = Object.fromEntries(HGROUPS.flatMap(([g, , , cs]) => cs.map(c => [c, g]))), HG_COL = Object.fromEntries(HGROUPS.map(g => [g[0], g[2]]));
 const hgOf = d => HG_OF[d.cat] || 'towns';
 let hcat = '', HISTF = HIST;
-const colOf = d => { if (d.kind === 'history') return HG_COL[hgOf(d)] || ''; if (d.kind !== 'issue') return ''; const cs = catsOf(d); return CCOL[cat && cs.includes(cat) ? cat : cs[0]] || ''; }; // dot colour by topic
+const colOf = d => { if (d.kind === 'history') return HG_COL[hgOf(d)] || ''; if (d.kind !== 'issue') return ''; const cs = catsOf(d); return CCOL[cat && groupOf(cat).find(c => cs.includes(c)) || cs[0]] || ''; }; // dot colour by topic
 let mode = 'now', list = NOW, sel = null;
 
 // ---- time scales: News = months, History = piecewise so recent centuries get room
@@ -51,7 +52,9 @@ const pos = y => { const { k, f } = SC[mode]; if (y <= k[0]) return 0; for (let 
 const yOfDate = t => { const y0 = new Date(t.getFullYear(), 0, 1); return t.getFullYear() + Math.floor((t - y0) / 864e5) / 365; };
 let TNOW = yOfDate(new Date());
 // History: scrubbing moves the "|" freely, never snaps to an event; each event appears at its date and fades over 6% of the track
+const RANY = 1823, RANEND = 1899; // first grant, and the first map sheet that prints the ranchos itself
 const hlife = d => { const H = window.ccHistYear; if (H == null || d.kind !== 'history') return 1; const p = pos(H), a = pos(d.y), b = pos(d.y2 && d.y2 > d.y ? d.y2 : d.y);
+  if (H >= RANY && (d.y2 || d.y) < RANY) return 0; // the rancho years show their own events, not the missions' (tapping one of those would turn the ranchos off)
   return p < a - .001 ? 0 : p <= b ? 1 : Math.max(0, 1 - (p - b) / .06); };
 const life = d => { if (d.kind === 'history') return hlife(d); if (d.kind !== 'issue' || !d.life) return 1; const age = (TNOW - d.y) * 365; return age < -.5 ? 0 : Math.max(0, 1 - age / d.life); };
 // y is a calendar year; negative = BCE
@@ -106,8 +109,10 @@ track.addEventListener('pointerup', () => { if (dragging && mode === 'hist' && w
 for (const b of document.querySelectorAll('#mode button')) b.onclick = () => {
   if (extTab) leaveExt();
   mode = b.dataset.m; list = mode === 'now' ? NOW : HISTF; document.querySelectorAll('#mode button').forEach(x => x.classList.toggle('on', x === b));
-  clearSel(); drawTrack(); lastKey = ''; if (mode !== 'hist') histYear(null); updatePins(true); catVis(); const sl = document.getElementById('seal'); if (sl) sl.click(); }; // a new tab starts from the whole county, not where the last story left the camera // no story opens until its dot or pin is tapped
+  clearSel(); drawTrack(); lastKey = ''; if (mode !== 'hist') histYear(null); updatePins(true); catVis(); window.ccWhole?.(); }; // a new tab starts from the whole county, not where the last story left the camera // no story opens until its dot or pin is tapped
 // ---- tab API for other modules (e.g. calendar.js): window.ccTabs.add({ id, label, enter(slot), leave() })
+// Optional: menu() returns the rows of its drop-down, [[id, label, colour, count, chosen]], or a promise of them, and choose(id) shows one of them
+// ('' = all of them), also before the tab is open. needs: true = a press on the tab only opens the drop-down.
 // A module tab gets the bar's middle area (slot) while active; News/History hide their pins, card, outlines and track.
 let extTab = null; const tabs = new Map(), slot = document.createElement('div'); slot.id = 'tabslot'; slot.style.cssText = 'flex:1;height:100%;position:relative;display:none'; $('#mode').parentNode.append(slot);
 function leaveExt() { const t = extTab; extTab = null; try { t.leave && t.leave(); } catch (e) { console.error(e); }
@@ -122,18 +127,22 @@ window.ccTabs = { add(t) { if (tabs.has(t.id)) return; tabs.set(t.id, t); const 
 const catSel = $('#cat');
 { const mq = matchMedia('(max-width: 700px)'), place = () => mq.matches ? document.body.append(catSel) : $('#bar').prepend(catSel); place(); mq.addEventListener('change', place); } // phones: top-right corner, out of the narrow bar
 function catVis() { catSel.style.display = (mode === 'hist' || CATS) && !extTab ? '' : 'none'; if (window.ccKeyPaint) window.ccKeyPaint(); }
+let topicRows, setTopic; // the same list, for the drop-down under News
 // colour key: a Key button opens the list of topic colours; pick one to show only that topic, or All
 { const kb = $('#keyb'), km = $('#keym'), esc2 = t => String(t).replace(/[&<>"]/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[m]);
-  const rowsNow = () => { const on = NOWALL.filter(d => life(d) > .02 && inCity(d)), n = c => on.filter(d => catsOf(d).includes(c)).length; return [['', 'All topics', null, on.length]].concat((CATS ? CATS.categories : []).filter(([c]) => n(c)).map(([c, l, col]) => [c, l, col, n(c)])); };
-  const rowsHist = () => { const n = g => HIST.filter(d => hgOf(d) === g && inCity(d)).length; return [['', 'All history', null, HIST.filter(inCity).length]].concat(HGROUPS.filter(([g]) => n(g)).map(([g, l, col]) => [g, l, col, n(g)])); };
-  const cur = () => mode === 'hist' ? hcat : cat;
+  const rowsNow = () => { const on = NOWALL.filter(d => life(d) > .02), n = c => on.filter(d => inCat(d, c)).length, R = (CATS ? CATS.categories : []).filter(([c]) => n(c)).map(([c, l, col]) => [c, l, col, n(c)]);
+    for (const [c, l, two] of CATS && CATS.pairs || []) { const i = R.findIndex(r => r[0] === two[1]), a = R.some(r => r[0] === two[0]); if (i >= 0 && a) R.splice(i + 1, 0, [c, l, `linear-gradient(90deg, ${CCOL[two[0]]} 50%, ${CCOL[two[1]]} 50%)`, n(c)]); }
+    return [['', 'All topics', null, on.length], ...R]; };
+  const rowsHist = () => { const n = g => HIST.filter(d => hgOf(d) === g).length; return [['', 'All history', null, HIST.length]].concat(HGROUPS.filter(([g]) => n(g)).map(([g, l, col]) => [g, l, col, n(g)])); };
+  topicRows = rowsNow; const cur = () => mode === 'hist' ? hcat : cat;
   const paint = () => { const rows = mode === 'hist' ? rowsHist() : rowsNow(), c0 = cur(), r = rows.find(r => r[0] === c0) || rows[0]; kb.innerHTML = `<i class="sw${r[2] ? '' : ' all'}"${r[2] ? ` style="background:${r[2]}"` : ''}></i>${c0 ? esc2(r[1]) : 'Key'}`;
     km.innerHTML = rows.map(([c, l, col, k]) => `<button role="menuitemradio" aria-checked="${c === c0}" data-c="${c}" class="${c === c0 ? 'on' : ''}"><i class="sw${col ? '' : ' all'}"${col ? ` style="background:${col}"` : ''}></i>${esc2(l)}<em>${k}</em></button>`).join(''); };
   const shut = () => { catSel.classList.remove('open'); kb.setAttribute('aria-expanded', 'false'); };
   kb.onclick = e => { e.stopPropagation(); paint(); const o = catSel.classList.toggle('open'); kb.setAttribute('aria-expanded', o); };
-  km.onclick = e => { const b = e.target.closest('button'); if (!b) return; e.stopPropagation(); const c = b.dataset.c;
-    if (mode === 'hist') { hcat = c; HISTF = HIST.filter(d => (!c || hgOf(d) === c) && inCity(d)); list = HISTF; }
-    else { cat = c; NOW = NOWALL.filter(d => (!c || catsOf(d).includes(c)) && inCity(d)); list = NOW; }
+  km.onclick = e => { const b = e.target.closest('button'); if (!b) return; e.stopPropagation(); setTopic(b.dataset.c); };
+  setTopic = c => {
+    if (mode === 'hist') { hcat = c; HISTF = HIST.filter(d => (!c || hgOf(d) === c)); list = HISTF; }
+    else { cat = c; NOW = NOWALL.filter(d => inCat(d, c)); list = NOW; }
     clearSel(); drawTrack(); lastKey = ''; updatePins(true); paint(); shut(); };
   addEventListener('pointerdown', e => { if (!e.target.closest('#cat')) shut(); }, true); addEventListener('keydown', e => { if (e.key === 'Escape') shut(); });
   window.ccKeyPaint = paint; paint(); }
@@ -303,6 +312,8 @@ function framing(d) {
 function fly(d) {
   if (!cc) return; const { camera, controls, THREE } = cc;
   const { P, T: F, fitted } = framing(d), t1 = F.clone(), p1 = P.clone();
+  // the rancho years: an event slides the map over without turning it, and keeps a wide view, so the ranchos round it stay on screen
+  if (mode === 'hist' && d.y >= RANY && d.y < RANEND) { p1.copy(t1).add(camera.position.clone().sub(controls.target).setLength((window.ccHome?.r || 60000) * .5)); }
   if (!fitted && innerWidth < 700 && $('#card').classList.contains('show')) { const dist = p1.distanceTo(t1); // phones: keep the spot above the card
     const hz = p1.clone().sub(t1).setY(0).normalize(); t1.addScaledVector(hz, dist * .05); p1.addScaledVector(hz, dist * .05); }
   if (!fitted && innerWidth >= 700 && $('#card').classList.contains('show')) { // desktop: centre the spot in the space left of the card
@@ -443,7 +454,7 @@ function inArea(x, y, list = hitAreas) {
   return false;
 }
 let downAt = null;
-addEventListener('pointerdown', e => { downAt = e.target.tagName === 'CANVAS' && !e.target.closest('#bar,#card') ? [e.clientX, e.clientY, performance.now()] : null; }, true);
+addEventListener('pointerdown', e => { downAt = !extTab && e.target.tagName === 'CANVAS' && !e.target.closest('#bar,#card') ? [e.clientX, e.clientY, performance.now()] : null; }, true); // in the other tabs a tap is theirs
 addEventListener('pointerup', e => { const d = downAt; downAt = null;
   if (d && !$('#card').classList.contains('show') && Math.hypot(e.clientX - d[0], e.clientY - d[1]) <= 6 && performance.now() - d[2] <= 500) { // tap on a faint area opens its story
     const hit = inArea(e.clientX, e.clientY, dimHits.filter(a => a.line).concat([...dimHits].reverse().filter(a => !a.line))); if (hit && hit.d) { select(hit.d); fly(hit.d); } return; }
@@ -531,7 +542,9 @@ function drawRegions(cam, v, w, h) {
   if (Y >= 1895 && Y < 1947 && window.ccLayers.oldmaps) drawSheets(cam, v, w, h, Y); // from 1947 the dated city limits (bounds.js) take over
   if (Y >= 1868 && Y < 1947 && window.ccLayers.oldmaps) drawTowns(cam, v, w, h, Y); // old map lines stop when the aerial photos and dated city limits take over
   const labs = [];
-  for (const r of RAN) { if (!window.ccLayers.ranchos || !(Y >= r.granted)) continue;
+  for (const r of RAN) { if (!window.ccLayers.ranchos) continue;
+    if (Y < r.granted) { if (Y < RANY) continue; // not granted yet: a thin outline, so no rancho comes and goes while stepping through these years
+      r.p3 = r.p3 || lines3(r.rings); strokeParts(r.p3, cam, v, w, h); g2.lineWidth = LW * .9; g2.strokeStyle = 'rgba(232,188,120,.42)'; g2.stroke(); continue; }
     // Dated surveys keep a former grant visible until city limits take over.
     const former = r.firstSurvey != null && Y < 1947 && (Y >= r.firstSurvey || Y >= r.patented + 1);
     const fa = former ? .55 : Y < r.patented + 1 ? 1 : 0;
@@ -605,6 +618,7 @@ function drawShapes() {
       g2.fillStyle = sh.kind === 'city' ? '#fff' : st.s; lines.forEach((l, i) => { g2.strokeText(l, lx, ly + i * lh); g2.fillText(l, lx, ly + i * lh); }); });
   }
   if (open && sel.counts) drawCounts(sel.counts, cam, v, w, h, labels, placed);
+  else if (mode === 'now' && window.ccLayers.areas && !open && cat && groupOf(cat).includes('homeless')) for (const d of NOW) if (d.counts && life(d) > .02) drawCounts(d.counts, cam, v, w, h, null, placed, d); // the topic itself shows where people were counted; a tap opens the count
   if (open && sel.alpr && LAY.alpr) drawAlpr(cam, v, w, h);
   g2.globalAlpha = 1; labels.forEach(f => f());
 }
@@ -617,15 +631,15 @@ function drawAlpr(cam, v, w, h) {
     g2.fillStyle = f ? '#ff9ec4' : '#c9ced4'; g2.fill(); g2.lineWidth = 1; g2.strokeStyle = 'rgba(0,0,0,.6)'; g2.stroke(); }
 }
 // people counted per community: a circle on the ground, area proportional to the count, at the middle of each community
-function drawCounts(C, cam, v, w, h, labels, placed) {
+function drawCounts(C, cam, v, w, h, labels, placed, d) {
   for (const c of C) { const R = 95 * Math.sqrt(c.n), [cx, cz] = c.xz; c.ring = c.ring || Array.from({ length: 33 }, (_, i) => { const a = i / 32 * Math.PI * 2, x = cx + R * Math.cos(a), z = cz + R * Math.sin(a); return [x, ground(x, z) + 20, z]; });
-    g2.beginPath(); let ok = true, top = null;
-    for (const [x, y, z] of c.ring) { v.set(x, y, z).project(cam); if (v.z > 1 || v.z < -1) { ok = false; break; } const sx = (v.x + 1) / 2 * w, sy = (1 - v.y) / 2 * h; g2.lineTo(sx, sy); if (!top || sy < top[1]) top = [sx, sy]; }
-    if (!ok) continue; g2.closePath(); g2.fillStyle = 'rgba(200,68,58,.5)'; g2.fill(); g2.lineWidth = LW * 3.5; g2.strokeStyle = 'rgba(0,0,0,.45)'; g2.stroke(); g2.lineWidth = LW * 1.6; g2.strokeStyle = '#ff8a7a'; g2.stroke();
-    labels.push(() => { g2.font = (PHONE ? '600 10px' : '600 12px') + ' system-ui, -apple-system, Segoe UI, sans-serif'; g2.textAlign = 'center'; g2.lineWidth = LW * 3; g2.strokeStyle = 'rgba(0,0,0,.7)';
+    g2.beginPath(); let ok = true, top = null; const scr = [];
+    for (const [x, y, z] of c.ring) { v.set(x, y, z).project(cam); if (v.z > 1 || v.z < -1) { ok = false; break; } const sx = (v.x + 1) / 2 * w, sy = (1 - v.y) / 2 * h; g2.lineTo(sx, sy); scr.push([sx, sy]); if (!top || sy < top[1]) top = [sx, sy]; }
+    if (!ok) continue; if (d) dimHits.push({ line: false, pts: scr, d, sh: { label: '' } }); g2.closePath(); g2.fillStyle = 'rgba(182,255,46,.42)'; g2.fill(); g2.lineWidth = LW * 3.5; g2.strokeStyle = 'rgba(0,0,0,.45)'; g2.stroke(); g2.lineWidth = LW * 1.6; g2.strokeStyle = '#d6ff85'; g2.stroke();
+    if (labels) labels.push(() => { g2.font = (PHONE ? '600 10px' : '600 12px') + ' system-ui, -apple-system, Segoe UI, sans-serif'; g2.textAlign = 'center'; g2.lineWidth = LW * 3; g2.strokeStyle = 'rgba(0,0,0,.7)';
       const t = c.label + ' ' + c.txt, tw = g2.measureText(t).width / 2 + 4, lx = Math.min(Math.max(top[0], tw), w - tw); let ly = Math.max(top[1] - 6, 14);
       for (let k = 0; k < 8 && placed.some(b => ly - 12 < b[1] + b[3] && b[1] < ly + 2 && Math.abs(b[0] - lx) < b[2] + tw); k++) ly -= 13; placed.push([lx, ly - 12, tw, 14]);
-      if (lx < 0 || lx > w || ly < 0 || ly > h) return; g2.fillStyle = '#ffd0c8'; g2.strokeText(t, lx, ly); g2.fillText(t, lx, ly); }); }
+      if (lx < 0 || lx > w || ly < 0 || ly > h) return; g2.fillStyle = '#eaffc4'; g2.strokeText(t, lx, ly); g2.fillText(t, lx, ly); }); }
 }
 const pinsEl = $('#pins'); let pinEls = new Map();
 function below(c) { const p = c.position; return p.y < Math.max(ground(p.x, p.z), 0) + 5; }
@@ -653,13 +667,13 @@ function updatePins(rebuild) {
 drawTrack(); $('#head').style.display = 'none'; addEventListener('resize', drawTrack);
 // redraw the dots whenever the track's width changes (a tab button or the topic picker joining the bar), so none run off the bar
 { let tw0 = track.clientWidth; new ResizeObserver(() => { const tw = track.clientWidth; if (tw && tw !== tw0) { tw0 = tw; drawTrack(); if (sel && $('#head').style.display !== 'none') setHead(sel); } }).observe(track); }
-import('./hist_ground.js?v=9'); // History tab: historic creeks and marshes painted into the terrain, not an overlay
+import('./hist_ground.js?v=10'); // History tab: historic creeks and marshes painted into the terrain, not an overlay
 
-// Seal reset button: top left; closes the card, eases the camera back to the overview and resumes the slow spin.
-// Quiet (75%) while the map turns on its own, brighter with a "Reset view" tip once the visitor has moved the map or opened a card.
+// The seal, top left: pointing at it slides the tabs out (end of this file); a click closes the card, eases the camera back to the overview and resumes the slow spin.
+// Quiet (75%) while the map turns on its own, brighter once the visitor has moved the map or opened a card.
 (() => {
 
-  const b = document.createElement('button'); b.id = 'seal'; b.setAttribute('aria-label', 'Reset view'); b.innerHTML = '<span class="t">Reset view</span>'; document.body.append(b);
+  const b = document.createElement('button'); b.id = 'seal'; b.setAttribute('aria-label', 'Menu, and back to the whole county'); document.body.append(b);
   // the opening view's angle (PR 11: camera (9680, 53300, 78500) looking at (3000, -2500, 2000), about 36° down)
   const TILT = Math.acos(55800 / Math.hypot(6680, 55800, 76500));
   let anim = 0, pts = null;
@@ -684,15 +698,19 @@ import('./hist_ground.js?v=9'); // History tab: historic creeks and marshes pain
       for (const p of P) { v.copy(p).project(cam); if (v.z < 1) { X = Math.max(X, Math.abs(v.x) * innerWidth / 2); Y = Math.max(Y, Math.abs(v.y) * innerHeight / 2); } }
       if (X > 0 || Y > 0) d *= Math.max(X / (.46 * innerWidth), Y / (.40 * innerHeight)); }
     return { t, r: Math.max(c.controls.minDistance || 0, Math.min(c.controls.maxDistance || Infinity, d)), p: pol }; };
-  b.onclick = e => { e.stopPropagation();
+  b.onclick = e => { e.stopPropagation(); fly(true); };
+  // turn: back to the landing direction and the slow spin. Without it (a tab was picked) the map only steps back when it was zoomed in, and never turns
+  window.ccWhole = () => fly(false);
+  const fly = turn => {
     const x = document.getElementById('x'); const card = document.getElementById('card'); if (x && card && card.classList.contains('show')) x.click();
     const c = cc(); if (!c) return; const { camera: cam, controls: ct } = c;
     const t0 = ct.target.clone(), o0 = cam.position.clone().sub(t0), r0 = o0.length(), p0 = Math.acos(Math.max(-1, Math.min(1, o0.y / r0))), az = Math.atan2(o0.x, o0.z), s0 = performance.now(), D = 1600;
-    const H = window.ccHome, home = H ? { t: H.t.clone(), r: H.r, p: H.p, az: H.az } : fitView(c, az), da = home.az === undefined ? 0 : Math.atan2(Math.sin(home.az - az), Math.cos(home.az - az)); // turns back to the landing direction the short way round ct.autoRotate = false; // the intro's landing view; fitted only if there is none cancelAnimationFrame(anim);
+    const H = window.ccHome, home = H ? { t: H.t.clone(), r: H.r, p: H.p, az: H.az } : fitView(c, az), da = !turn || home.az === undefined ? 0 : Math.atan2(Math.sin(home.az - az), Math.cos(home.az - az)); // turns back to the landing direction the short way round; the intro's landing view, fitted only if there is none
+    cancelAnimationFrame(anim); anim = 0; ct.autoRotate = false; if (!turn && r0 > home.r * .7) return;
     const step = () => { const k = Math.min(1, (performance.now() - s0) / D), q = k < .5 ? 2 * k * k : 1 - Math.pow(-2 * k + 2, 2) / 2;
       const r = r0 + (home.r - r0) * q, p = p0 + (home.p - p0) * q; ct.target.lerpVectors(t0, home.t, q);
       const a = az + da * q; cam.position.set(ct.target.x + r * Math.sin(p) * Math.sin(a), ct.target.y + r * Math.cos(p), ct.target.z + r * Math.sin(p) * Math.cos(a)); cam.lookAt(ct.target); ct.update();
-      if (k < 1) anim = requestAnimationFrame(step); else { anim = 0; if (window.ccTier !== 'light') { ct.autoRotate = true; ct.autoRotateSpeed = .45; } b.classList.remove('moved'); } };
+      if (k < 1) anim = requestAnimationFrame(step); else { anim = 0; if (turn && window.ccTier !== 'light') { ct.autoRotate = true; ct.autoRotateSpeed = .45; } b.classList.remove('moved'); } };
     anim = requestAnimationFrame(step); };
 })();
 
@@ -710,79 +728,44 @@ import('./hist_ground.js?v=9'); // History tab: historic creeks and marshes pain
     const go = () => { if (mode !== want) { const b = document.querySelector('#mode button[data-m=' + want + ']'); if (b) b.click(); } select(d); fly(d); };
     const wait = () => (cc && !document.body.classList.contains('intro')) ? setTimeout(go, 400) : setTimeout(wait, 250); wait(); };
   open(); addEventListener('hashchange', open); })();
-// search: find a town or a story; picking a town flies there and shows only its stories (plus countywide ones) until cleared
+// the menu: the tabs slide out of the seal, and most of them have a drop-down (News: topics, History: eras, the others: whatever their menu() lists).
+// With a mouse it opens on pointing and folds away again; on a touch screen a tap on the seal opens it and a tap on a tab opens its drop-down.
 (() => {
-
-  const box = document.createElement('div'); box.id = 'srch';
-  box.innerHTML = '<button id="srb" aria-label="Search" aria-expanded="false"></button><div id="srp"><input id="sri" type="text" enterkeyhint="search" placeholder="Town or story" autocomplete="off" spellcheck="false"><div id="srl" role="listbox"></div></div>';
-  document.body.append(box);
-  const srb = $('#srb'), inp = $('#sri'), lst = $('#srl'), esc = t => String(t).replace(/[&<>"]/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[m]);
-  const ICON = '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="6.8" cy="6.8" r="4.8"/><path d="M10.4 10.4 14 14" stroke-linecap="round"/></svg>';
-  let PLACES = [], city = null, hi = 0, rows = [];
-  window.cc.loadJSON('bounds/places.json').then(j => { PLACES = j.places.map(p => { const v = [...p.v].reverse().find(v => v.r); return v && !p.end ? { n: p.n, k: p.k, r: v.r.flat() } : null; }).filter(Boolean).sort((a, b) => a.n.localeCompare(b.n)); if (box.classList.contains('open')) draw(); }).catch(() => { });
-  // even-odd point in polygon over all of a place's rings (holes and separate pieces)
-  const inside = (P, x, z) => { let c = false; for (const f of P.r) for (let i = 0, j = f.length - 2; i < f.length; j = i, i += 2) { const xi = f[i], zi = f[i + 1], xj = f[j], zj = f[j + 1]; if ((zi > z) !== (zj > z) && x < (xj - xi) * (z - zi) / (zj - zi) + xi) c = !c; } return c; };
-  const PRIM = ['site', 'fire', 'road', 'area', 'venue', 'water'];
-  const touches = (P, d) => { if (!d.xz || d.where === 'county' || (d.shapes || []).some(s => s.kind === 'county')) return true; if (inside(P, d.xz[0], d.xz[1])) return true; // countywide stories stay in every town
-    for (const s of d.shapes || []) if (PRIM.includes(s.kind)) for (const ring of s.rings || []) for (let i = 0; i < ring.length; i += Math.max(1, Math.floor(ring.length / 40))) if (inside(P, ring[i][0], ring[i][1])) return true;
-    return false; };
-  const label = () => { srb.innerHTML = ICON + (city ? '<span>' + esc(city.n) + '</span><b role="button" aria-label="Show the whole county" title="Whole county">×</b>' : ''); srb.classList.toggle('on', !!city); srb.title = city ? 'Search' : 'Find a town or story'; requestAnimationFrame(() => place()); };
-  const refilter = () => { inCity = city ? (d => touches(city, d)) : (d => true); const P = city;
-    NOW = NOWALL.filter(d => (!cat || catsOf(d).includes(cat)) && (!P || inCity(d))); HISTF = HIST.filter(d => (!hcat || hgOf(d) === hcat) && (!P || inCity(d)));
-    if (!extTab) list = mode === 'hist' ? HISTF : NOW; clearSel(); drawTrack(); lastKey = ''; updatePins(true); if (window.ccKeyPaint) window.ccKeyPaint(); label(); };
-  const flyTo = PL => { if (!cc) return; const f = PL.r, rings = [], pts = []; for (const ring of f) { const q = []; for (let i = 0; i < ring.length; i += 2) q.push([ring[i], ring[i + 1]]); rings.push(q); pts.push(...q); }
-    const xs = pts.map(p => p[0]), zs = pts.map(p => p[1]); cc.controls.autoRotate = false; const s = $('#seal'); if (s) s.classList.add('moved');
-    // town view: about 50 degrees down, facing Mount Diablo (north-up near the summit), close enough that the town fills the space above the bar
-    const { camera, controls, THREE } = cc, F = new THREE.Vector3((Math.min(...xs) + Math.max(...xs)) / 2, 0, (Math.min(...zs) + Math.max(...zs)) / 2); F.y = ground(F.x, F.z);
-    const u = new THREE.Vector3(DIABLO[0] - F.x, 0, DIABLO[2] - F.z); if (u.length() < 4000) u.set(0, 0, -1); u.normalize();
-    const probe = camera.clone(); probe.far = 1e7; probe.updateProjectionMatrix(); const Q = new THREE.Vector3(), step = Math.max(1, Math.floor(pts.length / 300)), samp = pts.filter((_, i) => i % step === 0);
-    const yb = -1 + 2 * ((innerWidth < 700 ? 60 : 100) / innerHeight), yt = 1 - 2 * ((innerWidth < 700 ? 44 : 60) / innerHeight), t = ((controls.maxPolarAngle ?? 9) < .3 ? 89.5 : 50) * Math.PI / 180, minUp = (controls.minDistance || 1800) + 100;
-    let P = null, T = F.clone();
-    for (let L = 2500; L < 4e5; L *= 1.06) { const C = F.clone().addScaledVector(u, -L * Math.cos(t)); C.y += L * Math.sin(t); if (C.y < ground(C.x, C.z) + minUp) continue;
-      probe.position.copy(C); probe.lookAt(F); probe.updateMatrixWorld(); let lx = 9, hx = -9, ly = 9, hy = -9, ok = true;
-      for (const [x, z] of samp) { Q.set(x, ground(x, z), z).project(probe); if (Q.z > 1) { ok = false; break; } lx = Math.min(lx, Q.x); hx = Math.max(hx, Q.x); ly = Math.min(ly, Q.y); hy = Math.max(hy, Q.y); }
-      if (!ok || hx - lx > 1.8 || hy - ly > (yt - yb) * .94) continue;
-      const up = new THREE.Vector3().setFromMatrixColumn(probe.matrixWorld, 1), right = new THREE.Vector3().setFromMatrixColumn(probe.matrixWorld, 0), hpp = L * Math.tan(camera.fov * Math.PI / 360);
-      const mv = up.multiplyScalar(((ly + hy) / 2 - (yb + yt) / 2) * hpp).add(right.multiplyScalar((lx + hx) / 2 * hpp * camera.aspect)); P = C.add(mv); T = F.clone().add(mv); break; }
-    if (!P) return; const p0 = camera.position.clone(), t0 = controls.target.clone(), T0 = performance.now(); window.ccAhead?.(P, T);
-    anim = () => { let k = Math.min(1, (performance.now() - T0) / 1600); k = k < .5 ? 2 * k * k : 1 - (-2 * k + 2) ** 2 / 2; camera.position.lerpVectors(p0, P, k); controls.target.lerpVectors(t0, T, k); controls.update(); if (k >= 1) anim = null; }; };
-  const pickPlace = P => { city = P; refilter(); flyTo(P); shut(); };
-  const clearPlace = () => { city = null; refilter(); const s = $('#seal'); if (s) s.click(); };
-  const pickStory = d => { shut(); const want = d.kind === 'issue' ? 'now' : 'hist';
-    if (!inCity(d)) { city = null; refilter(); } // a story outside the chosen town: show the whole county again
-    if (mode !== want || extTab) { const b = document.querySelector('#mode button[data-m=' + want + ']'); if (b) b.click(); } select(d); fly(d); };
-  const norm = t => String(t).toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
-  function draw() { const q = norm(inp.value.trim()), out = []; rows = [];
-    const add = (h, items) => { if (!items.length) return; out.push('<div class="h">' + h + '</div>'); for (const [html, fn] of items) { out.push('<button role="option" data-i="' + rows.length + '">' + html + '</button>'); rows.push(fn); } };
-    const pl = PLACES.filter(p => !q || norm(p.n).split(/\s+/).some(w => w.startsWith(q)) || norm(p.n).startsWith(q));
-    add('Places', (city && !q ? [['<span>Whole county</span>', clearPlace]] : []).concat(pl.map(p => ['<span>' + esc(p.n) + '</span>' + (p === city ? '<em>✓</em>' : ''), () => pickPlace(p)])));
-    if (q.length > 1) { const words = q.split(/\s+/), hit = d => { const t = norm(d.title + ' ' + (d.text || '')); return words.every(w => t.includes(w)); };
-      const inT = d => words.every(w => norm(d.title).includes(w)) ? 0 : 1, ord = (a, b) => inT(a) - inT(b) || b.y - a.y; // title matches first, newest first
-      const st = NOWALL.filter(hit).sort(ord).concat(HIST.filter(hit).sort(ord)).sort((a, b) => inT(a) - inT(b)).slice(0, 12);
-      add('Stories', st.map(d => ['<span>' + esc(d.title) + '</span><em>' + (d.kind === 'issue' ? esc(d.date.slice(0, 4)) : esc(String(fmtDate(d)).slice(0, 14))) + '</em>', () => pickStory(d)])); }
-    lst.innerHTML = out.join('') || '<div class="h">No match</div>'; hi = Math.min(hi, Math.max(0, rows.length - 1)); mark(); }
-  const mark = () => lst.querySelectorAll('button').forEach((b, i) => { b.classList.toggle('on', i === hi); if (i === hi) b.scrollIntoView({ block: 'nearest' }); });
-  const shut = () => { box.classList.remove('open'); srb.setAttribute('aria-expanded', 'false'); inp.blur(); };
-  srb.onclick = e => { e.stopPropagation(); if (e.target.closest('b')) { shut(); clearPlace(); return; }
-    const o = box.classList.toggle('open'); srb.setAttribute('aria-expanded', o); if (o) { inp.value = ''; hi = 0; draw(); inp.focus(); } else inp.blur(); };
-  inp.oninput = () => { hi = 0; draw(); };
-  inp.onkeydown = e => { if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); hi = Math.max(0, Math.min(rows.length - 1, hi + (e.key === 'ArrowDown' ? 1 : -1))); mark(); }
-    else if (e.key === 'Enter') { e.preventDefault(); if (rows[hi]) rows[hi](); } else if (e.key === 'Escape') shut(); e.stopPropagation(); };
-  lst.onclick = e => { const b = e.target.closest('button'); if (!b) return; e.stopPropagation(); rows[+b.dataset.i](); };
-  addEventListener('pointerdown', e => { if (!e.target.closest('#srch')) shut(); }, true);
-  addEventListener('keydown', e => { if (e.key === '/' && !/INPUT|TEXTAREA/.test(document.activeElement.tagName)) { e.preventDefault(); if (!box.classList.contains('open')) srb.click(); } });
-  const m = $('#mode');
-  function place() {
-    const r = m.getBoundingClientRect();
-    const left = Math.round(r.right + (innerWidth <= 700 ? 6 : 8));
-    box.style.left = left + 'px';
-    box.style.top = Math.round(r.top + (r.height - srb.offsetHeight) / 2) + 'px';
-    srb.style.maxWidth = Math.min(220, innerWidth - left - 8) + 'px';
-    const panelWidth = Math.min(280, innerWidth - 16);
-    $('#srp').style.left = Math.min(0, innerWidth - 8 - left - panelWidth) + 'px';
-  }
-  new ResizeObserver(place).observe(m);
-  // a tab switch that resets the view keeps the chosen town in view instead
-  let tabbing = false; m.addEventListener('click', () => { tabbing = true; setTimeout(() => tabbing = false, 0); }, true);
-  addEventListener('click', e => { if (tabbing && city && e.target.id === 'seal') { e.stopPropagation(); flyTo(city); } }, true); addEventListener('resize', place); setTimeout(place, 500); label(); place();
+  const seal = $('#seal'), row = $('#mode'), drop = document.createElement('div'); drop.id = 'navm'; drop.setAttribute('role', 'menu'); document.body.append(drop);
+  const esc = t => String(t).replace(/[&<>"]/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[m]);
+  const keyOf = b => b.dataset.tab || b.dataset.m, btnOf = k => row.querySelector(`[data-tab="${k}"], [data-m="${k}"]`);
+  const eraRows = () => ERAS.map(([e, y], i) => [String(i), e.split(/\s*[(:]\s*/)[0], null, y > 1700 ? Math.round(y) : '', mode === 'hist' && !extTab && ERAS.filter(q => q[1] <= (window.ccHistYear ?? 1700)).length - 1 === i]);
+  const MENU = { now: () => topicRows().map(r => [...r, mode === 'now' && !extTab && r[0] === cat]), hist: eraRows }, rowsOf = k => MENU[k] || tabs.get(k)?.menu;
+  let at = null, timer = 0, touch = false; // at: the tab whose drop-down is open
+  const isOpen = () => document.body.classList.contains('ccnav');
+  const mark = () => { for (const b of row.children) b.classList.toggle('at', keyOf(b) === at); }; // the tab whose drop-down hangs below it
+  const shutDrop = () => { at = null; mark(); drop.classList.remove('open'); };
+  const shut = () => { clearTimeout(timer); shutDrop(); document.body.classList.remove('ccnav'); };
+  const open = () => { clearTimeout(timer); document.body.classList.add('ccnav'); };
+  const place = b => { const r = b.getBoundingClientRect(), R = row.getBoundingClientRect(); drop.style.minWidth = Math.round(r.width) + 'px'; drop.style.top = Math.round(R.bottom - 1) + 'px'; drop.style.left = Math.round(Math.max(6, Math.min(R.right - 17 - drop.offsetWidth, r.left))) + 'px'; };
+  async function openDrop(k) {
+    if (at === k) return; const f = rowsOf(k); if (!f) return shutDrop(); at = k; mark(); const rows = await f(); if (at !== k) return;
+    drop.innerHTML = rows.map(([id, l, c, n, on]) => `<button role="menuitemradio" aria-checked="${!!on}" data-id="${esc(id)}">${c ? `<i style="background:${esc(c)}"></i>` : ''}${esc(l)}<em>${n ?? ''}</em></button>`).join('');
+    const b = btnOf(k); b.scrollIntoView({ block: 'nearest', inline: 'nearest' }); drop.classList.add('open'); drop.scrollTop = 0; place(b); }
+  // go to a tab and show one row of its drop-down ('' = everything)
+  function go(k, id) { const b = btnOf(k), t = tabs.get(k); if (window.cc?.controls) window.cc.controls.autoRotate = false; // picking a section holds the map where it is
+    if (t) { if (t.choose) t.choose(id); if (extTab !== t) b.click(); return; }
+    if (extTab || mode !== k) b.click(); // a real click event: the back-in-time spin (weather.js) and the History ground listen for it
+    if (k === 'now') setTopic(id); else if (id !== '') { clearSel(); const y = ERAS[id][1]; setNow(y > -9700 && y < 1700 ? 1700 : y); } } // Native homelands opens at 1700, like the tab itself
+  drop.onclick = e => { const b = e.target.closest('button'); if (!b) return; const k = at; shut(); go(k, b.dataset.id); };
+  // a visitor's press is caught before any other listener, since it may only open a drop-down; go() then clicks the tab itself, and that click goes through
+  addEventListener('click', e => { const b = e.isTrusted && e.target.closest?.('#mode button'); if (!b) return; const k = keyOf(b); e.stopImmediatePropagation();
+    if (rowsOf(k) && (touch || tabs.get(k)?.needs)) { if (touch && at === k) shutDrop(); else openDrop(k); return; }
+    if (touch) shut(); else shutDrop(); go(k, ''); }, true);
+  addEventListener('pointerdown', e => { touch = e.pointerType !== 'mouse'; if (isOpen() && !e.target.closest('#seal, #mode, #navm')) shut(); }, true);
+  seal.addEventListener('click', e => { if (!touch || !e.isTrusted) return; const was = isOpen(); was ? shut() : open(); if (!was || !seal.classList.contains('moved')) e.stopImmediatePropagation(); }, true);
+  const later = () => { clearTimeout(timer); timer = setTimeout(() => { if (!row.contains(document.activeElement) || !document.activeElement.matches(':focus-visible')) shut(); }, 450); };
+  for (const el of [seal, row, drop]) { el.addEventListener('pointerenter', e => { if (e.pointerType === 'mouse' && !e.buttons) open(); }); el.addEventListener('pointerleave', e => { if (e.pointerType === 'mouse') later(); }); }
+  row.addEventListener('pointerover', e => { const b = e.pointerType === 'mouse' && e.target.closest('button'); if (b) openDrop(keyOf(b)); });
+  // keyboard: the seal takes the focus and opens the row; down goes into the drop-down
+  seal.addEventListener('focus', () => { if (seal.matches(':focus-visible')) open(); }); row.addEventListener('focusin', e => { if (e.target.matches(':focus-visible')) { open(); openDrop(keyOf(e.target)); } });
+  addEventListener('keydown', e => { if (!isOpen()) return; const B = [...drop.children], i = B.indexOf(document.activeElement);
+    if (e.key === 'Escape') { shut(); seal.focus(); } else if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && drop.classList.contains('open')) B[(i + (e.key === 'ArrowDown' ? 1 : i < 0 ? 0 : -1) + B.length) % B.length].focus(); else return;
+    e.preventDefault(); e.stopPropagation(); }, true);
+  addEventListener('resize', shut);
 })();

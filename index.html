@@ -222,8 +222,8 @@ function loadJSON(path) {
   return sharedData.get(path);
 }
 const historyCatalog = () => loadJSON('hist/catalog.json');
-const NEWS_MODULE = 'news.js?v=12';
-const WARM = ['news.json', 'categories.json', 'bridge3d.json', 'bridges3d.json', 'news.js', 'calendar.js', 'bounds.js', 'hist_ground.js', 'hist_water.js', 'hist_franks.js', 'seams.js', 'terrain.js', 'region_tin.json.gz', 'calendar.json', 'culture.json', 'culture.js', 'bounds/towns.json', 'bounds/places.json', 'weather.js', 'guestbook.js', 'fb.js', 'gb_towns.json',
+const NEWS_MODULE = 'news.js?v=13';
+const WARM = ['news.json', 'categories.json', 'bridge3d.json', 'bridges3d.json', 'news.js', 'calendar.js', 'bounds.js', 'hist_ground.js', 'hist_water.js', 'hist_franks.js', 'seams.js', 'terrain.js', 'region_tin.json.gz', 'calendar.json', 'culture.json', 'culture.js', 'bounds/towns.json', 'bounds/places.json', 'weather.js', 'guestbook.js', 'systems.js', 'fb.js', 'gb_towns.json',
   ...Object.keys(SIZES).filter(k => /^hist\/a_[0-4]_\d+_\d+_0\.webp$/.test(k)), ...Object.keys(SIZES).filter(k => /^tpk_naip\/(h_3_\d+_\d+_[45]\.webp|f_[45]_\d+_\d+\.avif)$/.test(k))]; /* and today's photo map at the two next sharper levels and the opening History ground down to level 4 */ // History's map atlases for the opening view are fetched by hist_ground.js (ccHistReady) behind the coin
 // the plan: everything the loading screen fetches, listed at the start so the bar's total is known from the first byte
 for (const k of [P + 'meta.json', P + 'ringz.json', PHONE ? P + 'mask.png' : 'mask.png', 'zone.png', 'strat.png', 'walls.js', 'beds.json', P + 's120.png', PHONE ? P + 'water.png' : 'water.png', P + 'wc120.png']) want(k, 'files');
@@ -245,7 +245,7 @@ const warm = (async () => { await mapIn; const q = WARM.slice(); await Promise.a
       // Module preload and import share the browser's module map.
       const link = document.createElement('link');
       link.rel = 'modulepreload';
-      link.href = u === 'hist_ground.js' ? 'hist_ground.js?v=9' : u === 'hist_water.js' ? 'hist_water.js?v=3' : u === 'news.js' ? NEWS_MODULE : u === 'calendar.js' ? 'calendar.js?v=4' : u === 'bounds.js' ? 'bounds.js?v=4' : u === 'fb.js' ? 'fb.js?v=1' : u;
+      link.href = u === 'hist_ground.js' ? 'hist_ground.js?v=10' : u === 'hist_water.js' ? 'hist_water.js?v=3' : u === 'news.js' ? NEWS_MODULE : u === 'calendar.js' ? 'calendar.js?v=5' : u === 'bounds.js' ? 'bounds.js?v=4' : u === 'fb.js' ? 'fb.js?v=1' : u;
       link.onload = link.onerror = () => fin(want(u));
       document.head.append(link);
     } else if (u.endsWith('.json')) {
@@ -412,7 +412,7 @@ controls.update();
 
 const size = () => { const w = innerWidth, h = innerHeight; renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix(); };
 addEventListener('resize', size); size();
-window.cc = { loadJSON, historyCatalog, curveK: CC_K, curveKS: CC_KS, camera, controls, renderer, THREE, scene, model, wx, lights: { hemi, sun, fill }, wallU: wallM.uniforms, maskT, meta, kick: n => { try { dirty = Math.max(dirty, n || 2); } catch (e) { } } }; // used by the flyover renderer, the news timeline (news.js) and History (hist_ground.js)
+window.cc = { loadJSON, historyCatalog, curveK: CC_K, curveKS: CC_KS, camera, controls, renderer, THREE, scene, model, wx, lights: { hemi, sun, fill, day: [hemi.intensity, sun.intensity, fill.intensity] }, wallU: wallM.uniforms, maskT, meta, kick: n => { try { dirty = Math.max(dirty, n || 2); } catch (e) { } } }; // used by the flyover renderer, the news timeline (news.js) and History (hist_ground.js)
 // the aerial tile set is the top surface: its whole-county levels decode before the first frame, then the tiles that view
 // needs (a few seconds at most); sharper tiles keep streaming in by view and zoom afterwards
 // zoom = the tile set drawn as the top surface: today's photo map (zBase) unless another tab overrides it (History, zOver)
@@ -439,7 +439,7 @@ let covered = !!document.getElementById('load'), lastCov = 0;
 let underWas = false; const underView = () => { const u = camera.position.y < 0; if (u !== underWas) { underWas = u; document.body.classList.toggle('under', u); } };
 camera.near = 100; camera.updateProjectionMatrix(); renderer.setAnimationLoop(t => { if (covered && t - lastCov < 1000) return; lastCov = t; controls.update(); if (zoom) zoom.update(); renderer.render(scene, camera); });
 // the News, History and Calendar tabs come right after the first frame, before the zoom photo sets are set up
-requestAnimationFrame(() => setTimeout(() => import('./' + NEWS_MODULE).then(() => import('./calendar.js?v=4')).then(() => import('./culture.js')).then(() => import('./weather.js')).then(() => import('./guestbook.js')).catch(e => console.error(e)), 50));
+requestAnimationFrame(() => setTimeout(() => import('./' + NEWS_MODULE).then(() => import('./calendar.js?v=5')).then(() => import('./culture.js')).then(() => import('./weather.js')).then(() => import('./guestbook.js')).then(() => import('./systems.js')).catch(e => console.error(e)), 50));
 // after the model shows: the news and calendar tabs, then the full photo, terrain shading and relief pictures
 const freeIm = t => { t.onUpdate = () => { t.image && t.image.close && t.image.close(); }; return t; }; // once on the graphics chip the picture itself is let go
 const swapIm = (t, im) => { t.dispose(); t.image = im; freeIm(t); t.needsUpdate = true; dirty = Math.max(dirty, 3); };

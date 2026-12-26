@@ -2,8 +2,13 @@
  "categories": [
   [
    "housing",
-   "Housing and homelessness",
+   "Housing",
    "#c8443a"
+  ],
+  [
+   "homeless",
+   "Homelessness",
+   "#b6ff2e"
   ],
   [
    "safety",
@@ -81,6 +86,16 @@
    "#9aa3ad"
   ]
  ],
+ "pairs": [
+  [
+   "homes",
+   "Housing and homelessness",
+   [
+    "housing",
+    "homeless"
+   ]
+  ]
+ ],
  "tags": {
   "mrc-settlement-2026": [
    "industry",
@@ -105,7 +120,8 @@
   "county-budget-2026": [
    "government",
    "cost",
-   "health"
+   "health",
+   "homeless"
   ],
   "cnws-2026": [
    "housing",
@@ -116,10 +132,11 @@
   ],
   "measure-b-2026": [
    "cost",
-   "health"
+   "health",
+   "homeless"
   ],
   "homeless-count-2026": [
-   "housing"
+   "homeless"
   ],
   "bart-budget-2026": [
    "transit"
@@ -182,8 +199,11 @@
   "Land use and sprawl": [
    "growth"
   ],
-  "Housing and homelessness": [
+  "Housing": [
    "housing"
+  ],
+  "Homelessness": [
+   "homeless"
   ],
   "Transit": [
    "transit"

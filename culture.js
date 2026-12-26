@@ -86,7 +86,7 @@ function show() {
 function select(e, fly = true) { sel = e; if (e.dates && !onDay(e, selDay)) { const di = dateIdx(e), n = di.find(i => i >= 0) ?? di[0]; if (n != null) selDay = Math.max(D0, Math.min(D1 - 1, n)); } show(); lastKey = ''; drawTrack(); if (fly) flyItem(e); }
 
 // ---- the bar: a dial of days, the past year to about eight months out
-let slotEl = null, keyEl = null;
+let slotEl = null, keyEl = null, paintKey = null;
 const fx = i => (i - D0 + .5) / DAYS;
 function drawTrack() {
   if (!slotEl) return; let h = '<div class="rail"></div>';
@@ -117,6 +117,7 @@ function mountTrack(slot) {
   slotEl.addEventListener('pointerup', () => { drag = false; });
   drawTrack();
 }
+function setKind(k) { kind = k; if (sel && kind && sel.kind !== kind) { sel = null; show(); } if (keyEl) { keyEl.classList.remove('open'); paintKey(); } lastKey = ''; drawTrack(); }
 // kind key: All or one kind
 function mountKey() {
   keyEl = document.createElement('div'); keyEl.id = 'culkey';
@@ -124,9 +125,8 @@ function mountKey() {
     keyEl.innerHTML = `<button aria-haspopup="menu">${cur ? `<i class="sw" style="background:${cur[2]}"></i>${esc(cur[1])}` : '<i class="sw all"></i>Key'}</button><div id="culkm" role="menu">` +
       [['', 'All culture', null]].concat(KINDS).map(([k, l, c]) => `<button data-k="${k}" class="${k === kind ? 'on' : ''}"><i class="sw${c ? '' : ' all'}"${c ? ` style="background:${c}"` : ''}></i>${esc(l)}<em>${n(k)}</em></button>`).join('') + '</div>';
     keyEl.firstChild.onclick = e => { e.stopPropagation(); keyEl.classList.toggle('open'); };
-    keyEl.querySelector('#culkm').onclick = e => { const b = e.target.closest('button'); if (!b) return; e.stopPropagation(); kind = b.dataset.k; if (sel && kind && sel.kind !== kind) { sel = null; show(); }
-      keyEl.classList.remove('open'); paint(); lastKey = ''; drawTrack(); }; };
-  paint(); if (innerWidth <= 700) document.body.append(keyEl);
+    keyEl.querySelector('#culkm').onclick = e => { const b = e.target.closest('button'); if (!b) return; e.stopPropagation(); setKind(b.dataset.k); }; };
+  paintKey = paint; paint(); if (innerWidth <= 700) document.body.append(keyEl);
 }
 addEventListener('pointerdown', e => { if (keyEl && !e.target.closest('#culkey')) keyEl.classList.remove('open'); }, true);
 
@@ -201,7 +201,8 @@ addEventListener('pointerup', e => { if (!down || !active) return; const [x, y, 
 (function loop() { requestAnimationFrame(loop); if (!cc) { cc = window.cc || null; return; } if (!active) return;
   if (anim) anim(); cc.camera.updateMatrixWorld(); draw(); })();
 
-const tab = { id: 'culture', label: 'Culture',
+const tab = { id: 'culture', label: 'Culture', choose: setKind,
+  menu: async () => { await load(); return [['', 'All culture', null, IT.length, active && !kind], ...KINDS.map(([k, l, c]) => [k, l, c, IT.filter(e => e.kind === k).length, active && k === kind]).filter(r => r[3])]; },
   async enter(slot) { active = true; cv.style.display = ''; lastKey = ''; await load(); if (!active) return; mountTrack(slot); show(); },
   leave() { active = false; cv.style.display = 'none'; cv.width = cv.height = 1; /* a full-screen canvas holds tens of MB */ card.classList.remove('show'); if (keyEl) keyEl.remove(); keyEl = null; slotEl = null; anim = null; } };
 if (window.ccTabs) window.ccTabs.add(tab); else addEventListener('cctabs-ready', () => window.ccTabs.add(tab), { once: true });

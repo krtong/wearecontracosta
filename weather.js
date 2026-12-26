@@ -831,17 +831,6 @@ function unfade() { if (fading) { fading.stop(); sunAltOv = null; } cloudU.op.va
 function restore() { lights.hemi.intensity = keep.hemiI; lights.hemi.color.copy(keep.hemiC); lights.hemi.groundColor.copy(keep.hemiG); lights.sun.intensity = keep.sunI;
   lights.sun.color.copy(keep.sunC); lights.sun.position.copy(keep.sunP); lights.fill.intensity = keep.fillI; wallU.wxK.value = 1; wallU.wxC.value.set(1, 1, 1); }
 
-// on opening, the camera swings round (same distance and tilt) to look toward the sun, or the moon at night, so its ball stands
-// in the sky beyond the county
-let anim = null;
-function faceLight() { if (LIGHT || !sk) return; const L = sk.sAlt > -.3 ? sv : sk.mAlt > -.3 ? mv : null; if (!L) return;
-  const t = controls.target, o = camera.position.clone().sub(t), r = o.length(), ph = Math.acos(Math.max(-1, Math.min(1, o.y / r))), a0 = Math.atan2(o.x, o.z);
-  let a1 = Math.atan2(-L.x, -L.z), da = a1 - a0; da = Math.atan2(Math.sin(da), Math.cos(da)); if (Math.abs(da) < .05) return;
-  const t0 = performance.now(); controls.autoRotate = false;
-  anim = () => { let u = Math.min(1, (performance.now() - t0) / 1600); u = u < .5 ? 2 * u * u : 1 - (-2 * u + 2) ** 2 / 2; const a = a0 + da * u;
-    camera.position.set(t.x + r * Math.sin(ph) * Math.sin(a), t.y + r * Math.cos(ph), t.z + r * Math.sin(ph) * Math.cos(a)); camera.lookAt(t); cc.kick(2); if (u >= 1) anim = null; }; }
-addEventListener('pointerdown', () => { anim = null; }, true);
-(function spin() { requestAnimationFrame(spin); if (anim) anim(); })();
 // Labels on/off on the Weather tab: one button left of the bar's arrows turns the town names, their temperature
 // circles and the town lines off together, for a clean view of the sky and the land; remembered between visits, Weather only
 let wxLabels = (() => { try { return localStorage.getItem('cc-wxlabels') !== 'off'; } catch (e) { return true; } })(), labBtn = null;
@@ -849,7 +838,7 @@ let wxLabels = (() => { try { return localStorage.getItem('cc-wxlabels') !== 'of
 const showLabels = () => { window.ccLabels = active && !wxLabels ? false : !window.ccLayers || window.ccLayers.towns !== false; window.ccWxBare = active && !wxLabels;
   if (labBtn) { labBtn.classList.toggle('off', !wxLabels); labBtn.setAttribute('aria-pressed', wxLabels); labBtn.title = wxLabels ? 'Hide town names, temperatures and town lines' : 'Show town names, temperatures and town lines'; } cc.kick(3); cc.controls.dispatchEvent({ type: 'change' }); };
 const tab = { id: 'weather', label: 'Weather',
-  enter(slot) { wholeDay(); const was = shown && !fading; shown = true; unfade(); if (trails) trails.visible = false; active = true; rw = false; wx.on.value = 1; for (const o of [sky, clouds, rain]) o.visible = true; T = Date.now(); mountTrack(slot); apply(); faceLight(); if (fromGl) fromGl = false; else if (!was) fadeIn(); /* from the News opening light it is already lit */
+  enter(slot) { wholeDay(); const was = shown && !fading; shown = true; unfade(); if (trails) trails.visible = false; active = true; rw = false; wx.on.value = 1; for (const o of [sky, clouds, rain]) o.visible = true; T = Date.now(); mountTrack(slot); apply(); if (fromGl) fromGl = false; else if (!was) fadeIn(); /* from the News opening light it is already lit */
     const left = document.getElementById('stl'); labBtn = document.createElement('button'); labBtn.id = 'wxlab'; labBtn.textContent = 'Labels';
     labBtn.onclick = e => { e.stopPropagation(); wxLabels = !wxLabels; try { localStorage.setItem('cc-wxlabels', wxLabels ? 'on' : 'off'); } catch (er) { } showLabels(); };
     if (left) left.before(labBtn); else slot.before(labBtn); showLabels(); },

@@ -78,13 +78,16 @@ async function build() {
     if (!any) return null; mg.lineJoin = mg.lineCap = 'round'; mg.lineWidth = 1.5; mg.strokeStyle = '#fff'; mg.stroke(); return mg.getImageData(0, 0, 256, 256).data; };
   // Use grant order for colors until the first map sheet supplies the names.
   const HUE = [28, 95, 200, 330, 55, 160, 255, 10, 125, 290, 75, 185, 345, 40, 220, 140];
+  const WASH = 900; // meters the color reaches in from a rancho's border
   const ranchosAt = y0 => { const R = window.ccRanchoAreas; if (!R || y0 >= FIRSTMAP || !(window.ccLayers ? window.ccLayers.ranchos !== false : true)) return [];
     return R.map((r, i) => ({ ...r, i })).filter(r => y0 >= r.granted); };
   const ranchoTint = (z, x, y, y0) => { const R = ranchosAt(y0); if (!R.length) return null; const f = frame(z, x, y); let any = false;
     mg.setTransform(1, 0, 0, 1, 0, 0); mg.clearRect(0, 0, 256, 256);
-    for (const r of R) { if (!r.rings.some(g => near(g, f, 0))) continue; any = true; mg.beginPath();
+    for (const r of R) { if (!r.rings.some(g => near(g, f, 0))) continue; any = true; mg.save(); mg.beginPath();
       for (const g of r.rings) g.forEach(([a, b], i) => { const px = (a - f.e0) * f.k, py = (b - f.n0) * f.k; i ? mg.lineTo(px, py) : mg.moveTo(px, py); });
-      mg.closePath(); mg.fillStyle = `hsl(${HUE[r.i % HUE.length]} 55% 58%)`; mg.fill('evenodd'); }
+      mg.closePath(); mg.strokeStyle = mg.fillStyle = `hsl(${HUE[r.i % HUE.length]} 62% 60%)`; mg.lineJoin = 'round';
+      // color washed in from the border and fading out inside, as the 1894 county map colors its ranchos
+      mg.clip('evenodd'); mg.globalAlpha = .1; mg.fill('evenodd'); mg.globalAlpha = .13; for (let w = 1; w <= 9; w++) { mg.lineWidth = 2 * WASH * w / 9 * f.k; mg.stroke(); } mg.restore(); }
     return any ? mg.getImageData(0, 0, 256, 256).data : null; };
   const eraAt = y0 => { let e = null; for (const l of BASE) if (l.y <= y0) e = l; return e; };
   // painted tiles are kept per era (computers: up to ~150 MB), so moving the dial back to an era already drawn only re-sends the
@@ -218,7 +221,7 @@ async function build() {
         if (U) { const a = U[k + 3] / 255; R = R * (1 - a) + U[k] * a; G = G * (1 - a) + U[k + 1] * a; B = B * (1 - a) + U[k + 2] * a; A = A * (1 - a) + 255 * a; }
         if (E) { let a = E[k + 3] / 255; if (sheet && P) a *= Math.min(1, Math.max(0, (P[k + 3] - 150) / 41));
           R = R * (1 - a) + E[k] * a; G = G * (1 - a) + E[k + 1] * a; B = B * (1 - a) + E[k + 2] * a; A = A * (1 - a) + 255 * a; }
-        if (rt && rt[k + 3]) { const t = rt[k + 3] / 255 * .30; R = R * (1 - t) + rt[k] * t; G = G * (1 - t) + rt[k + 1] * t; B = B * (1 - t) + rt[k + 2] * t; }
+        if (rt && rt[k + 3]) { const t = rt[k + 3] / 255 * .62; R = R * (1 - t) + rt[k] * t; G = G * (1 - t) + rt[k + 1] * t; B = B * (1 - t) + rt[k + 2] * t; }
         if (lm) { const m = lm[k + 3] / 255 * .9; R = R * (1 - m) + 245 * m; G = G * (1 - m) + 236 * m; B = B * (1 - m) + 214 * m; }
         out[q] = R; out[q + 1] = G; out[q + 2] = B; out[q + 3] = A; } }
     // Only the Franks Tract levees change between the period surveys.

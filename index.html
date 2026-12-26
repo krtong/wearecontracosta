@@ -81,7 +81,7 @@ document.documentElement.dataset.tier = window.ccTier;
 import * as THREE from './three.module.js';
 import { OrbitControls } from './OrbitControls.js';
 import { makeWall } from './walls.js';
-import { setupTiles } from './tiles.js?v=7';
+import { setupTiles } from './tiles.js?v=8';
 import { createStream } from './stream.js';
 import { historyURL } from './hist_water.js?v=3';
 {
@@ -222,8 +222,8 @@ function loadJSON(path) {
   return sharedData.get(path);
 }
 const historyCatalog = () => loadJSON('hist/catalog.json');
-const NEWS_MODULE = 'news.js?v=11';
-const WARM = ['news.json', 'categories.json', 'bridge3d.json', 'bridges3d.json', 'news.js', 'calendar.js', 'bounds.js', 'hist_ground.js', 'hist_water.js', 'hist_franks.js', 'terrain.js', 'region_tin.json.gz', 'calendar.json', 'culture.json', 'culture.js', 'bounds/towns.json', 'bounds/places.json', 'weather.js', 'guestbook.js', 'fb.js', 'gb_towns.json',
+const NEWS_MODULE = 'news.js?v=12';
+const WARM = ['news.json', 'categories.json', 'bridge3d.json', 'bridges3d.json', 'news.js', 'calendar.js', 'bounds.js', 'hist_ground.js', 'hist_water.js', 'hist_franks.js', 'seams.js', 'terrain.js', 'region_tin.json.gz', 'calendar.json', 'culture.json', 'culture.js', 'bounds/towns.json', 'bounds/places.json', 'weather.js', 'guestbook.js', 'fb.js', 'gb_towns.json',
   ...Object.keys(SIZES).filter(k => /^hist\/a_[0-4]_\d+_\d+_0\.webp$/.test(k)), ...Object.keys(SIZES).filter(k => /^tpk_naip\/(h_3_\d+_\d+_[45]\.webp|f_[45]_\d+_\d+\.avif)$/.test(k))]; /* and today's photo map at the two next sharper levels and the opening History ground down to level 4 */ // History's map atlases for the opening view are fetched by hist_ground.js (ccHistReady) behind the coin
 // the plan: everything the loading screen fetches, listed at the start so the bar's total is known from the first byte
 for (const k of [P + 'meta.json', P + 'ringz.json', PHONE ? P + 'mask.png' : 'mask.png', 'zone.png', 'strat.png', 'walls.js', 'beds.json', P + 's120.png', PHONE ? P + 'water.png' : 'water.png', P + 'wc120.png']) want(k, 'files');
@@ -245,7 +245,7 @@ const warm = (async () => { await mapIn; const q = WARM.slice(); await Promise.a
       // Module preload and import share the browser's module map.
       const link = document.createElement('link');
       link.rel = 'modulepreload';
-      link.href = u === 'hist_ground.js' ? 'hist_ground.js?v=8' : u === 'hist_water.js' ? 'hist_water.js?v=3' : u === 'news.js' ? NEWS_MODULE : u === 'calendar.js' ? 'calendar.js?v=4' : u === 'bounds.js' ? 'bounds.js?v=4' : u === 'fb.js' ? 'fb.js?v=1' : u;
+      link.href = u === 'hist_ground.js' ? 'hist_ground.js?v=9' : u === 'hist_water.js' ? 'hist_water.js?v=3' : u === 'news.js' ? NEWS_MODULE : u === 'calendar.js' ? 'calendar.js?v=4' : u === 'bounds.js' ? 'bounds.js?v=4' : u === 'fb.js' ? 'fb.js?v=1' : u;
       link.onload = link.onerror = () => fin(want(u));
       document.head.append(link);
     } else if (u.endsWith('.json')) {

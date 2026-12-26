@@ -1,4 +1,5 @@
 import { historyURL } from './hist_water.js?v=3';
+import { meldEdges } from './seams.js';
 import { franksStage, intersectsFranks, paintFranks, tractYears } from './hist_franks.js';
 // The catalog supplies dated county maps. Earlier years use the reconstructed
 // ground with land grants and language areas selected by the History dial.
@@ -51,7 +52,13 @@ async function build() {
     let a = z <= L5 || D5.has(`5/${x >> (z - L5)}/${y >> (z - L5)}`) ? await atlas(z, x, y, l.i) : null, sub = null;
     if (z > L5 && !a) { const s = z - L5, x5 = x >> s, y5 = y >> s, n = 256 >> s; sub = [(x - (x5 << s)) * n, (y - (y5 << s)) * n, n]; a = await atlas(L5, x5, y5, l.i); }
     if (!a) return null; g2.clearRect(0, 0, 256, 256); g2.imageSmoothingEnabled = true;
-    if (sub) g2.drawImage(a.im, a.sx + sub[0], a.sy + sub[1], sub[2], sub[2], 0, 0, 256, 256); else g2.drawImage(a.im, a.sx, a.sy, 256, 256, 0, 0, 256, 256);
+    if (sub) g2.drawImage(a.im, a.sx + sub[0], a.sy + sub[1], sub[2], sub[2], 0, 0, 256, 256); else {
+      // the tiles around it, so the edges meet: from the same sheet, and at the closest level from the next sheet too
+      const n = N(z), id = (i, j) => `${Math.floor(i / n)}_${Math.floor(j / n)}`, me = id(x, y), near = new Map(), over = z < 8 ? [] : [-1, 0, 1].flatMap(dy => [-1, 0, 1].map(dx => [x + dx, y + dy])).filter(([i, j]) => id(i, j) !== me);
+      await Promise.all(over.map(async ([i, j]) => { const k = id(i, j); if (near.has(k)) return; near.set(k, null); near.set(k, await atlas(z, i, j, l.i)); }));
+      if (over.length && !(a = await atlas(z, x, y, l.i))) return null; // asked for again: it may have been let go while the others loaded
+      near.set(me, a); g2.clearRect(0, 0, 256, 256); g2.drawImage(a.im, a.sx, a.sy, 256, 256, 0, 0, 256, 256);
+      if (z >= L5) meldEdges(g2, 256, (dx, dy) => { const i = x + dx, j = y + dy, t = i < 0 || j < 0 || i >= 2 ** z || j >= 2 ** z ? null : near.get(id(i, j)); return t ? { im: t.im, sx: (i % n) * 256, sy: (j % n) * 256 } : null; }); }
     const d = g2.getImageData(0, 0, 256, 256).data; for (let k = 3; k < d.length; k += 4) if (d[k]) return d;
     // a fine tile this layer leaves empty in an atlas other layers fill: its level-5 tile, enlarged (else the ground showed through)
     if (z > L5 && !sub) { const s = z - L5, x5 = x >> s, y5 = y >> s, n = 256 >> s, b5 = await atlas(L5, x5, y5, l.i); if (b5) { g2.clearRect(0, 0, 256, 256);
@@ -91,7 +98,7 @@ async function build() {
   const fnv = (h, a) => { for (let i = 0; i < a.length; i++) { h ^= a[i]; h = Math.imul(h, 16777619); } return h >>> 0; };
   const fnvS = (h, t) => { for (let i = 0; i < t.length; i++) { h ^= t.charCodeAt(i); h = Math.imul(h, 16777619); } return h >>> 0; };
   const PSV = (async () => { let h = 2166136261; h = fnvS(h, JSON.stringify(cat)); h = fnv(h, DZ); h = fnv(h, CD);
-    for (const f of ['./hist_ground.js', './hist_franks.js']) h = fnvS(h, await fetch(new URL(f, import.meta.url)).then(r => r.text()));
+    for (const f of ['./hist_ground.js', './hist_franks.js', './seams.js']) h = fnvS(h, await fetch(new URL(f, import.meta.url)).then(r => r.text()));
     return h.toString(36); })().catch(() => null);
   const hashed = new WeakMap(), hashOf = o => { if (!o) return 0; let h = hashed.get(o); if (h === undefined) { h = fnvS(2166136261, JSON.stringify(o)).toString(36); hashed.set(o, h); } return h; };
   const PCAP = phone ? 400 : 2000, PBYTES = 256 * 256 * 4;

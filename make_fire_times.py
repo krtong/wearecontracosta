@@ -79,16 +79,19 @@ def main(ids):
     rows[changed, 6] = np.round(best[a] * 100)[changed]; rows[changed, 7] = np.round(best[b] * 100)[changed]; rows[changed, 9] = grp[lead][changed]
     pack(SYS / 'fire_streets.bin', raw[:h] + rows.tobytes())
 
-    # each building takes the change of the street nearest to it
+    # each building follows the street nearest to it
     moved = 0; total = np.zeros((2, grp.max() + 1), int); touched = set()
     for key in json.loads((SYS / 'city' / 'index.json').read_text()):
         f = SYS / 'city' / f'{key}.bin'; R = np.frombuffer(gzip.decompress(f.read_bytes()), '<i2').copy(); L = R.tolist(); X, Z = map(int, key.split('_')); at, mid, p = [], [], 0
         while p < len(L):
             c = L[p]; at.append(p); mid.append(((X + .5) * 1000 + sum(L[p + 6:p + 6 + 2 * c:2]) / c * .05, (Z + .5) * 1000 + sum(L[p + 7:p + 6 + 2 * c:2]) / c * .05)); p += 6 + 2 * c
         if not at: continue
-        at = np.array(at) + 3; i = tree.query(mid)[1]; real = R[at] >= 0; np.add.at(total[0], was[i[real]], 1); np.add.at(total[1], grp[i[real]], 1)
-        new = np.maximum(np.round(R[at] - (old - best)[i] * 10), 0).astype(int); k = real & (who[i] >= 0) & (new < R[at])
-        moved += int((real & (who[i] >= 0)).sum())
+        at = np.array(at) + 3; mid = np.array(mid); i = tree.query(mid)[1]; real = R[at] >= 0; won = who[i] >= 0
+        for f_ in by.values():  # a building outside a station's area keeps its old time, even beside a street inside it
+            if 'area' in f_ and f_.get('grp') is not None: won &= (who[i] != f_['grp']) | inside(mid, f_['area'])
+        np.add.at(total[0], was[i[real]], 1); np.add.at(total[1], np.where(won, grp[i], was[i])[real], 1)
+        new = np.round(best[i] * 10 + np.maximum(R[at] - old[i] * 10, 0)).astype(int); k = real & won & (new < R[at])  # the street's new time, plus what the building was beyond it
+        moved += int((real & won).sum())
         if k.any(): R[at[k]] = new[k]; pack(f, R.tobytes()); touched.add(key)
 
     for f in fire:

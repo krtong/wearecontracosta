@@ -277,13 +277,18 @@ async function build() {
   // for the loading screen: one year at a time, at once (no dial throttle), and the years at which the ground changes
   set.yearNow = y => { Y = y; kick(); };
   set.stops = () => { const out = [], seen = new Set(); for (const y of [1700, grant0(), ...tractYears.map(t => t.y), ...BASE.map(l => l.y), 1940, ...BASE.map(l => Math.max(l.y, 1940))]) { const k = state(y); if (!seen.has(k)) { seen.add(k); out.push(y); } } return out; };
-  // today's bay water hidden for each History frame (the History pictures carry their own water), put back after
+  // today's see-through bay water: hidden for each History frame that draws an old map (those pictures carry their own water), kept
+  // over today's photo, as on every other tab, and faded with the ground between the two. Put back after the frame
   const today = o => o.isMesh && o.material && o.material.transparent && o.material.opacity < 0.5;
-  let hidden = [];
+  const photoShare = () => { // how much of the ground on screen is today's photo, 0 to 1 (painted years are DataTextures)
+    let under = 0, over = 0, gone = 0; // the fading tiles all share one opacity
+    for (const { visible, material: m } of set.group.children) { if (!visible || !m.map) continue; const photo = m.map.isDataTexture ? 0 : 1; if (m.transparent) { gone = m.opacity; over = photo; } else under = photo; }
+    return under * (1 - gone) + over * gone; };
+  let water = [];
   const b0 = scene.onBeforeRender, a0 = scene.onAfterRender;
   scene.onBeforeRender = function (...a) { if (b0) b0.apply(this, a);
-    if (live) { hidden = model.children.filter(o => today(o) && o.visible); for (const o of hidden) o.visible = false; } };
-  scene.onAfterRender = function (...a) { for (const o of hidden) o.visible = true; hidden = []; if (a0) a0.apply(this, a); };
+    if (live) { const k = photoShare(); water = model.children.filter(o => today(o) && o.visible).map(o => [o, o.material.opacity]); for (const [o, full] of water) { o.visible = k > 0; o.material.opacity = full * k; } } };
+  scene.onAfterRender = function (...a) { for (const [o, full] of water) { o.visible = true; o.material.opacity = full; } water = []; if (a0) a0.apply(this, a); };
   return set;
 }
 // no blank hole when History opens. Today's map stays on screen while the History tiles for this view are

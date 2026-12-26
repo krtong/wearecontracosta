@@ -105,7 +105,7 @@ export async function setupTiles({ THREE, model, camera, renderer, maskT, shadeT
         .replace('#include <clipping_planes_fragment>', '#include <clipping_planes_fragment>\nif (texture2D(cMask, vMaskUv).r < 0.5) discard;\n{ vec2 qs = step(0.5, vMapUv); float dq = mix(mix(cQuad.z, cQuad.w, qs.x), mix(cQuad.x, cQuad.y, qs.x), qs.y), dn = fract(52.9829189 * fract(dot(floor(gl_FragCoord.xy), vec2(0.06711056, 0.00583715)))); if (dn < dq || dn >= cCome) discard; }')
         // the aerial photo has no picture over part of San Pablo Bay off Point Pinole (black, "black square"): on open
         // water (at or below sea level) a black spot takes a plain bay-water colour like the photo's nearby water instead
-        .replace('#include <map_fragment>', '#include <map_fragment>\n' + (water ? '' : '{ float nd = (1.0 - clamp(max(diffuseColor.r, max(diffuseColor.g, diffuseColor.b)) / 0.2, 0.0, 1.0)) * (1.0 - smoothstep(1.0, 6.0, vWxP.y)); diffuseColor.rgb += vec3(0.37, 0.5, 0.44) * nd; }\n' /* edge texels, part black, get only the missing part added, so no dark seam */) + (shaded ? '' : 'diffuseColor.rgb *= mix(texture2D(cShade, vMaskUv).r * 1.4, 1.0, cWxOn);') + (water ?
+        .replace('#include <map_fragment>', '#include <map_fragment>\n' + (water ? 'if (cLook < 0.0) ' : '') + '{ float nd = (1.0 - clamp(max(diffuseColor.r, max(diffuseColor.g, diffuseColor.b)) / 0.2, 0.0, 1.0)) * (1.0 - smoothstep(1.0, 6.0, vWxP.y)); diffuseColor.rgb += vec3(0.37, 0.5, 0.44) * nd; }\n' /* in History only on today's photo (cLook -1); edge texels, part black, get only the missing part added, so no dark seam */ + (shaded ? '' : 'diffuseColor.rgb *= mix(texture2D(cShade, vMaskUv).r * 1.4, 1.0, cWxOn);') + (water ?
           // picture alpha = water code: bay < 0.75, creek ~0.784, land 1 (glossy water with the sky reflected, as hist_ground.js had it)
           // (so the drawn alpha is the material's opacity, not the picture's: a fading tile of a map change thins out)
           '\nfloat bay = clamp((0.75 - sampledDiffuseColor.a) * 4.0, 0.0, 1.0); float river = clamp(1.0 - abs(sampledDiffuseColor.a - 0.784) * 8.0, 0.0, 1.0) * (1.0 - bay); diffuseColor.a = opacity;\nif (cLook > 0.0) diffuseColor.rgb = mix(' + LOOK + ', diffuseColor.rgb, bay);' :
@@ -117,7 +117,7 @@ export async function setupTiles({ THREE, model, camera, renderer, maskT, shadeT
         // Reversing those on their inner faces leaves a black dotted grid.
         .replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>' + '\nif (!gl_FrontFacing) normal = -normal;')
         .replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\n' + WXFS)
-        .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>' + (water ? '\nfloat fres = 0.12 + 0.88 * pow(1.0 - abs(dot(normalize(vViewPosition), normal)), 4.0); totalEmissiveRadiance += bay * fres * vec3(0.30, 0.42, 0.55) * (1.0 - 0.55 * cLook);' : ''))
+        .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>' + (water ? '\nfloat fres = 0.12 + 0.88 * pow(1.0 - abs(dot(normalize(vViewPosition), normal)), 4.0); totalEmissiveRadiance += bay * fres * vec3(0.30, 0.42, 0.55) * (1.0 - 0.55 * max(cLook, 0.0));' : ''))
         .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>' + (water ? '\nroughnessFactor = mix(mix(roughnessFactor, 0.08, bay), 0.4, river);' : '')); // some tile sets carry the shading in their pictures
     };
     m.customProgramCacheKey = () => 'cc-tile' + (shaded ? '-s' : '') + (water ? '-w' : '');
@@ -172,7 +172,8 @@ export async function setupTiles({ THREE, model, camera, renderer, maskT, shadeT
     g.boundingSphere.radius += maxDrop(x0, z0, S);
     let tex; if (pt) tex = pt.tex; else { tex = new THREE.Texture(img); tex.flipY = true; tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 8; tex.needsUpdate = true; }
     tex.onUpdate = () => { const im = tex.image; if (im && im.getContext) im.width = im.height = 1; else if (im && im.data) im.data = null; }; // once on the GPU, drop the CPU copy (memory)
-    const mesh = new THREE.Mesh(g, makeMat(tex, man.shaded || !!pt?.height, pt?.look ? 1 : 0)); mesh.userData.earlyRelief = !!pt?.height;
+    const mesh = new THREE.Mesh(g, makeMat(tex, man.shaded || !!pt?.height, pt ? (pt.look ? 1 : 0) : -1)); // -1: no painted picture, today's photo
+    mesh.userData.earlyRelief = !!pt?.height;
     mesh.visible = false;  mesh.matrixAutoUpdate = false; group.add(mesh); return mesh;
   };
 

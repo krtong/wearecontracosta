@@ -5,7 +5,6 @@ import { meldEdges } from './seams.js';
 // Weather uniforms for tile sets made without them (all off)
 let WXOFF = null;
 // how the 1500s ground is lit: strength of the hill shadows (1 = as on the photo map) and of its colors (1 = as in its pictures)
-window.ccLook ??= { shade: 1, color: 1.25 };
 export async function setupTiles({ THREE, model, camera, renderer, maskT, shadeT, meta, cx, cy, lite = false, base = 'tiles/', manP = null, maxLevel = 99, bounds = null, paint = null, water = false, allow = null, wx = null, fine = false, filesOf = null }) {
   // paint(key, z, x, y) may supply a texture plus either absolute relief or height offsets.
   let man;
@@ -87,9 +86,6 @@ export async function setupTiles({ THREE, model, camera, renderer, maskT, shadeT
   const MAXQ = lite ? 4 : 16, SHARP = 1.0, KEEP = lite ? 180 : 250, RESTKEEP = lite ? 100 : 160; // phones: about 60 MB of tile pictures at most // phones: fewer parallel loads and a smaller cache, same sharpness
   const queue = [], PR = Math.min(devicePixelRatio, 2);
 
-  // the 1500s ground under the same hill shadows as the photo map, its colors a little fuller
-  const LOOK = 'mix(vec3(dot(diffuseColor.rgb, vec3(0.3, 0.59, 0.11))), diffuseColor.rgb, mix(' + window.ccLook.color.toFixed(3) + ', 1.0, smoothstep(0.45, 0.8, 1.0 - min(diffuseColor.r, min(diffuseColor.g, diffuseColor.b)) / max(max(diffuseColor.r, max(diffuseColor.g, diffuseColor.b)), 0.001)))) * pow(texture2D(cShade, vMaskUv).r * 1.4, ' + window.ccLook.shade.toFixed(3) + ')';
-
   // one material per tile (own photo), sharing the county mask so tiles stop at the county line
   const makeMat = (tex, shaded, look = 0) => {
     const m = new THREE.MeshStandardMaterial({ map: tex, roughness: 1, metalness: 0, side: THREE.DoubleSide });
@@ -108,7 +104,7 @@ export async function setupTiles({ THREE, model, camera, renderer, maskT, shadeT
         .replace('#include <map_fragment>', '#include <map_fragment>\n' + (water ? '' : '{ float nd = (1.0 - clamp(max(diffuseColor.r, max(diffuseColor.g, diffuseColor.b)) / 0.2, 0.0, 1.0)) * (1.0 - smoothstep(1.0, 6.0, vWxP.y)); diffuseColor.rgb += vec3(0.37, 0.5, 0.44) * nd; }\n' /* edge texels, part black, get only the missing part added, so no dark seam */) + (shaded ? '' : 'diffuseColor.rgb *= mix(texture2D(cShade, vMaskUv).r * 1.4, 1.0, cWxOn);') + (water ?
           // picture alpha = water code: bay < 0.75, creek ~0.784, land 1 (glossy water with the sky reflected, as hist_ground.js had it)
           // (so the drawn alpha is the material's opacity, not the picture's: a fading tile of a map change thins out)
-          '\nfloat bay = clamp((0.75 - sampledDiffuseColor.a) * 4.0, 0.0, 1.0); float river = clamp(1.0 - abs(sampledDiffuseColor.a - 0.784) * 8.0, 0.0, 1.0) * (1.0 - bay); diffuseColor.a = opacity;\nif (cLook > 0.0) diffuseColor.rgb = mix(' + LOOK + ', diffuseColor.rgb, bay);' :
+          '\nfloat bay = clamp((0.75 - sampledDiffuseColor.a) * 4.0, 0.0, 1.0); float river = clamp(1.0 - abs(sampledDiffuseColor.a - 0.784) * 8.0, 0.0, 1.0) * (1.0 - bay); diffuseColor.a = opacity;' :
           // History rewind (weather.js): today's map is kept only inside circles around each town's centre that shrink
           // as time runs back, so the old map shows first in the open country and last in the town centres; near each circle's edge the
           // picture turns green first
@@ -139,15 +135,16 @@ export async function setupTiles({ THREE, model, camera, renderer, maskT, shadeT
 
   const pixels = im => { const c = document.createElement('canvas'); c.width = im.width; c.height = im.height; const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(im, 0, 0); const d = g.getImageData(0, 0, im.width, im.height).data; c.width = c.height = 1; if (im.getContext) im.width = im.height = 1; return d; };
 
-  let UV = null, uvA = null, indexA = null;
+  const shapes = new Map(); // texture places and triangles by vertices per side, shared by all tiles with that many
+  // pt.nv: a picture that brings its own heights may bring more of them than the set's tiles have (the 1500s ground does)
   const build = (z, x, y, hIm, img, pt = null) => {
-    const { S, x0, z0 } = box(z, x, y), sp = S / (NV - 1), own = pt?.height || (hIm instanceof Float32Array ? hIm : null), hp = own ? null : pixels(hIm), N = NV * NV, past = !pt?.height && own?.past;
+    const NV = pt?.nv || man.nv, { S, x0, z0 } = box(z, x, y), sp = S / (NV - 1), own = pt?.height || (hIm instanceof Float32Array ? hIm : null), hp = own ? null : pixels(hIm), N = NV * NV, past = !pt?.height && own?.past;
     const shift = !!own && !pt?.height && !!pt?.dz, h = shift ? own.slice() : own || new Float32Array(N); // a copy: other years share the stored heights
     if (hp) for (let i = 0; i < N; i++) h[i] = (hp[i * 4] * 256 + hp[i * 4 + 1]) / 50 - 60 + (pt && pt.dz ? pt.dz[i] : 0);
     if (shift) for (let i = 0; i < N; i++) h[i] += pt.dz[i]; // the old ground, where a year's map changes it
-    const sk = Math.max(4, S / 30), nE = 4 * NV, P = new Float32Array((N + nE) * 3), U = UV || new Float32Array((N + nE) * 2), Nn = new Float32Array((N + nE) * 3);
+    const sk = Math.max(4, S / 30), nE = 4 * NV, P = new Float32Array((N + nE) * 3), sh = shapes.get(NV), U = sh ? null : new Float32Array((N + nE) * 2), Nn = new Float32Array((N + nE) * 3);
     for (let j = 0; j < NV; j++) for (let i = 0; i < NV; i++) {
-      const k = j * NV + i; P[k * 3] = x0 + i * sp; P[k * 3 + 1] = h[k]; P[k * 3 + 2] = z0 + j * sp; if (!UV) U[k * 2] = (0.5 + 255 * i / (NV - 1)) / 256; if (!UV) U[k * 2 + 1] = 1 - (0.5 + 255 * j / (NV - 1)) / 256; // texel centres at the edges, so no bleed
+      const k = j * NV + i; P[k * 3] = x0 + i * sp; P[k * 3 + 1] = h[k]; P[k * 3 + 2] = z0 + j * sp; if (U) U[k * 2] = (0.5 + 255 * i / (NV - 1)) / 256; if (U) U[k * 2 + 1] = 1 - (0.5 + 255 * j / (NV - 1)) / 256; // texel centres at the edges, so no bleed
       if (pt?.normal) continue;
       const hl = h[j * NV + Math.max(i - 1, 0)], hr = h[j * NV + Math.min(i + 1, NV - 1)], hu = h[Math.max(j - 1, 0) * NV + i], hd = h[Math.min(j + 1, NV - 1) * NV + i];
       let dx = (hr - hl) / (sp * ((i > 0) + (i < NV - 1))), dz = (hd - hu) / (sp * ((j > 0) + (j < NV - 1)));
@@ -160,19 +157,19 @@ export async function setupTiles({ THREE, model, camera, renderer, maskT, shadeT
     // skirts: a short wall hanging from each edge hides cracks against neighbours at other levels
     const edge = []; for (let i = 0; i < NV; i++) edge.push(i); for (let j = 0; j < NV; j++) edge.push(j * NV + NV - 1);
     for (let i = NV - 1; i >= 0; i--) edge.push((NV - 1) * NV + i); for (let j = NV - 1; j >= 0; j--) edge.push(j * NV);
-    edge.forEach((k, e) => { const v = N + e; P[v * 3] = P[k * 3]; P[v * 3 + 1] = P[k * 3 + 1] - sk; P[v * 3 + 2] = P[k * 3 + 2]; /* straight down, so it fills any crack against a neighbour at another level */ if (!UV) { U[v * 2] = U[k * 2]; U[v * 2 + 1] = U[k * 2 + 1]; } Nn.set(Nn.subarray(k * 3, k * 3 + 3), v * 3); });
-    if (!UV) { UV = U;
-    const I = new Uint16Array((NV - 1) * (NV - 1) * 6 + nE * 6); let t = 0;
+    edge.forEach((k, e) => { const v = N + e; P[v * 3] = P[k * 3]; P[v * 3 + 1] = P[k * 3 + 1] - sk; P[v * 3 + 2] = P[k * 3 + 2]; /* straight down, so it fills any crack against a neighbour at another level */ if (U) { U[v * 2] = U[k * 2]; U[v * 2 + 1] = U[k * 2 + 1]; } Nn.set(Nn.subarray(k * 3, k * 3 + 3), v * 3); });
+    if (U) {
+    const I = new (N + nE > 65535 ? Uint32Array : Uint16Array)((NV - 1) * (NV - 1) * 6 + nE * 6); let t = 0;
     for (let j = 0; j < NV - 1; j++) for (let i = 0; i < NV - 1; i++) { const a = j * NV + i, b = a + 1, d = a + NV, f = d + 1; I[t++] = a; I[t++] = d; I[t++] = b; I[t++] = b; I[t++] = d; I[t++] = f; } // same winding as the 20 m surface: up normals face front
     for (let e = 0; e < (SKIRT ? nE - 1 : 0); e++) { const a = edge[e], b = edge[e + 1], c = N + e, d = N + e + 1; I[t++] = a; I[t++] = b; I[t++] = c; I[t++] = c; I[t++] = b; I[t++] = d; }
-    uvA = new THREE.BufferAttribute(U, 2); indexA = new THREE.BufferAttribute(I.subarray(0, t), 1); } // the same for every tile, so there is one of each
+    shapes.set(NV, { uv: new THREE.BufferAttribute(U, 2), index: new THREE.BufferAttribute(I.subarray(0, t), 1) }); } // the same for every tile, so there is one of each
     const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.BufferAttribute(P, 3)); g.setAttribute('uv', uvA); const nA = new THREE.BufferAttribute(Nn, 3); nA.onUpload(function () { this.array = null; }); g.setAttribute('normal', nA);
-    g.setIndex(indexA); g.computeBoundingSphere(); g.computeBoundingBox();
+    g.setAttribute('position', new THREE.BufferAttribute(P, 3)); g.setAttribute('uv', shapes.get(NV).uv); const nA = new THREE.BufferAttribute(Nn, 3); nA.onUpload(function () { this.array = null; }); g.setAttribute('normal', nA);
+    g.setIndex(shapes.get(NV).index); g.computeBoundingSphere(); g.computeBoundingBox();
     g.boundingSphere.radius += maxDrop(x0, z0, S);
     let tex; if (pt) tex = pt.tex; else { tex = new THREE.Texture(img); tex.flipY = true; tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 8; tex.needsUpdate = true; }
     tex.onUpdate = () => { const im = tex.image; if (im && im.getContext) im.width = im.height = 1; else if (im && im.data) im.data = null; }; // once on the GPU, drop the CPU copy (memory)
-    const mesh = new THREE.Mesh(g, makeMat(tex, man.shaded || !!pt?.height, pt?.look ? 1 : 0)); mesh.userData.earlyRelief = !!pt?.height;
+    const mesh = new THREE.Mesh(g, makeMat(tex, man.shaded || !!pt?.height, pt?.look ? 1 : 0)); mesh.userData.earlyRelief = !!pt?.height; mesh.userData.nv = NV;
     mesh.visible = false;  mesh.matrixAutoUpdate = false; group.add(mesh); return mesh;
   };
 
@@ -360,7 +357,7 @@ export async function setupTiles({ THREE, model, camera, renderer, maskT, shadeT
       const col = Math.floor(east / side), row = Math.floor(south / side);
       const m = cache.get(level + '/' + col + '/' + row)?.mesh;
       if (!m?.visible || !m.userData.earlyRelief) continue;
-      const i = Math.floor((east / side - col) * (NV - 1));
+      const NV = m.userData.nv, i = Math.floor((east / side - col) * (NV - 1));
       const j = Math.floor((south / side - row) * (NV - 1));
       const p = m.geometry.attributes.position, k = j * NV + i;
       return Math.max(p.getY(k), p.getY(k + 1), p.getY(k + NV), p.getY(k + NV + 1));

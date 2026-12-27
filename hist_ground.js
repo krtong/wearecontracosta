@@ -24,8 +24,10 @@ async function build() {
   const publish = () => { window.ccHistEras = [{ y: grant0(), label: 'Ranchos' }, ...tractYears, ...BASE.map(l => ({ y: l.y, label: l.kind === 'era' ? 'USGS map' : 'Aerial photo' })), { y: 2024, label: 'Aerial photo' }].sort((a,b) => a.y-b.y);
     dispatchEvent(new Event('histeras')); };
   publish();
-  const L5 = cat.levels, DEEP = cat.deep || L5, D5 = new Set(cat.d5 || []), D6 = new Set(cat.d6 || []), AT = new Set(cat.atl || []);
-  const allow = k => { const [z, x, y] = k.split('/').map(Number); return z > 7 ? Y < FIRSTMAP && sharp(x, y) && allow(`7/${x >> 1}/${y >> 1}`) : z <= L5 || (z === 7 && Y < FIRSTMAP && D6.has(`6/${x >> 1}/${y >> 1}`)) || (z === 6 && D5.has(`5/${x >> 1}/${y >> 1}`)); };
+  const L5 = cat.levels, DEEP = phone ? Math.min(8, cat.deep || L5) : cat.deep || L5, D5 = new Set(cat.d5 || []), D6 = new Set(cat.d6 || []), AT = new Set(cat.atl || []);
+  const allow = k => { const [z, x, y] = k.split('/').map(Number); return z > 8 ? allow(`8/${x >> 1}/${y >> 1}`) && FINEH.has(`h_8_${x >> 4}_${y >> 4}`) : z > 7 ? Y < FIRSTMAP && sharp(x, y) && allow(`7/${x >> 1}/${y >> 1}`) : z <= L5 || (z === 7 && Y < FIRSTMAP && D6.has(`6/${x >> 1}/${y >> 1}`)) || (z === 6 && D5.has(`5/${x >> 1}/${y >> 1}`)); };
+  // sheets of close-up heights (cat.relief.fine), and how many vertices a side the 1500s tiles get: four times the triangles of today's
+  const FINEH = new Set(cat.relief?.fine || []), VN = phone ? NV : 129;
   // the level past the photo map's own (1.25 m per dot) has the ground before the first map only, 8x8 tiles to a file
   const sharp = (x, y) => AT.has(`a_8_${x >> 3}_${y >> 3}_${PRE.i}`);
   let Y = -1e5, paintYear = Y;
@@ -47,6 +49,8 @@ async function build() {
   const cv = document.createElement('canvas'); cv.width = cv.height = 256; const g2 = cv.getContext('2d', { willReadFrequently: true });
   // one layer's 256x256 pixels for tile z/x/y; deeper than level 5 a layer with no tile there is read from its level-5 tile, cropped and enlarged
   const tile = async (l, z, x, y) => { if (!l) return null;
+    if (z > 8) { const s = z - 8, n = 256 >> s, a = await atlas(8, x >> s, y >> s, l.i); if (!a) return null; // nearer than the closest pictures: a finer surface under the same picture
+      const i0 = (x % (1 << s)) * n, j0 = (y % (1 << s)) * n; g2.clearRect(0, 0, 256, 256); g2.imageSmoothingEnabled = true; g2.imageSmoothingQuality = 'high'; g2.drawImage(a.im, a.sx + i0, a.sy + j0, n, n, 0, 0, 256, 256); return g2.getImageData(0, 0, 256, 256).data; }
     if (z < 3 && !AT.has(resolveAtlas(`a_${z}_0_0_${l.i}`))) { const n = 256 << (3 - z), a = await atlas(3, 0, 0, l.i); if (!a) return null; // far views: read from the level-3 sheet
       g2.clearRect(0, 0, 256, 256); g2.imageSmoothingEnabled = true; g2.drawImage(a.im, x * n, y * n, n, n, 0, 0, 256, 256); return g2.getImageData(0, 0, 256, 256).data; }
     let a = z <= L5 || D5.has(`5/${x >> (z - L5)}/${y >> (z - L5)}`) ? await atlas(z, x, y, l.i) : null, sub = null;
@@ -145,37 +149,65 @@ async function build() {
     return job;
   }
 
+  // Close views add the survey's own ridges, gullies, rocks and plants to that lattice: hist/h_8_* every 1.25 m, hist/h_7_* every
+  // 5 m, as the difference from the 10 m heights (a gray picture, finest near zero: v = 127.5 + 127.5 * sign(d) * sqrt(|d| / 40)).
+  const fineSheets = new Map(), GAP = Float32Array.from({ length: 256 }, (_, v) => { const t = (v - 127.5) / 127.5; return Math.abs(t) < .005 ? 0 : Math.sign(t) * t * t * 40; });
+  function readFine(id) {
+    let job = fineSheets.get(id);
+    if (job) fineSheets.delete(id);
+    else job = bmp(historyURL('hist/' + id + '.avif', cat)).then(im => {
+      const width = im.width, raw = px(im), grid = new Uint8Array(raw.length / 4);
+      for (let i = 0; i < grid.length; i++) grid[i] = raw[4 * i];
+      im.close();
+      return { width, grid };
+    }).catch(() => null);
+    fineSheets.set(id, job);
+    while (fineSheets.size > (phone ? 3 : 8)) fineSheets.delete(fineSheets.keys().next().value);
+    return job;
+  }
+  const fineId = (z, x, y) => { if (z < 7) return null; const s = Math.min(z, 8), k = z - s + 3, id = `h_${s}_${x >> k}_${y >> k}`; return FINEH.has(id) ? id : null; };
+
   async function earlyRelief(z, x, y) {
     const { step, overviewStep, samples, unitsPerMeter } = cat.relief;
     const side = S0 / 2 ** z;
     const overview = side >= overviewStep * (NV - 1);
     const space = overview ? overviewStep : step;
-    const span = side / space, stride = span / (NV - 1);
+    const span = side / space, stride = span / (VN - 1);
     const left = x * span, top = y * span;
-    const id = overview ? 'overview' : Math.floor(left / samples) + '_' + Math.floor(top / samples);
-    const sheet = await readSheet(id);
+    const id = overview ? 'overview' : Math.floor(left / samples) + '_' + Math.floor(top / samples), fid = fineId(z, x, y);
+    const [sheet, fine] = await Promise.all([readSheet(id), fid && readFine(fid)]);
     if (!sheet) return null;
     const { width, height, grid } = sheet;
     const col = 1 + (overview ? left : left % samples);
     const row0 = 1 + (overview ? top : top % samples);
-    const h = new Float32Array(NV * NV), normal = new Float32Array(3 * NV * NV);
-    const divisor = 2 * space * unitsPerMeter;
     // Coarse tiles can extend beyond the county's southern edge. Tiles finer than the grid read between its points.
     const at = (c, r) => { r = Math.min(height - 2, r); const i = Math.floor(c), j = Math.floor(r), u = c - i, v = r - j, p = j * width + i;
       if (!u && !v) return grid[p]; return (grid[p] * (1 - u) + grid[p + (u ? 1 : 0)] * u) * (1 - v) + (grid[p + (v ? width : 0)] * (1 - u) + grid[p + (v ? width : 0) + (u ? 1 : 0)] * u) * v; };
-    for (let j = 0; j < NV; j++) {
-      for (let i = 0; i < NV; i++) {
-        const k = j * NV + i;
-        h[k] = at(col + i * stride, row0 + j * stride) / unitsPerMeter;
-        const dx = (at(col + i * stride - 1, row0 + j * stride) - at(col + i * stride + 1, row0 + j * stride)) / divisor;
-        const dz = (at(col + i * stride, row0 + j * stride - 1) - at(col + i * stride, row0 + j * stride + 1)) / divisor;
-        const scale = 1 / Math.sqrt(1 + dx * dx + dz * dz);
-        normal[3*k] = dx * scale;
-        normal[3*k + 1] = scale;
-        normal[3*k + 2] = dz * scale;
-      }
+    // heights on the tile's vertices and one past each edge, so both sides of an edge get the same slope and light
+    const fs = z >= 8 ? 1.25 : 5, gap = side / (VN - 1), out = fine ? 1 : Math.max(1, 1 / stride), Q = VN + 2, H = new Float32Array(Q * Q);
+    const k0 = fine ? gap / fs : 0, n8 = 8 << Math.max(0, z - 8), fx = fine ? 1 + (x % n8) * side / fs : 0, fy = fine ? 1 + (y % n8) * side / fs : 0;
+    for (let j = 0; j < Q; j++) for (let i = 0; i < Q; i++) {
+      const dc = i === 0 ? -out : i === Q - 1 ? VN - 2 + out : i - 1, dr = j === 0 ? -out : j === Q - 1 ? VN - 2 + out : j - 1;
+      let v = at(col + dc * stride, row0 + dr * stride) / unitsPerMeter;
+      if (fine) { const c = Math.max(0, Math.min(fine.width - 1, fx + dc * k0)), r = Math.max(0, Math.min(fine.width - 1, fy + dr * k0)); v += GAP[fine.grid[r * fine.width + c]]; }
+      H[j * Q + i] = v;
     }
-    return { height: h, normal };
+    const h = new Float32Array(VN * VN), normal = new Float32Array(3 * VN * VN);
+    for (let j = 0; j < VN; j++) for (let i = 0; i < VN; i++) {
+      const k = j * VN + i, q = (j + 1) * Q + i + 1;
+      h[k] = H[q];
+      let dx, dz;
+      if (fine || stride >= 1) {
+        dx = (H[q - 1] - H[q + 1]) / (gap * (2 + (i === 0 ? out - 1 : 0) + (i === VN - 1 ? out - 1 : 0)));
+        dz = (H[q - Q] - H[q + Q]) / (gap * (2 + (j === 0 ? out - 1 : 0) + (j === VN - 1 ? out - 1 : 0)));
+      } else { // between the grid's points: the grid's own slope
+        dx = (at(col + i * stride - 1, row0 + j * stride) - at(col + i * stride + 1, row0 + j * stride)) / (2 * space * unitsPerMeter);
+        dz = (at(col + i * stride, row0 + j * stride - 1) - at(col + i * stride, row0 + j * stride + 1)) / (2 * space * unitsPerMeter);
+      }
+      const scale = 1 / Math.sqrt(1 + dx * dx + dz * dz);
+      normal[3 * k] = dx * scale; normal[3 * k + 1] = scale; normal[3 * k + 2] = dz * scale;
+    }
+    return { height: h, normal, nv: VN };
   }
 
   const paint = async (key, z, x, y) => {
@@ -243,9 +275,10 @@ async function build() {
   };
   // the files a tile of the year on the dial is drawn from (stream.js fetches them ahead of the view)
   const sideOf = z => S0 / 2 ** z;
-  const filesOf = (z, x, y) => { const out = [], n = N(z), add = (l, z, x, y) => { const id = resolveAtlas(`a_${z}_${Math.floor(x / n)}_${Math.floor(y / n)}_${l.i}`); if (AT.has(id)) out.push(historyURL(fileOf(id), cat)); };
+  const filesOf = (z, x, y) => { const out = [], n = N(z), add = (l, z, x, y) => { if (z > 8) { x >>= z - 8; y >>= z - 8; z = 8; } const id = resolveAtlas(`a_${z}_${Math.floor(x / n)}_${Math.floor(y / n)}_${l.i}`); if (AT.has(id)) out.push(historyURL(fileOf(id), cat)); };
     if (Y >= 2024) return out; for (const l of [eraAt(Y), PRE]) if (l) { if (z <= L5 || D5.has(`5/${x >> (z - L5)}/${y >> (z - L5)}`)) add(l, z, x, y); if (z > L5) add(l, L5, x >> (z - L5), y >> (z - L5)); }
     if (Y < FIRSTMAP && cat.relief && sideOf(z) < cat.relief.overviewStep * (NV - 1)) { const k = sideOf(z) / cat.relief.step / cat.relief.samples; out.push(historyURL(`hist/relief_${Math.floor(x * k)}_${Math.floor(y * k)}.webp`, cat)); }
+    if (Y < FIRSTMAP) { const id = fineId(z, x, y); if (id) out.push(historyURL('hist/' + id + '.avif', cat)); }
     return out; };
   const set = await cc.makeTiles({ filesOf, base: cc.topSet.base, manP: Promise.resolve(man.fine ? { ...man, fine: { ...man.fine, levels: Math.max(man.fine.levels, DEEP) } } : man), fine: true, maxLevel: DEEP, bounds: cat.relief?.bounds, allow, paint, water: true });
   if (!set) return null;

@@ -195,3 +195,9 @@ body.ccnav #era{-webkit-mask-position:0 0;mask-position:0 0;transform:translateX
 body.ccnav #cat{visibility:hidden}
 #navm button{padding:10px 12px}}
 @media (prefers-reduced-motion:reduce){#mode,#era{transition:none}}
+/* the map's own controls (nav.js): north, tilt, zoom */
+#nav{position:fixed;left:12px;bottom:calc(92px + env(safe-area-inset-bottom));z-index:18;display:flex;flex-direction:column;border-radius:10px;overflow:hidden;background:rgba(14,16,20,.86);border:1px solid var(--line)}
+#nav button{width:36px;height:36px;padding:7px;font:600 13px/1 system-ui,-apple-system,Segoe UI,sans-serif;border:0;background:none;color:#eef0f2;cursor:pointer;touch-action:manipulation}#nav button+button{border-top:1px solid var(--line)}
+#nav button:hover{background:rgba(255,255,255,.12)}#nav button:focus-visible{outline:2px solid #f2b65a;outline-offset:-2px}
+#nav svg{display:block;width:100%;height:100%;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}#nav svg [fill]{stroke:none}
+#pins .pin{touch-action:none}

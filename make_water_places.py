@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Adds the county's water tanks and a card for each water supplier to sys/water3d.json. Safe to run again: it replaces its own entries.
 
-    pip install pyarrow shapely pyproj scipy numpy
+    pip install pillow pyarrow shapely pyproj scipy numpy
     python3 make_water_places.py            # then python3 make_sizes.py
 
 Tanks and covered reservoirs come from Overture Maps (mostly OpenStreetMap). A tank is kept when it is tagged as holding water, is at
@@ -10,6 +10,7 @@ Supplier figures are typed in below with the page each one came from.
 """
 import collections, glob, gzip, json, math, re, urllib.request
 import numpy as np, pyarrow.dataset as ds, pyarrow.fs as fs, shapely
+from PIL import Image
 from pyproj import Transformer
 from scipy.spatial import cKDTree
 
@@ -60,6 +61,12 @@ def overture():
     return county[0]['geometry'], read('theme=base/type=infrastructure/', ['id', 'class', 'names', 'source_tags', 'geometry'], F('class').isin(['storage_tank', 'reservoir_covered', 'water_tower']))
 
 
+def terrain(x, z):
+    """ground height from the site's own 60 m grid, stored as terrain.js describes"""
+    m = json.load(open('lite/meta.json')); im = Image.open('lite/height.png').convert('RGB')
+    r, g, _ = im.getpixel((round((x + (m['x1'] - m['x0']) / 2) / m['grid']), round((z + (m['y1'] - m['y0']) / 2) / m['grid']))); return max(0, (r * 256 + g) / 50 - 60)
+
+
 def main():
     places = [p for p in json.load(open(FILE)) if p['k'] not in ('store', 'sup')]
     B = buildings(); near = cKDTree(B[:, :2]); tr = Transformer.from_crs(4326, 26910, always_xy=True)
@@ -91,8 +98,9 @@ def main():
     for s, (name, m, text, src, srcn) in SUPPLIERS.items():
         b = B[B[:, 3] == s]; cell = collections.Counter(map(tuple, np.floor(b[:, :2] / 1500).astype(int))).most_common(1)[0][0]
         q = b[(np.floor(b[:, :2] / 1500).astype(int) == cell).all(1)]; x, z = np.median(q[:, 0]), np.median(q[:, 1])
-        if s == 8: x, z = -15500, -4200  # its busiest streets are in Richmond, under three town names: the open hills north of Briones read better
-        places.append({'id': f'sup{s}', 'k': 'sup', 'n': name, 't': name if 'Water' in name or s in (8, 9) else name + ' water', 'm': m, 's': text, 'src': src, 'srcn': srcn, 'sup': s, 'at': [round(x), round(float(np.median(q[:, 2]))), round(z)]})
+        y = float(np.median(q[:, 2]))
+        if s == 8: x, z = -15500, -4200; y = terrain(x, z)  # its busiest streets are in Richmond, under three town names: the open hills north of Briones read better
+        places.append({'id': f'sup{s}', 'k': 'sup', 'n': name, 't': name if 'Water' in name or s in (8, 9) else name + ' water', 'm': m, 's': text, 'src': src, 'srcn': srcn, 'sup': s, 'at': [round(x), round(y), round(z)]})
     json.dump(places, open(FILE, 'w'), ensure_ascii=False, separators=(',', ':'))
     print(len(kept), 'tank sites', sum(k[8] for k in kept), 'tanks', collections.Counter(NAMES[k[4]] for k in kept))
 

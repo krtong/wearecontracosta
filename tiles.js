@@ -82,7 +82,7 @@ export async function setupTiles({ THREE, model, camera, renderer, maskT, shadeT
   let drawE = [], frame = 0, active = false, inflight = 0, fresh = 0, gen = 0;
   // Hold the previous view until all visible tiles are ready, then crossfade the entire map.
   const FADE = 1500;
-  let hold = null, holdS = new Set(), holdT = 0, fadeMs = FADE, outgoing = [];
+  let hold = null, holdS = new Map(), holdT = 0, fadeMs = FADE, outgoing = [];
   const MAXQ = lite ? 4 : 16, SHARP = 1.0, KEEP = lite ? 180 : 250, RESTKEEP = lite ? 100 : 160; // phones: about 60 MB of tile pictures at most // phones: fewer parallel loads and a smaller cache, same sharpness
   const queue = [], PR = Math.min(devicePixelRatio, 2);
 
@@ -101,7 +101,7 @@ export async function setupTiles({ THREE, model, camera, renderer, maskT, shadeT
         .replace('#include <clipping_planes_fragment>', '#include <clipping_planes_fragment>\nif (texture2D(cMask, vMaskUv).r < 0.5) discard;\n{ vec2 qs = step(0.5, vMapUv); float dq = mix(mix(cQuad.z, cQuad.w, qs.x), mix(cQuad.x, cQuad.y, qs.x), qs.y), dn = fract(52.9829189 * fract(dot(floor(gl_FragCoord.xy), vec2(0.06711056, 0.00583715)))); if (dn < dq || dn >= cCome) discard; }')
         // the aerial photo has no picture over part of San Pablo Bay off Point Pinole (black, "black square"): on open
         // water (at or below sea level) a black spot takes a plain bay-water colour like the photo's nearby water instead
-        .replace('#include <map_fragment>', '#include <map_fragment>\n' + (water ? '' : '{ float nd = (1.0 - clamp(max(diffuseColor.r, max(diffuseColor.g, diffuseColor.b)) / 0.2, 0.0, 1.0)) * (1.0 - smoothstep(1.0, 6.0, vWxP.y)); diffuseColor.rgb += vec3(0.37, 0.5, 0.44) * nd; }\n' /* edge texels, part black, get only the missing part added, so no dark seam */) + (shaded ? '' : 'diffuseColor.rgb *= mix(texture2D(cShade, vMaskUv).r * 1.4, 1.0, cWxOn);') + (water ?
+        .replace('#include <map_fragment>', '#include <map_fragment>\n' + (water ? 'if (cLook < 0.0) ' : '') + '{ float nd = (1.0 - clamp(max(diffuseColor.r, max(diffuseColor.g, diffuseColor.b)) / 0.2, 0.0, 1.0)) * (1.0 - smoothstep(1.0, 6.0, vWxP.y)); diffuseColor.rgb += vec3(0.37, 0.5, 0.44) * nd; }\n' /* in History only on today's photo (cLook -1); edge texels, part black, get only the missing part added, so no dark seam */ + (shaded ? '' : 'diffuseColor.rgb *= mix(texture2D(cShade, vMaskUv).r * 1.4, 1.0, cWxOn);') + (water ?
           // picture alpha = water code: bay < 0.75, creek ~0.784, land 1 (glossy water with the sky reflected, as hist_ground.js had it)
           // (so the drawn alpha is the material's opacity, not the picture's: a fading tile of a map change thins out)
           '\nfloat bay = clamp((0.75 - sampledDiffuseColor.a) * 4.0, 0.0, 1.0); float river = clamp(1.0 - abs(sampledDiffuseColor.a - 0.784) * 8.0, 0.0, 1.0) * (1.0 - bay); diffuseColor.a = opacity;' :
@@ -113,7 +113,7 @@ export async function setupTiles({ THREE, model, camera, renderer, maskT, shadeT
         // Reversing those on their inner faces leaves a black dotted grid.
         .replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>' + '\nif (!gl_FrontFacing) normal = -normal;')
         .replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\n' + WXFS)
-        .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>' + (water ? '\nfloat fres = 0.12 + 0.88 * pow(1.0 - abs(dot(normalize(vViewPosition), normal)), 4.0); totalEmissiveRadiance += bay * fres * vec3(0.30, 0.42, 0.55) * (1.0 - 0.55 * cLook);' : ''))
+        .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>' + (water ? '\nfloat fres = 0.12 + 0.88 * pow(1.0 - abs(dot(normalize(vViewPosition), normal)), 4.0); totalEmissiveRadiance += bay * fres * vec3(0.30, 0.42, 0.55) * (1.0 - 0.55 * max(cLook, 0.0));' : ''))
         .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>' + (water ? '\nroughnessFactor = mix(mix(roughnessFactor, 0.08, bay), 0.4, river);' : '')); // some tile sets carry the shading in their pictures
     };
     m.customProgramCacheKey = () => 'cc-tile' + (shaded ? '-s' : '') + (water ? '-w' : '');
@@ -137,6 +137,7 @@ export async function setupTiles({ THREE, model, camera, renderer, maskT, shadeT
 
   const shapes = new Map(); // texture places and triangles by vertices per side, shared by all tiles with that many
   // pt.nv: a picture that brings its own heights may bring more of them than the set's tiles have (the 1500s ground does)
+  const NOPAST = [];
   const build = (z, x, y, hIm, img, pt = null) => {
     const NV = pt?.nv || man.nv, { S, x0, z0 } = box(z, x, y), sp = S / (NV - 1), own = pt?.height || (hIm instanceof Float32Array ? hIm : null), hp = own ? null : pixels(hIm), N = NV * NV, past = !pt?.height && own?.past;
     const shift = !!own && !pt?.height && !!pt?.dz, h = shift ? own.slice() : own || new Float32Array(N); // a copy: other years share the stored heights
@@ -148,9 +149,9 @@ export async function setupTiles({ THREE, model, camera, renderer, maskT, shadeT
       if (pt?.normal) continue;
       const hl = h[j * NV + Math.max(i - 1, 0)], hr = h[j * NV + Math.min(i + 1, NV - 1)], hu = h[Math.max(j - 1, 0) * NV + i], hd = h[Math.min(j + 1, NV - 1) * NV + i];
       let dx = (hr - hl) / (sp * ((i > 0) + (i < NV - 1))), dz = (hd - hu) / (sp * ((j > 0) + (j < NV - 1)));
-      if (past) { const [l, r, u, d] = past; // on an edge: across it, on the heights as stored, which both tiles know
-        if (!i && l) dx = (own[k + 1] - l[j]) / (2 * sp); else if (i === NV - 1 && r) dx = (r[j] - own[k - 1]) / (2 * sp);
-        if (!j && u) dz = (own[k + NV] - u[i]) / (2 * sp); else if (j === NV - 1 && d) dz = (d[i] - own[k - NV]) / (2 * sp); }
+      if (past) { const [l, r, u, d] = past, [L, R, U, D] = shift && pt.dzPast || NOPAST; // on an edge: across it, on the ground as drawn on both sides (the old ground where a year's map changes it)
+        if (!i && l) dx = (h[k + 1] - l[j] - (L?.[j] || 0)) / (2 * sp); else if (i === NV - 1 && r) dx = (r[j] + (R?.[j] || 0) - h[k - 1]) / (2 * sp);
+        if (!j && u) dz = (h[k + NV] - u[i] - (U?.[i] || 0)) / (2 * sp); else if (j === NV - 1 && d) dz = (d[i] + (D?.[i] || 0) - h[k - NV]) / (2 * sp); }
       const L = Math.hypot(dx, 1, dz); Nn[k * 3] = -dx / L; Nn[k * 3 + 1] = 1 / L; Nn[k * 3 + 2] = -dz / L;
     }
     if (pt?.normal) Nn.set(pt.normal);
@@ -169,7 +170,8 @@ export async function setupTiles({ THREE, model, camera, renderer, maskT, shadeT
     g.boundingSphere.radius += maxDrop(x0, z0, S);
     let tex; if (pt) tex = pt.tex; else { tex = new THREE.Texture(img); tex.flipY = true; tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 8; tex.needsUpdate = true; }
     tex.onUpdate = () => { const im = tex.image; if (im && im.getContext) im.width = im.height = 1; else if (im && im.data) im.data = null; }; // once on the GPU, drop the CPU copy (memory)
-    const mesh = new THREE.Mesh(g, makeMat(tex, man.shaded || !!pt?.height, pt?.look ? 1 : 0)); mesh.userData.earlyRelief = !!pt?.height; mesh.userData.nv = NV;
+    const mesh = new THREE.Mesh(g, makeMat(tex, man.shaded || !!pt?.height, pt ? (pt.look ? 1 : 0) : -1)); // -1: no painted picture, today's photo
+    mesh.userData.earlyRelief = !!pt?.height; mesh.userData.nv = NV;
     mesh.visible = false;  mesh.matrixAutoUpdate = false; group.add(mesh); return mesh;
   };
 
@@ -311,11 +313,15 @@ export async function setupTiles({ THREE, model, camera, renderer, maskT, shadeT
         // (it is loaded afresh for this era when needed); those that were on screen fade out with the rest
         for (const [key, c] of cache) if (c.gen !== gen && c.state !== 'loading' && c.mesh && !inNew.has(c.mesh)) {
           if (c.next) kill(c.next.mesh); if (fadeIt && holdS.has(c.mesh)) fadeOld(c.mesh, fadeMs); else kill(c.mesh); cache.delete(key); }
-        hold = null; holdS = new Set(); fresh++; }
+        hold = null; holdS = new Map(); fresh++; }
       else { const d = holdView(hold, draw); filling = d !== hold; draw = d; } } // until then the old map stays as it was
     else if (drawE.some(c => c.next && c.next.gen > c.gen)) { for (const c of drawE) if (c.next && c.next.gen > c.gen) { const old = c.mesh; c.mesh = c.next.mesh; c.gen = c.next.gen; c.next = null; if (group.visible) fadeOld(old, FADE); else kill(old); } draw = drawE.map(c => c.mesh); } // a late repaint outside a change (should not happen) still fades in
     let quads = false;
-    if (!hold || filling) for (const c of drawE) { const { quad, come } = c.mesh.material.userData, q = quad.value, k = c.quad || NONE, s = comeOf(c); if (q.x !== k[0] || q.y !== k[1] || q.z !== k[2] || q.w !== k[3] || come.value !== s) { q.fromArray(k); come.value = s; quads = true; } }
+    const mask = (m, k, s) => { const { quad, come } = m.material.userData, q = quad.value; if (q.x !== k[0] || q.y !== k[1] || q.z !== k[2] || q.w !== k[3] || come.value !== s) { q.fromArray(k); come.value = s; quads = true; } };
+    if (!hold || filling) for (const c of drawE) mask(c.mesh, c.quad || NONE, comeOf(c));
+    // a held tile goes back to the quarters it had when the change began: finer tiles that came since are not drawn with the held ones,
+    // so a quarter left to them was a hole
+    if (hold) { const now = new Set(filling ? drawE.map(c => c.mesh) : []); for (const m of draw) if (!now.has(m) && holdS.has(m)) mask(m, ...holdS.get(m)); }
     for (const m of shown) m.visible = false;
     for (const m of draw) m.visible = true;
     changed = quads || outgoing.length > 0 || draw.length !== shown.length || draw.some((m,i) => m !== shown[i]);
@@ -364,5 +370,5 @@ export async function setupTiles({ THREE, model, camera, renderer, maskT, shadeT
     }
     return null;
   };
-  return { plan, files, soon, changed: () => changed, localFloor: bounds ? localFloor : null, prune, trim, refresh: ms => { gen++; fadeMs = ms > 0 ? ms : FADE; if (!hold) { hold = active ? shown.slice() : []; holdS = new Set(hold); holdT = performance.now(); } }, drop: () => { hold = hold && []; holdS = new Set(); for (const c of cache.values()) { if (c.mesh) kill(c.mesh); if (c.next) kill(c.next.mesh); } cache.clear(); queue.length = 0; }, warm, group, texel: S0 / 2 ** LMAX / (man.px || 256), ready: () => active && viewOk && !hold, whole: () => active && viewOk, busy: () => active && (inflight > 0 || queue.length > 0 || fresh > 0 || !!hold), prog: () => { let n = 0, r = 0; for (const c of cache.values()) if (c.used === frame) { n++; if (c.state === 'ready' || c.state === 'failed') r++; } return n ? r / n : 0; }, /* share of the tiles the view needs that are built (loading bar) */ setActive: v => { active = v; group.visible = v; if (!v) for (const m of shown) m.visible = false; }, update };
+  return { plan, files, soon, changed: () => changed, localFloor: bounds ? localFloor : null, prune, trim, refresh: ms => { gen++; fadeMs = ms > 0 ? ms : FADE; if (!hold) { hold = active ? shown.slice() : []; holdS = new Map(hold.map(m => { const { quad, come } = m.material.userData; return [m, [quad.value.toArray(), come.value]]; })); /* each with the quarters finer tiles drew for it then */ holdT = performance.now(); } }, drop: () => { hold = hold && []; holdS = new Map(); for (const c of cache.values()) { if (c.mesh) kill(c.mesh); if (c.next) kill(c.next.mesh); } cache.clear(); queue.length = 0; }, warm, group, texel: S0 / 2 ** LMAX / (man.px || 256), ready: () => active && viewOk && !hold, whole: () => active && viewOk, busy: () => active && (inflight > 0 || queue.length > 0 || fresh > 0 || !!hold), prog: () => { let n = 0, r = 0; for (const c of cache.values()) if (c.used === frame) { n++; if (c.state === 'ready' || c.state === 'failed') r++; } return n ? r / n : 0; }, /* share of the tiles the view needs that are built (loading bar) */ setActive: v => { active = v; group.visible = v; if (!v) for (const m of shown) m.visible = false; }, update };
 }

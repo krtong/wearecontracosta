@@ -21,13 +21,14 @@ body{background:radial-gradient(ellipse at 50% 35%,#3a4550 0%,#1b2127 60%,#10141
 canvas{display:block;width:100%;height:100%;touch-action:none}
 #load{position:fixed;inset:0;z-index:2147483000;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2vmin;pointer-events:none}
 #loadbg{position:fixed;inset:0;background:radial-gradient(ellipse at 50% 35%,#3a4550 0%,#1b2127 60%,#101418 100%)}
+#no3d{position:fixed;inset:0;z-index:2147483001;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;padding:24px;text-align:center;background:#101418;color:#e8edf2;font:16px/1.5 system-ui,sans-serif}#no3d h2,#no3d p{margin:0;max-width:34em}#no3d a{color:#8fd3f0}#no3d button{font:inherit;padding:10px 20px;border-radius:8px;border:1px solid #ffffff44;background:#26303a;color:inherit;cursor:pointer}
 #coinbox{position:relative;width:min(74vmin,860px);aspect-ratio:1}
 #coinbox>*{position:absolute;inset:0;width:100%;height:100%}
 #coinbox>#coin{position:fixed;inset:0;width:100vw;height:100vh;opacity:0;transition:opacity .35s}#coinbox>#coin.on{opacity:1}
 #loadbarcv{position:relative;z-index:1;width:160px;height:3px;display:block}
 #loadtrack{display:none;width:160px;height:3px;background:#ffffff22;border-radius:2px;overflow:hidden}#loadtrack.on{display:block}
 /* the map's buttons and panels stay hidden until the camera has flown through the coin, then fade in; the seal is never see-through, so it appears at once */
-body.intro>*:not(#load):not(#map){opacity:0!important;pointer-events:none!important}body.uiin>*:not(#load):not(#map):not(#seal){transition:opacity .7s}
+body.intro>*:not(#load):not(#map):not(#no3d){opacity:0!important;pointer-events:none!important}body.uiin>*:not(#load):not(#map):not(#seal){transition:opacity .7s}
 #load i{display:block;height:100%;width:0;background:#cfd8df;transition:width .2s}
 #sitenav{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}#sitenav:focus-within{position:fixed;width:auto;height:auto;clip:auto;left:8px;top:8px;z-index:2147483001;background:#101418;padding:8px 12px;border-radius:8px}#sitenav a{color:#f2b65a;margin-right:12px;font:14px system-ui,sans-serif}
 /* phones: readable text and pins big enough to tap (the tab scripts' own phone sizes were 8.5-10 px); 'html body' outranks their later style blocks */
@@ -57,13 +58,26 @@ html body #era b { font-size: 10.5px } html body #era span { font-size: 11px } h
 // 'full' = everything. Signals: phone-sized touch screen, memory and CPU cores the browser reports, the GPU's largest texture and
 // whether it is a software renderer, the visitor's data-saver / slow-connection setting, and how fast this device drew the map on
 // its last visits (cc-fms2, saved below). ?q=light|reduced|full overrides it for testing.
+// When the browser cannot draw in 3D the page says so instead of staying blank. Browsers refuse or take away 3D drawing when their graphics
+// process crashes or runs out of memory. A loss while the page is open (webglcontextlost, below) reloads it once at the 'reduced' level;
+// a second loss within two minutes, or no 3D at all, shows this message, so the page never reloads over and over.
+window.ccNo3D = () => { if (document.getElementById('no3d')) return; const show = () => { const l = document.getElementById('load'); if (l) l.style.display = 'none';
+  const d = document.createElement('div'); d.id = 'no3d'; d.setAttribute('role', 'alert');
+  d.innerHTML = '<h2>The 3D map can\u2019t be drawn right now</h2><p>Your browser has stopped 3D graphics, often because it ran out of graphics memory. Close other heavy tabs, quit the browser completely and open it again.</p><button type="button">Try again</button><p>You can still read the <a href="/news/">news</a>, <a href="/history/">history</a> and <a href="/culture/">culture</a> pages.</p>';
+  d.querySelector('button').addEventListener('click', () => { try { sessionStorage.removeItem('cc-lost'); } catch (e) { } location.reload(); }); document.body.append(d); };
+  document.body ? show() : addEventListener('DOMContentLoaded', show, { once: true }); };
+const ccLostAt = () => { try { const t = +sessionStorage.getItem('cc-lost'); return t > 0 ? Date.now() - t : Infinity; } catch (e) { return Infinity; } }; // ms since 3D drawing was last lost in this tab
+window.ccLost = () => { const again = ccLostAt() < 120000; let kept = false; try { sessionStorage.setItem('cc-lost', Date.now()); kept = true; } catch (e) { }
+  if (again || !kept) return window.ccNo3D();
+  const go = () => location.reload(); document.hidden ? document.addEventListener('visibilitychange', go, { once: true }) : setTimeout(go, 1000); };
 window.ccTier = (() => { const N = navigator, C = N.connection || {}, mem = N.deviceMemory || 0, cores = N.hardwareConcurrency || 0;
   const small = matchMedia('(pointer: coarse)').matches && Math.min(screen.width, screen.height) < 900;
   let gpu = '', maxt = 16384; try { const g = document.createElement('canvas').getContext('webgl2') || document.createElement('canvas').getContext('webgl');
-    if (!g) return 'light'; maxt = g.getParameter(g.MAX_TEXTURE_SIZE); const d = g.getExtension('WEBGL_debug_renderer_info'); gpu = String(g.getParameter(d ? d.UNMASKED_RENDERER_WEBGL : g.RENDERER) || '');
+    if (!g) { window.ccNo3D(); return 'light'; } maxt = g.getParameter(g.MAX_TEXTURE_SIZE); const d = g.getExtension('WEBGL_debug_renderer_info'); gpu = String(g.getParameter(d ? d.UNMASKED_RENDERER_WEBGL : g.RENDERER) || '');
     const l = g.getExtension('WEBGL_lose_context'); if (l) l.loseContext(); } catch (e) { }
   const soft = /swiftshader|llvmpipe|software|basic render/i.test(gpu), fms = (() => { try { const L = JSON.parse(localStorage.getItem('cc-fms2') || '[]').filter(x => x > 0); return L.length < 2 ? 0 : L.slice().sort((a, b) => a - b)[L.length >> 1]; } catch (e) { return 0; } })(), slowNet = C.saveData || /(^|-)2g|3g/.test(C.effectiveType || '');
   const forced = new URLSearchParams(location.search).get('q') || (location.hash.match(/[#&]q=(\w+)/) || [])[1]; if (/^(light|reduced|full)$/.test(forced || '')) return forced;
+  if (ccLostAt() < 1800000) return 'reduced'; // 3D drawing was lost in this tab in the last half hour: ask for less memory
   // frame time counts only once at least two visits measured it (median of the last three), and a capable computer
   // (8+ cores or 8+ GB, not a phone) is never put on the flat map by it: at most the reduced level
   const strong = !small && (cores >= 8 || mem >= 8);
@@ -338,7 +352,8 @@ const baseG = new THREE.ShapeGeometry(shape); baseG.rotateX(-Math.PI / 2); baseG
 const baseM = new THREE.MeshLambertMaterial({ color: 0x2b2624, side: THREE.DoubleSide });
 
 // scene
-const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, logarithmicDepthBuffer: false });
+let renderer; try { renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, logarithmicDepthBuffer: false }); } catch (e) { window.ccNo3D(); throw e; }
+renderer.domElement.addEventListener('webglcontextlost', () => window.ccLost());
 renderer.setPixelRatio(Math.min(devicePixelRatio, 3));
 renderer.domElement.id = 'map'; document.body.appendChild(renderer.domElement);
 const scene = new THREE.Scene();

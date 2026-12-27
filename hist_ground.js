@@ -178,6 +178,14 @@ async function build() {
     return { height: h, normal };
   }
 
+  // meters the ground stood higher in this year than today at point (i, j) of a tile's heights; also just past its edges (-1, NV)
+  const oldGround = (z, x, y, y0) => { if (y0 >= 1940) return null; const S = S0 / 2 ** z;
+    return (i, j) => {
+      const e = X0 + x * S + i * S / (NV - 1) - meta.x0, n = meta.y1 - (Y1 - y * S - j * S / (NV - 1));
+      if (y0 >= FIRSTMAP) { const cc2 = Math.min(cdW - 1, Math.max(0, Math.floor(e / W * cdW))), rr = Math.min(cdH - 1, Math.max(0, Math.floor(n / H * cdH))); if (CD[rr * cdW + cc2]) return 0; }
+      const c = Math.min(dzW - 1, Math.max(0, Math.round(e / meta.grid))), r = Math.min(dzH - 1, Math.max(0, Math.round(n / meta.grid))); return DZ[r * dzW + c]; }; };
+  // the same for the neighbours' first points past the left, right, top and bottom edge (tiles.js lights both sides of an edge alike)
+  const oldPast = (z, x, y, y0) => { const at = oldGround(z, x, y, y0); return at && [k => at(-1, k), k => at(NV, k), k => at(k, -1), k => at(k, NV)].map(f => Float32Array.from({ length: NV }, (_, k) => f(k))); };
   const paint = async (key, z, x, y) => {
     const y0 = paintYear; if (y0 >= 2024) return null; // NAIP 2024: today's tile as it is
     // Only the affected tiles need separate copies for the levee changes.
@@ -202,7 +210,7 @@ async function build() {
       }
     }
     const surface = await terrain;
-    return r && { tex: tex0(hit ? r.out.slice() : r.out), dz: r.dz, look: y0 < FIRSTMAP, ...surface };
+    return r && { tex: tex0(hit ? r.out.slice() : r.out), dz: r.dz, dzPast: surface ? null : oldPast(z, x, y, y0), look: y0 < FIRSTMAP, ...surface };
   };
   const paint1 = async (key, z, x, y, y0) => {
     const era = eraAt(y0), E = await tile(era, z, x, y), P = await tile(PRE, z, x, y);
@@ -234,11 +242,8 @@ async function build() {
       last = -1; for (let i = n - 1; i >= 0; i--) { const q = (i0 + i * st) * 4; if (out[q + 3] > 100) last = q; else if (last >= 0) { out[q] = out[last]; out[q + 1] = out[last + 1]; out[q + 2] = out[last + 2]; out[q + 3] = out[last + 3]; } } };
     for (let r = 0; r < side; r++) fill(r * side, 1, side); for (let c = 0; c < side; c++) fill(c, side, side);
     // pre-colonial heights where the ground is pre-colonial at this year
-    const S = S0 / 2 ** z, dz = new Float32Array(NV * NV);
-    if (y0 < 1940) for (let j = 0; j < NV; j++) for (let i = 0; i < NV; i++) {
-      const e = X0 + x * S + i * S / (NV - 1) - meta.x0, n = meta.y1 - (Y1 - y * S - j * S / (NV - 1));
-      if (y0 >= FIRSTMAP) { const cc2 = Math.min(cdW - 1, Math.max(0, Math.floor(e / W * cdW))), rr = Math.min(cdH - 1, Math.max(0, Math.floor(n / H * cdH))); if (CD[rr * cdW + cc2]) continue; }
-      const c = Math.min(dzW - 1, Math.max(0, Math.round(e / meta.grid))), r = Math.min(dzH - 1, Math.max(0, Math.round(n / meta.grid))); dz[j * NV + i] = DZ[r * dzW + c]; }
+    const dz = new Float32Array(NV * NV), at = oldGround(z, x, y, y0);
+    if (at) for (let j = 0; j < NV; j++) for (let i = 0; i < NV; i++) dz[j * NV + i] = at(i, j);
     return { out, dz };
   };
   // the files a tile of the year on the dial is drawn from (stream.js fetches them ahead of the view)

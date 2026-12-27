@@ -2,7 +2,7 @@
 // What is data: which package of rock sits where and how it folds (USGS Bay Area 3D model: zone.png, strat.png), the order,
 // thickness and colour of the formations in each package, and each formation's rock mix and bedding (USGS OFR 94-622: beds.json).
 // What is drawn: the single beds and grain. No survey maps those, so they are generated to fit each formation's mix.
-const NB = 8192;                                   // texels in one package's bed log (about 1 m of rock each)
+const BEDS = 8192;                                 // most texels in one package's bed log (about 1 m of rock each); fewer where the graphics chip takes no picture that wide
 const KIND = [[162, 154, 134], [88, 87, 82], [140, 124, 104], [74, 71, 68], [207, 202, 189], [125, 100, 80], [122, 118, 106]]; // sand, shale, conglomerate, lava, tuff, chert, silt
 const RING = 253000;                                // length of the county line in metres
 const HARD = [0.72, 0.18, 0.95, 0.85, 0.42, 0.8, 0.34], THICK = [1.25, 0.6, 1.3, 4, 0.9, 0.35, 0.7];
@@ -12,7 +12,7 @@ const LOOSE = [ // young deposits, which the report doesn't divide: land (sand, 
 function rng(a) { return () => { a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
 
 // One package: a column of beds from its base up. Both versions (v) share the formations and the thicker bed groups; only single beds differ.
-function bedLog(col, seed, v, out, at) {
+function bedLog(col, seed, v, out, at, NB) {
   const top = col[col.length - 1][0], m = top / NB, acc = new Float32Array(NB * 5);
   const put = (a, b, c) => { for (let i = Math.floor(a / m); i <= b / m && i < NB; i++) { const w = Math.min(b, (i + 1) * m) - Math.max(a, i * m); if (w > 0) { const o = i * 5; acc[o] += c[0] * w; acc[o + 1] += c[1] * w; acc[o + 2] += c[2] * w; acc[o + 3] += c[3] * w; acc[o + 4] += w; } } };
   let z = 0;
@@ -87,7 +87,7 @@ vec3 rock(vec2 P, float w, float uu){
   vec3 col = vec3(0.16, 0.33, 0.48);
   if (slot > 0.5 && slot < 4.5){                                                       // bedded rock
     if (slot < 1.5 && vBay > 0.5) layer = 7.0;
-    vec3 ct = colTop[int(layer)]; float T = ct.x, lod = log2(max(w * 0.6 * sqrt(1.0 + dip * dip) * ${NB}.0 / T, 1.0));
+    vec3 ct = colTop[int(layer)]; float T = ct.x, lod = log2(max(w * 0.6 * sqrt(1.0 + dip * dip) * float(NB) / T, 1.0));
     // formations and bed groups thicken and thin along the wall (never enough to change their order), beds swell a little
     float sb = s + (vn(vec2(P.x / 4200.0, s / 420.0)) - 0.5) * 160.0 + (vn(vec2(P.x / 1500.0 + 7.0, s / 130.0)) - 0.5) * 24.0 + (vn(vec2(P.x / 500.0, s / 90.0)) - 0.5) * 4.0;
     float lens = smoothstep(0.32, 0.68, vn(vec2(P.x / 2600.0, s / 700.0 + layer * 40.0)) * 0.7 + vn(vec2(P.x / 900.0, s / 240.0)) * 0.3);   // single beds are not endless: over a kilometre or so they fade out and others take their place
@@ -149,7 +149,7 @@ vec3 rock(vec2 P, float w, float uu){
 
 // zoneIm, stratIm: the two pictures (bitmaps); beds: beds.json; n: samples along the line; pixels: bitmap -> RGBA bytes; curve: GLSL for Earth's curve
 export function makeWall(THREE, { zoneIm, stratIm, beds, zmax, maxTex, pixels, curveKS }) {
-  const n = zoneIm.width, NX = Math.min(n, maxTex), NY = zoneIm.height, NS = stratIm.height, near = t => { t.minFilter = t.magFilter = THREE.NearestFilter; t.generateMipmaps = false; t.unpackAlignment = 1; t.needsUpdate = true; t.onUpdate = () => { t.image.data = null; t.onUpdate = null; }; return t; };
+  const n = zoneIm.width, NX = Math.min(n, maxTex), NB = Math.min(BEDS, maxTex), NY = zoneIm.height, NS = stratIm.height, near = t => { t.minFilter = t.magFilter = THREE.NearestFilter; t.generateMipmaps = false; t.unpackAlignment = 1; t.needsUpdate = true; t.onUpdate = () => { t.image.data = null; t.onUpdate = null; }; return t; };
   const col = i => NX === n ? i : Math.floor((i + 0.5) * n / NX);
   // package map, one byte a sample; pal says what each code is: rock group, tone of its fault block, bed log
   const pal = [], seen = new Map(), zb = new Uint8Array(NX * NY); { const p = pixels(zoneIm);
@@ -160,7 +160,7 @@ export function makeWall(THREE, { zoneIm, stratIm, beds, zmax, maxTex, pixels, c
       // the picture stops at 0, the base of the listed rock; below that the lowest rock carries on down
       const v = h === 16000 && r > 0 && (zb[g] & 15) === (zb[g - 2 * NX] & 15) ? Math.max(0, (sb[a] << 8 | sb[a + 1]) - 80) : h; sb[q] = v >> 8; sb[q + 1] = v & 255; } }
   if (zoneIm.close) { zoneIm.close(); stratIm.close(); }
-  const cols = [...beds.cols, ...LOOSE], log = new Uint8Array(NB * 4 * cols.length * 2); cols.forEach((c, i) => { for (const v of [0, 1]) bedLog(c, i + 1, v, log, (i * 2 + v) * NB * 4); });
+  const cols = [...beds.cols, ...LOOSE], log = new Uint8Array(NB * 4 * cols.length * 2); cols.forEach((c, i) => { for (const v of [0, 1]) bedLog(c, i + 1, v, log, (i * 2 + v) * NB * 4, NB); });
   const bedT = new THREE.DataArrayTexture(log, NB, 1, cols.length * 2); bedT.wrapS = THREE.RepeatWrapping; bedT.magFilter = THREE.LinearFilter; bedT.minFilter = THREE.LinearMipmapLinearFilter; bedT.generateMipmaps = true; bedT.needsUpdate = true;
   const uniforms = { zoneT: { value: near(new THREE.DataTexture(zb, NX, NY, THREE.RedFormat)) }, stratT: { value: near(new THREE.DataTexture(sb, NX, NS, THREE.RGFormat)) }, bedT: { value: bedT }, pal: { value: pal }, colTop: { value: cols.map(c => { const m = c.length, t = c[m - 1][0]; return new THREE.Vector3(t, c[0][0], t - (m > 1 ? c[m - 2][0] : 0)); }) },
     zmax: { value: zmax }, L: { value: new THREE.Vector3(-0.55, 0.55, 0.65).normalize() }, wxK: { value: 1 }, wxC: { value: new THREE.Vector3(1, 1, 1) } };
@@ -169,7 +169,7 @@ void main(){ vUv = uv; vP = vec2(sd, position.y); vN = normalize(mat3(modelMatri
   const head = `precision highp float; precision highp int; precision highp sampler2DArray;
 uniform sampler2D zoneT; uniform sampler2D stratT; uniform sampler2DArray bedT; uniform vec3 pal[24]; uniform vec3 colTop[${cols.length}]; uniform float zmax; uniform vec3 L; uniform float wxK; uniform vec3 wxC;
 varying vec2 vUv; varying vec2 vP; varying vec3 vN; varying vec3 vW; varying float vBay; varying float vTop;
-const int NX = ${NX}, NY = ${NY}, NS = ${NS};${GLSL_NOISE}${ROCK}`;
+const int NX = ${NX}, NY = ${NY}, NS = ${NS}, NB = ${NB};${GLSL_NOISE}${ROCK}`;
   // the far-away picture: colour only
   const bakeM = new THREE.ShaderMaterial({ side: THREE.DoubleSide, uniforms: { ...uniforms, uOff: { value: 0 } }, vertexShader: vs('gl_Position = vec4((uv + vec2(uOff, 0.0)) * 2.0 - 1.0, 0.0, 1.0);'),
     fragmentShader: head + `void main(){ gl_FragColor = vec4(rock(vP, max(length(fwidth(vP)), 0.01), vUv.x), 1.0); }` });

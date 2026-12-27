@@ -64,7 +64,7 @@ async function build() {
     if (z > L5 && !sub) { const s = z - L5, x5 = x >> s, y5 = y >> s, n = 256 >> s, b5 = await atlas(L5, x5, y5, l.i); if (b5) { g2.clearRect(0, 0, 256, 256);
       g2.drawImage(b5.im, b5.sx + (x - (x5 << s)) * n, b5.sy + (y - (y5 << s)) * n, n, n, 0, 0, 256, 256); const e = g2.getImageData(0, 0, 256, 256).data; for (let k = 3; k < e.length; k += 4) if (e[k]) return e; } }
     return null; };
-  // lines and areas painted into the ground picture itself, so they lie on the terrain like ink on the map
+  // lines and areas in a picture of their own that lies over the ground (tiles.js ink), so the ground picture keeps its colors
   const mc = document.createElement('canvas'); mc.width = mc.height = 256; const mg = mc.getContext('2d', { willReadFrequently: true });
   const frame = (z, x, y) => { const S = S0 / 2 ** z; return { e0: X0 + x * S - meta.x0 - W / 2, n0: meta.y1 - (Y1 - y * S) - H / 2, S, k: 256 / S }; }; // tile corner in scene x/z
   const near = (pts, f, pad) => { let a = 1e9, b = -1e9, c = 1e9, d = -1e9; for (const [p, q] of pts) { if (p < a) a = p; if (p > b) b = p; if (q < c) c = q; if (q > d) d = q; }
@@ -89,6 +89,17 @@ async function build() {
       // color washed in from the border and fading out inside, as the 1894 county map colors its ranchos
       mg.clip('evenodd'); mg.globalAlpha = .1; mg.fill('evenodd'); mg.globalAlpha = .13; for (let w = 1; w <= 9; w++) { mg.lineWidth = 2 * WASH * w / 9 * f.k; mg.stroke(); } mg.restore(); }
     return any ? mg.getImageData(0, 0, 256, 256).data : null; };
+  // the tribe borders or the rancho colors over one tile, or null where there are none. Colors are multiplied by their alpha (in
+  // linear light, as the shader mixes them). The soft rancho color needs half the dots, which keeps its memory small
+  const LIN = Float32Array.from({ length: 256 }, (_, i) => { const v = i / 255; return v <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4; });
+  const srgb = v => Math.round(255 * (v <= .0031308 ? v * 12.92 : 1.055 * v ** (1 / 2.4) - .055));
+  const inkOf = (z, x, y, y0) => { const lines = tribeMask(z, x, y, y0), wash = lines || eraAt(y0) ? null : ranchoTint(z, x, y, y0), d = lines || wash; if (!d) return null;
+    const n = lines ? 256 : 128, s = 256 / n, out = new Uint8Array(n * n * 4); let any = false;
+    for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) { const q = ((n - 1 - r) * n + c) * 4; let R = 0, G = 0, B = 0, A = 0;
+      for (let j = 0; j < s; j++) for (let i = 0; i < s; i++) { const k = ((r * s + j) * 256 + c * s + i) * 4; if (!d[k + 3]) continue;
+        const a = d[k + 3] / 255 * (lines ? .9 : .62) / (s * s); A += a; R += a * LIN[lines ? 245 : d[k]]; G += a * LIN[lines ? 236 : d[k + 1]]; B += a * LIN[lines ? 214 : d[k + 2]]; }
+      if (A) { any = true; out[q] = srgb(R); out[q + 1] = srgb(G); out[q + 2] = srgb(B); out[q + 3] = Math.round(A * 255); } }
+    return any ? tex0(out) : null; };
   const eraAt = y0 => { let e = null; for (const l of BASE) if (l.y <= y0) e = l; return e; };
   // painted tiles are kept per era (computers: up to ~150 MB), so moving the dial back to an era already drawn only re-sends the
   // picture; the loading screen draws every era for the opening view this way
@@ -97,13 +108,12 @@ async function build() {
   // over again"): drawing every era for the opening view took ~12 s of the intro on each visit, most of it reading the era
   // atlases and mixing their layers pixel by pixel. A tile is stored compressed in Cache Storage under a fingerprint of
   // everything its picture comes from (the catalog, height and 1900-sheet data, the code of this file and its
-  // helper, and the tribe and rancho lines when they are drawn), so any change to those paints afresh and old copies go.
+  // helper), so any change to those paints afresh and old copies go.
   const fnv = (h, a) => { for (let i = 0; i < a.length; i++) { h ^= a[i]; h = Math.imul(h, 16777619); } return h >>> 0; };
   const fnvS = (h, t) => { for (let i = 0; i < t.length; i++) { h ^= t.charCodeAt(i); h = Math.imul(h, 16777619); } return h >>> 0; };
   const PSV = (async () => { let h = 2166136261; h = fnvS(h, JSON.stringify(cat)); h = fnv(h, DZ); h = fnv(h, CD);
     for (const f of ['./hist_ground.js', './hist_franks.js', './seams.js']) h = fnvS(h, await fetch(new URL(f, import.meta.url)).then(r => r.text()));
     return h.toString(36); })().catch(() => null);
-  const hashed = new WeakMap(), hashOf = o => { if (!o) return 0; let h = hashed.get(o); if (h === undefined) { h = fnvS(2166136261, JSON.stringify(o)).toString(36); hashed.set(o, h); } return h; };
   const PCAP = phone ? 400 : 2000, PBYTES = 256 * 256 * 4;
   let pstore = null; const popen = () => pstore || (pstore = (async () => { const v = await PSV; if (!v || !window.caches) return null;
     const c = await caches.open('cc-histpaint-v1'), ks = await c.keys(); let n = 0; for (const k of ks) { if (k.url.includes('/__histpaint/' + v + '/')) n++; else c.delete(k); } // copies from older data or code are let go
@@ -191,7 +201,7 @@ async function build() {
     const y0 = paintYear; if (y0 >= 2024) return null; // NAIP 2024: today's tile as it is
     // Only the affected tiles need separate copies for the levee changes.
     const stage = franksStage(y0);
-    const mk = key + '|' + state(y0, stage && intersectsFranks(frame(z, x, y)) ? stage : null);
+    const mk = key + '|' + groundState(y0, stage && intersectsFranks(frame(z, x, y)) ? stage : null);
     const hit = memo.get(mk);
     const terrain = y0 < FIRSTMAP && cat.relief ? earlyRelief(z, x, y) : null;
     // Keep the large relief arrays out of the era cache. A cached colour tile
@@ -201,17 +211,16 @@ async function build() {
       memo.delete(mk);
       memo.set(mk, hit);
     } else {
-      const pk = mk + '|' + (tribesOn(y0) ? hashOf(window.ccTribeLines) : 0) + '|' + (ranchosAt(y0).length ? hashOf(window.ccRanchoAreas) : 0);
-      r = await pget(pk).catch(() => null);
+      r = await pget(mk).catch(() => null);
       if (!r) { const f0 = fails; r = await paint1(key, z, x, y, y0);
-        if (r && r.dz && r.out.length === PBYTES && fails === f0 && saving < SAVEQ) { const keep = { out: r.out.slice(), dz: r.dz.slice() }; saving++; pq = pq.then(() => pput(pk, keep)).catch(() => { }).then(() => { saving--; }); } } // stored for the next visit, one at a time, while this one goes on
+        if (r && r.dz && r.out.length === PBYTES && fails === f0 && saving < SAVEQ) { const keep = { out: r.out.slice(), dz: r.dz.slice() }; saving++; pq = pq.then(() => pput(mk, keep)).catch(() => { }).then(() => { saving--; }); } } // stored for the next visit, one at a time, while this one goes on
       if (r && MEMO && r.out.length === 256 * 256 * 4) {
         memo.set(mk, { out: r.out.slice(), dz: r.dz });
         while (memo.size > MEMO) memo.delete(memo.keys().next().value);
       }
     }
     const surface = await terrain;
-    return r && { tex: tex0(hit ? r.out.slice() : r.out), dz: r.dz, dzPast: surface ? null : oldPast(z, x, y, y0), look: y0 < FIRSTMAP, ...surface };
+    return r && { tex: tex0(hit ? r.out.slice() : r.out), dz: r.dz, dzPast: surface ? null : oldPast(z, x, y, y0), look: y0 < FIRSTMAP, ink: inkOf(z, x, y, y0), ...surface };
   };
   const paint1 = async (key, z, x, y, y0) => {
     const era = eraAt(y0), E = await tile(era, z, x, y), P = await tile(PRE, z, x, y);
@@ -220,7 +229,7 @@ async function build() {
     // the era map over the pre-colonial ground (its alpha = water code); the old printed sheets leave the bay as blank paper:
     // there the pre-colonial bay water shows
     const side = 256;
-    const out = new Uint8Array(side * side * 4), lm = tribeMask(z, x, y, y0), rt = E ? null : ranchoTint(z, x, y, y0), sheet = era && era.kind === 'era' && era.y < 1950;
+    const out = new Uint8Array(side * side * 4), sheet = era && era.kind === 'era' && era.y < 1950;
     for (let r=0; r<side; r++) {
       const o=(side-1-r)*side;
       for (let c=0; c<side; c++) {
@@ -230,8 +239,6 @@ async function build() {
         if (U) { const a = U[k + 3] / 255; R = R * (1 - a) + U[k] * a; G = G * (1 - a) + U[k + 1] * a; B = B * (1 - a) + U[k + 2] * a; A = A * (1 - a) + 255 * a; }
         if (E) { let a = E[k + 3] / 255; if (sheet && P) a *= Math.min(1, Math.max(0, (P[k + 3] - 150) / 41));
           R = R * (1 - a) + E[k] * a; G = G * (1 - a) + E[k + 1] * a; B = B * (1 - a) + E[k + 2] * a; A = A * (1 - a) + 255 * a; }
-        if (rt && rt[k + 3]) { const t = rt[k + 3] / 255 * .62; R = R * (1 - t) + rt[k] * t; G = G * (1 - t) + rt[k + 1] * t; B = B * (1 - t) + rt[k + 2] * t; }
-        if (lm) { const m = lm[k + 3] / 255 * .9; R = R * (1 - m) + 245 * m; G = G * (1 - m) + 236 * m; B = B * (1 - m) + 214 * m; }
         out[q] = R; out[q + 1] = G; out[q + 2] = B; out[q + 3] = A; } }
     // Only the Franks Tract levees change between the period surveys.
     const stage = franksStage(y0);
@@ -258,7 +265,8 @@ async function build() {
   set.closest = () => Y < FIRSTMAP ? 50 : 0; // meters: about as near as the photo map lets you go
   // Repaint when an era or a visible overlay changes.
   // At most one repaint round per 120 ms while the dial is dragged, and always one for where it stops
-  const state = (y0, stage = franksStage(y0)) => [y0 >= 2024 ? 'now' : (eraAt(y0) || {}).id, ranchosAt(y0).length, tribesOn(y0), y0 < 1940, stage].join('|');
+  const groundState = (y0, stage) => [(eraAt(y0) || {}).id, y0 < 1940, stage].join('|'); // the ground picture alone
+  const state = (y0, stage = franksStage(y0)) => [y0 >= 2024 ? 'now' : groundState(y0, stage), ranchosAt(y0).length, tribesOn(y0)].join('|');
   let rt = 0, rq = false, shown = null;
   const kick = ms => {
     rt = performance.now();

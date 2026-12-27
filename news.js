@@ -665,7 +665,7 @@ function updatePins(rebuild) {
 drawTrack(); $('#head').style.display = 'none'; addEventListener('resize', drawTrack);
 // redraw the dots whenever the track's width changes (a tab button or the topic picker joining the bar), so none run off the bar
 { let tw0 = track.clientWidth; new ResizeObserver(() => { const tw = track.clientWidth; if (tw && tw !== tw0) { tw0 = tw; drawTrack(); if (sel && $('#head').style.display !== 'none') setHead(sel); } }).observe(track); }
-import('./hist_ground.js?v=13'); // History tab: historic creeks and marshes painted into the terrain, not an overlay
+import('./hist_ground.js?v=14'); // History tab: historic creeks and marshes painted into the terrain, not an overlay
 
 // The seal, top left: pointing at it slides the tabs out (end of this file); a click closes the card, eases the camera back to the overview and resumes the slow spin.
 // Always solid. The class 'moved' says the visitor has moved the map or opened a card, so a tap flies back (see the menu below).

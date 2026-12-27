@@ -109,7 +109,8 @@ async function build() {
     const c = await caches.open('cc-histpaint-v1'), ks = await c.keys(); let n = 0; for (const k of ks) { if (k.url.includes('/__histpaint/' + v + '/')) n++; else c.delete(k); } // copies from older data or code are let go
     return { c, v, n }; })().catch(() => null));
   const purl = (ps, k) => new URL('__histpaint/' + ps.v + '/' + encodeURIComponent(k), location.href).href;
-  const Z = typeof CompressionStream === 'function'; let pq = Promise.resolve(), fails = 0;
+  const Z = typeof CompressionStream === 'function'; let pq = Promise.resolve(), saving = 0, fails = 0;
+  const SAVEQ = 24; // tiles waiting to be stored, each with a 280 KB copy of its own: when the map moves faster than they can be stored, the rest are not kept (before, thousands waited, over 1 GB)
   const pget = async k => { const ps = await popen(); if (!ps) return null; const r = await ps.c.match(purl(ps, k)); if (!r) return null;
     const buf = await (r.headers.get('x-z') ? new Response(r.body.pipeThrough(new DecompressionStream('deflate-raw'))) : r).arrayBuffer();
     return buf.byteLength === PBYTES + NV * NV * 4 ? { out: new Uint8Array(buf, 0, PBYTES), dz: new Float32Array(buf, PBYTES, NV * NV) } : null; };
@@ -203,7 +204,7 @@ async function build() {
       const pk = mk + '|' + (tribesOn(y0) ? hashOf(window.ccTribeLines) : 0) + '|' + (ranchosAt(y0).length ? hashOf(window.ccRanchoAreas) : 0);
       r = await pget(pk).catch(() => null);
       if (!r) { const f0 = fails; r = await paint1(key, z, x, y, y0);
-        if (r && r.dz && r.out.length === PBYTES && fails === f0) { const keep = { out: r.out.slice(), dz: r.dz.slice() }; pq = pq.then(() => pput(pk, keep)).catch(() => { }); } } // stored for the next visit, one at a time, while this one goes on
+        if (r && r.dz && r.out.length === PBYTES && fails === f0 && saving < SAVEQ) { const keep = { out: r.out.slice(), dz: r.dz.slice() }; saving++; pq = pq.then(() => pput(pk, keep)).catch(() => { }).then(() => { saving--; }); } } // stored for the next visit, one at a time, while this one goes on
       if (r && MEMO && r.out.length === 256 * 256 * 4) {
         memo.set(mk, { out: r.out.slice(), dz: r.dz });
         while (memo.size > MEMO) memo.delete(memo.keys().next().value);

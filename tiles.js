@@ -91,6 +91,7 @@ export async function setupTiles({ THREE, model, camera, renderer, maskT, shadeT
   const queue = [], PR = Math.min(devicePixelRatio, 2);
 
   // Every map's colors reach the screen as they are in its pictures: only light and shadow change them, never saturation or a tint.
+  const SHADE = 'texture2D(cShade, vMaskUv).r * 1.4'; // the hill shadows, about 1 on level ground
   // today's photo has no picture in one rectangle of open water off Point Pinole (west of 554,630, north of 4,206,280, UTM 10N).
   // This is that rectangle in county uv, with 330 m of the open water around it for the part-black edge dots of the far levels
   const GAP = `vMaskUv.x < ${((554960 - meta.x0) / W).toFixed(5)} && vMaskUv.y > ${((4205950 - meta.y0) / H).toFixed(5)}`;
@@ -181,7 +182,7 @@ export async function setupTiles({ THREE, model, camera, renderer, maskT, shadeT
     g.boundingSphere.radius += maxDrop(x0, z0, S);
     let tex; if (pt) tex = pt.tex; else { tex = new THREE.Texture(img); tex.flipY = true; tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 8; tex.needsUpdate = true; }
     tex.onUpdate = () => { const im = tex.image; if (im && im.getContext) im.width = im.height = 1; else if (im && im.data) im.data = null; }; // once on the GPU, drop the CPU copy (memory)
-    const mesh = new THREE.Mesh(g, makeMat(tex, man.shaded || !!pt?.height, pt ? (pt.look ? 1 : 0) : -1, pt?.ink, lightT && sp >= 20 && !pt?.ownShade ? 1 : 0, pt?.paper ? 0.8 : 1)); // white paper gets a little less light, or its sunny slopes could not show brighter // -1: no painted picture, today's photo
+    const mesh = new THREE.Mesh(g, makeMat(tex, man.shaded || !!pt?.height, pt ? (pt.look ? 1 : 0) : -1, pt?.ink, lightT && sp >= 20 && !pt?.ownShade ? 1 : 0, pt?.paper ? 0.8 : pt?.level || 1)); // level: how light a map is shown beside today's photo, the same for every color. white paper gets a little less light, or its sunny slopes could not show brighter // -1: no painted picture, today's photo
     mesh.userData.earlyRelief = !!pt?.height; mesh.userData.ink = pt?.ink; mesh.userData.nv = NV;
     mesh.visible = false;  mesh.matrixAutoUpdate = false; group.add(mesh); return mesh;
   };

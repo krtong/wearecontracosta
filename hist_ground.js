@@ -1,5 +1,6 @@
 import { historyURL } from './hist_water.js?v=3';
 import { meldEdges } from './seams.js';
+import { createCreeks } from './hist_creeks.js';
 import { franksStage, intersectsFranks, paintFranks, tractYears } from './hist_franks.js';
 // The catalog supplies dated county maps. Earlier years use the reconstructed
 // ground with land grants and language areas selected by the History dial.
@@ -34,7 +35,8 @@ async function build() {
   // tiles come in atlases, one webp per layer per block of tiles (levels 0-3: the whole level; deeper: 8x8 tiles), empty slots
   // transparent; a few decoded atlases are kept (phones: 4)
   const atlases = new Map(), KEEP = phone ? 4 : 6, N = z => z <= 3 ? 2 ** z : 8;
-  const resolveAtlas = key => cat.aliases?.[key] || key, fileOf = id => 'hist/' + id + (id.startsWith('a_8') ? '.avif' : '.webp');
+  const resolveAtlas = key => cat.aliases?.[key] || key, AV = new Set(cat.layers.filter(l => l.avif).map(l => String(l.i))), fileOf = id => 'hist/' + id + (/^a_[89]/.test(id) || AV.has(id.slice(id.lastIndexOf('_') + 1)) ? '.avif' : '.webp');
+  const crags = (z, x, y, i) => z === 9 && AT.has(`a_9_${x >> 3}_${y >> 3}_${i}`); // rocky ground has pictures of its own at 0.6 m per dot
   let used = 0; // a sheet not asked for in 6 s: all are let go (the files stay on the device)
   setInterval(() => { if (!atlases.size || performance.now() - used < 6000) return; for (const q of atlases.values()) q.then(im => im && im.close && setTimeout(() => im.close(), 4000)); atlases.clear(); }, 3000);
   const atlas = (z, x, y, li) => { used = performance.now();
@@ -49,6 +51,7 @@ async function build() {
   const cv = document.createElement('canvas'); cv.width = cv.height = 256; const g2 = cv.getContext('2d', { willReadFrequently: true });
   // one layer's 256x256 pixels for tile z/x/y; deeper than level 5 a layer with no tile there is read from its level-5 tile, cropped and enlarged
   const tile = async (l, z, x, y) => { if (!l) return null;
+    if (crags(z, x, y, l.i)) { const a = await atlas(9, x, y, l.i); if (a) { g2.clearRect(0, 0, 256, 256); g2.drawImage(a.im, a.sx, a.sy, 256, 256, 0, 0, 256, 256); return g2.getImageData(0, 0, 256, 256).data; } }
     if (z > 8) { const s = z - 8, n = 256 >> s, a = await atlas(8, x >> s, y >> s, l.i); if (!a) return null; // nearer than the closest pictures: a finer surface under the same picture
       const i0 = (x % (1 << s)) * n, j0 = (y % (1 << s)) * n; g2.clearRect(0, 0, 256, 256); g2.imageSmoothingEnabled = true; g2.imageSmoothingQuality = 'high'; g2.drawImage(a.im, a.sx + i0, a.sy + j0, n, n, 0, 0, 256, 256); return g2.getImageData(0, 0, 256, 256).data; }
     if (z < 3 && !AT.has(resolveAtlas(`a_${z}_0_0_${l.i}`))) { const n = 256 << (3 - z), a = await atlas(3, 0, 0, l.i); if (!a) return null; // far views: read from the level-3 sheet
@@ -243,7 +246,7 @@ async function build() {
       }
     }
     const surface = await terrain;
-    return r && { tex: tex0(hit ? r.out.slice() : r.out), dz: r.dz, dzPast: surface ? null : oldPast(z, x, y, y0), look: y0 < FIRSTMAP, ownShade: y0 < FIRSTMAP && !!PRE.ownShade, paper: eraAt(y0)?.kind === 'era', ink: inkOf(z, x, y, y0), ...surface };
+    return r && { tex: tex0(hit ? r.out.slice() : r.out), dz: r.dz, dzPast: surface ? null : oldPast(z, x, y, y0), look: y0 < FIRSTMAP, ownShade: y0 < FIRSTMAP && !!PRE.ownShade, level: y0 < FIRSTMAP && cat.level || 1, paper: eraAt(y0)?.kind === 'era', ink: inkOf(z, x, y, y0), ...surface };
   };
   const paint1 = async (key, z, x, y, y0) => {
     const era = eraAt(y0), E = await tile(era, z, x, y), P = await tile(PRE, z, x, y);
@@ -279,7 +282,7 @@ async function build() {
   };
   // the files a tile of the year on the dial is drawn from (stream.js fetches them ahead of the view)
   const sideOf = z => S0 / 2 ** z;
-  const filesOf = (z, x, y) => { const out = [], n = N(z), add = (l, z, x, y) => { if (z > 8) { x >>= z - 8; y >>= z - 8; z = 8; } const id = resolveAtlas(`a_${z}_${Math.floor(x / n)}_${Math.floor(y / n)}_${l.i}`); if (AT.has(id)) out.push(historyURL(fileOf(id), cat)); };
+  const filesOf = (z, x, y) => { const out = [], n = N(z), add = (l, z, x, y) => { if (z > 8 && !crags(z, x, y, l.i)) { x >>= z - 8; y >>= z - 8; z = 8; } const id = resolveAtlas(`a_${z}_${Math.floor(x / n)}_${Math.floor(y / n)}_${l.i}`); if (AT.has(id)) out.push(historyURL(fileOf(id), cat)); };
     if (Y >= 2024) return out; for (const l of [eraAt(Y), PRE]) if (l) { if (z <= L5 || D5.has(`5/${x >> (z - L5)}/${y >> (z - L5)}`)) add(l, z, x, y); if (z > L5) add(l, L5, x >> (z - L5), y >> (z - L5)); }
     if (Y < FIRSTMAP && cat.relief && sideOf(z) < cat.relief.overviewStep * (NV - 1)) { const k = sideOf(z) / cat.relief.step / cat.relief.samples; out.push(historyURL(`hist/relief_${Math.floor(x * k)}_${Math.floor(y * k)}.webp`, cat)); }
     if (Y < FIRSTMAP) { const id = fineId(z, x, y); if (id) out.push(historyURL('hist/' + id + '.avif', cat)); }
@@ -326,9 +329,12 @@ async function build() {
     let under = 0, over = 0, gone = 0; // the fading tiles all share one opacity
     for (const { visible, material: m } of set.group.children) { if (!visible || !m.map) continue; const photo = m.map.isDataTexture ? 0 : 1; if (m.transparent) { gone = m.opacity; over = photo; } else under = photo; }
     return under * (1 - gone) + over * gone; };
+  // water in the creeks of the 1500s, on the ground of the years before the first map
+  const creeks = createCreeks({ THREE, parent: model, camera: cc.camera, renderer: cc.renderer, url: historyURL('hist/creeks.bin', cat), mask: cc.maskT, span: [W, H], curve: cc.curveK, changed: () => cc.kick(3) });
   let water = [];
   const b0 = scene.onBeforeRender, a0 = scene.onAfterRender;
   scene.onBeforeRender = function (...a) { if (b0) b0.apply(this, a);
+    creeks.show(live && set.group.visible && paintYear < FIRSTMAP && photoShare() < .5); if (creeks.tick()) cc.kick(2);
     if (live) { const k = photoShare(); water = model.children.filter(o => today(o) && o.visible).map(o => [o, o.material.opacity]); for (const [o, full] of water) { o.visible = k > 0; o.material.opacity = full * k; } } };
   scene.onAfterRender = function (...a) { for (const [o, full] of water) { o.visible = true; o.material.opacity = full; } water = []; if (a0) a0.apply(this, a); };
   return set;

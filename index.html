@@ -26,8 +26,8 @@ canvas{display:block;width:100%;height:100%;touch-action:none}
 #coinbox>#coin{position:fixed;inset:0;width:100vw;height:100vh;opacity:0;transition:opacity .35s}#coinbox>#coin.on{opacity:1}
 #loadbarcv{position:relative;z-index:1;width:160px;height:3px;display:block}
 #loadtrack{display:none;width:160px;height:3px;background:#ffffff22;border-radius:2px;overflow:hidden}#loadtrack.on{display:block}
-/* the map's buttons and panels stay hidden until the camera has flown through the coin, then fade in */
-body.intro>*:not(#load):not(#map){opacity:0!important;pointer-events:none!important}body.uiin>*:not(#load):not(#map){transition:opacity .7s}
+/* the map's buttons and panels stay hidden until the camera has flown through the coin, then fade in; the seal is never see-through, so it appears at once */
+body.intro>*:not(#load):not(#map){opacity:0!important;pointer-events:none!important}body.uiin>*:not(#load):not(#map):not(#seal){transition:opacity .7s}
 #load i{display:block;height:100%;width:0;background:#cfd8df;transition:width .2s}
 #sitenav{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}#sitenav:focus-within{position:fixed;width:auto;height:auto;clip:auto;left:8px;top:8px;z-index:2147483001;background:#101418;padding:8px 12px;border-radius:8px}#sitenav a{color:#f2b65a;margin-right:12px;font:14px system-ui,sans-serif}
 /* phones: readable text and pins big enough to tap (the tab scripts' own phone sizes were 8.5-10 px); 'html body' outranks their later style blocks */
@@ -222,7 +222,7 @@ function loadJSON(path) {
   return sharedData.get(path);
 }
 const historyCatalog = () => loadJSON('hist/catalog.json');
-const NEWS_MODULE = 'news.js?v=16';
+const NEWS_MODULE = 'news.js?v=17';
 const WARM = ['news.json', 'categories.json', 'bridge3d.json', 'bridges3d.json', 'news.js', 'calendar.js', 'bounds.js', 'hist_ground.js', 'hist_water.js', 'hist_franks.js', 'seams.js', 'terrain.js', 'region_tin.json.gz', 'calendar.json', 'culture.json', 'culture.js', 'bounds/towns.json', 'bounds/places.json', 'weather.js', 'guestbook.js', 'systems.js', 'fb.js', 'gb_towns.json',
   ...Object.keys(SIZES).filter(k => /^hist\/a_[0-4]_\d+_\d+_0\.webp$/.test(k)), ...Object.keys(SIZES).filter(k => /^tpk_naip\/(h_3_\d+_\d+_[45]\.webp|f_[45]_\d+_\d+\.avif)$/.test(k))]; /* and today's photo map at the two next sharper levels and the opening History ground down to level 4 */ // History's map atlases for the opening view are fetched by hist_ground.js (ccHistReady) behind the coin
 // the plan: everything the loading screen fetches, listed at the start so the bar's total is known from the first byte

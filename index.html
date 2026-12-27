@@ -26,8 +26,8 @@ canvas{display:block;width:100%;height:100%;touch-action:none}
 #coinbox>#coin{position:fixed;inset:0;width:100vw;height:100vh;opacity:0;transition:opacity .35s}#coinbox>#coin.on{opacity:1}
 #loadbarcv{position:relative;z-index:1;width:160px;height:3px;display:block}
 #loadtrack{display:none;width:160px;height:3px;background:#ffffff22;border-radius:2px;overflow:hidden}#loadtrack.on{display:block}
-/* the map's buttons and panels stay hidden until the camera has flown through the coin, then fade in */
-body.intro>*:not(#load):not(#map){opacity:0!important;pointer-events:none!important}body.uiin>*:not(#load):not(#map){transition:opacity .7s}
+/* the map's buttons and panels stay hidden until the camera has flown through the coin, then fade in; the seal is never see-through, so it appears at once */
+body.intro>*:not(#load):not(#map){opacity:0!important;pointer-events:none!important}body.uiin>*:not(#load):not(#map):not(#seal){transition:opacity .7s}
 #load i{display:block;height:100%;width:0;background:#cfd8df;transition:width .2s}
 #sitenav{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}#sitenav:focus-within{position:fixed;width:auto;height:auto;clip:auto;left:8px;top:8px;z-index:2147483001;background:#101418;padding:8px 12px;border-radius:8px}#sitenav a{color:#f2b65a;margin-right:12px;font:14px system-ui,sans-serif}
 /* phones: readable text and pins big enough to tap (the tab scripts' own phone sizes were 8.5-10 px); 'html body' outranks their later style blocks */
@@ -83,6 +83,7 @@ import { OrbitControls } from './OrbitControls.js';
 import { makeWall } from './walls.js?v=2';
 import { setupTiles } from './tiles.js?v=12';
 import { createStream } from './stream.js';
+import { createNav } from './nav.js';
 import { historyURL } from './hist_water.js?v=3';
 {
 // Earth's curve, at true size like everything else: the ground falls away from the county's middle by
@@ -400,7 +401,6 @@ controls.minDistance = 20; controls.maxDistance = 400000; controls.zoomToCursor 
 // one finger or the mouse pans, two fingers or the wheel zoom
 if (LIGHT) { model.traverse(o => { if (o.isMesh && (o === wallMesh || o.material === baseM)) o.visible = false; }); shadow.visible = false;
   controls.target.set(0, 0, 0); controls.minPolarAngle = controls.maxPolarAngle = 0; controls.enableRotate = false; controls.screenSpacePanning = true;
-  controls.mouseButtons.LEFT = THREE.MOUSE.PAN; controls.touches.ONE = THREE.TOUCH.PAN; controls.touches.TWO = THREE.TOUCH.DOLLY_PAN;
   const bb = new THREE.Box3(); model.updateMatrixWorld(true); model.traverseVisible(o => { if (o.isMesh && o.geometry) { if (!o.geometry.boundingBox) o.geometry.computeBoundingBox(); bb.union(o.geometry.boundingBox.clone().applyMatrix4(o.matrixWorld)); } });
   const c = bb.getCenter(new THREE.Vector3()), sz = bb.getSize(new THREE.Vector3());   // the county's visible surface
   const a = innerWidth / Math.max(1, innerHeight), t = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)), d = Math.max((sz.z / 2) / (.80 * t), (sz.x / 2) / (.94 * t * a));
@@ -480,21 +480,8 @@ const NEAREST = 50, closest = () => { if (aerMeta && aerMeta.fine) return NEARES
 const keepAbove = () => { const p = camera.position, g = ground(p.x, p.z), cl = closest(); controls.minDistance = cl; if (g !== null && p.y < g + cl && p.y > g - 10500) p.y = g + cl;
   // close in, the point the camera turns around and zooms toward sits on the ground, not inside the block under it
   const t = controls.target; if (p.distanceTo(t) < 3000) { const tg = ground(t.x, t.z); if (tg !== null && t.y < tg - 1) t.y = tg; } };
-// Every drag or zoom starts from the ground in the middle of the screen. Zooming at a spot off center used to leave the point the
-// camera turns around hanging in the air close in front of it; a drag is measured by that distance, so the map barely moved.
-const lookD = new THREE.Vector3(), lookF = new THREE.Vector3();
-const reach = (nx, ny) => { const p = camera.position; lookD.set(nx, ny, .5).unproject(camera).sub(p).normalize(); if (lookD.y > -.03) return 0;
-  for (let t = 0, i = 0; i < 400 && t < 3e5; i++) { const x = p.x + lookD.x * t, z = p.z + lookD.z * t, h = p.y + lookD.y * t - (ground(x, z) ?? -window.ccDrop(x, z)); if (h < .5) return i ? t : 0; t += Math.max(.5, h * .6); } return 0; };
-const aim = e => { if (e.target !== renderer.domElement || !controls.enabled || covered) return; camera.updateMatrixWorld(); const p = camera.position, h = p.y - (ground(p.x, p.z) ?? 0); let t = reach(0, 0); controls.panSpeed = 1; controls.flatPan = 0;
-  const c = reach(e.clientX / innerWidth * 2 - 1, 1 - e.clientY / innerHeight * 2), cd = c && c * lookD.dot(camera.getWorldDirection(lookF)); if (h < 0 || !t && !c) return; camera.getWorldDirection(lookF);
-  // looking far across the land, the turning point stays within a few heights of the camera, so a turn or a zoom never flings it away
-  t = Math.min(t || 1e9, Math.max(4 * h, 60)); if (e.type === 'wheel' && cd) t = Math.min(t, cd); t = Math.max(t, controls.minDistance);
-  // a tilt stops just above level, so the camera never swings down into the ground
-  if (controls.enableRotate) controls.maxPolarAngle = Math.max(1.5, Math.acos(Math.max(-1, Math.min(1, -lookF.y))));
-  controls.target.copy(p).addScaledVector(lookF, t); if (e.type === 'pointerdown') { controls.flatPan = -lookF.y > .25 ? -lookF.y : 0; if (cd) controls.panSpeed = Math.min(12, Math.max(.1, cd / t)); } };
-for (const ev of ['pointerdown', 'wheel']) addEventListener(ev, aim, { capture: true, passive: true });
-// up and down drags slide along the ground instead of lifting the camera
-{ const up = controls._panUp; controls._panUp = function (d, m) { const f = this.flatPan; if (!f) return up.call(this, d, m); this.screenSpacePanning = false; up.call(this, d / f, m); this.screenSpacePanning = true; }; }
+// dragging, turning, tilting and zooming, the limits that keep the view on the map, and the on-screen buttons
+window.cc.nav = createNav({ THREE, camera, controls, ground, grid: () => gF, cx, cy, flat: LIGHT, ready: () => !covered });
 // draw only when something changed: the camera moved, tiles are loading or arrived, or the viewer touched the page;
 // otherwise a frame every half second. While moving, the drawing resolution follows the frame time (down to 1 pixel per
 // screen point when frames take over 25 ms, back up to the screen's own when under 14 ms).

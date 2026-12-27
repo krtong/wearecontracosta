@@ -17,8 +17,7 @@ const ALL = data.items, HIST = ALL.filter(d => d.kind === 'history'), NOWALL = A
 let NOW = NOWALL, cat = ''; // interest category filter; categories.json
 const CATS = await window.cc.loadJSON('categories.json').catch(() => null);
 const catsOf = d => !CATS ? [] : CATS.tags[d.id] || d.cats || CATS.topics[d.topic] || [];
-const groupOf = c => (CATS && (CATS.pairs || []).find(p => p[0] === c) || [])[2] || [c]; // a pair shows two topics at once, each in its own colour
-const inCat = (d, c) => !c || groupOf(c).some(g => catsOf(d).includes(g));
+const inCat = (d, c) => !c || catsOf(d).includes(c);
 const CCOL = Object.fromEntries((CATS ? CATS.categories : []).map(c => [c[0], c[2]]));
 // History colours: events grouped by their dataset category
 const HGROUPS = [['native', 'Native peoples', '#e8a75a', ['indigenous']], ['colonial', 'Spanish and Mexican era', '#d0644a', ['mission', 'rancho', 'exploration']],
@@ -29,7 +28,7 @@ const HGROUPS = [['native', 'Native peoples', '#e8a75a', ['indigenous']], ['colo
 const HG_OF = Object.fromEntries(HGROUPS.flatMap(([g, , , cs]) => cs.map(c => [c, g]))), HG_COL = Object.fromEntries(HGROUPS.map(g => [g[0], g[2]]));
 const hgOf = d => HG_OF[d.cat] || 'towns';
 let hcat = '', HISTF = HIST;
-const colOf = d => { if (d.kind === 'history') return HG_COL[hgOf(d)] || ''; if (d.kind !== 'issue') return ''; const cs = catsOf(d); return CCOL[cat && groupOf(cat).find(c => cs.includes(c)) || cs[0]] || ''; }; // dot colour by topic
+const colOf = d => { if (d.kind === 'history') return HG_COL[hgOf(d)] || ''; if (d.kind !== 'issue') return ''; const cs = catsOf(d); return CCOL[cat && cs.includes(cat) ? cat : cs[0]] || ''; }; // dot colour by topic
 let mode = 'now', list = NOW, sel = null;
 
 // ---- time scales: News = months, History = piecewise so recent centuries get room
@@ -131,7 +130,6 @@ let topicRows, setTopic; // the same list, for the drop-down under News
 // colour key: a Key button opens the list of topic colours; pick one to show only that topic, or All
 { const kb = $('#keyb'), km = $('#keym'), esc2 = t => String(t).replace(/[&<>"]/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[m]);
   const rowsNow = () => { const on = NOWALL.filter(d => life(d) > .02), n = c => on.filter(d => inCat(d, c)).length, R = (CATS ? CATS.categories : []).filter(([c]) => n(c)).map(([c, l, col]) => [c, l, col, n(c)]);
-    for (const [c, l, two] of CATS && CATS.pairs || []) { const i = R.findIndex(r => r[0] === two[1]), a = R.some(r => r[0] === two[0]); if (i >= 0 && a) R.splice(i + 1, 0, [c, l, `linear-gradient(90deg, ${CCOL[two[0]]} 50%, ${CCOL[two[1]]} 50%)`, n(c)]); }
     return [['', 'All topics', null, on.length], ...R]; };
   const rowsHist = () => { const n = g => HIST.filter(d => hgOf(d) === g).length; return [['', 'All history', null, HIST.length]].concat(HGROUPS.filter(([g]) => n(g)).map(([g, l, col]) => [g, l, col, n(g)])); };
   topicRows = rowsNow; const cur = () => mode === 'hist' ? hcat : cat;
@@ -618,7 +616,7 @@ function drawShapes() {
       g2.fillStyle = sh.kind === 'city' ? '#fff' : st.s; lines.forEach((l, i) => { g2.strokeText(l, lx, ly + i * lh); g2.fillText(l, lx, ly + i * lh); }); });
   }
   if (open && sel.counts) drawCounts(sel.counts, cam, v, w, h, labels, placed);
-  else if (mode === 'now' && window.ccLayers.areas && !open && cat && groupOf(cat).includes('homeless')) for (const d of NOW) if (d.counts && life(d) > .02) drawCounts(d.counts, cam, v, w, h, null, placed, d); // the topic itself shows where people were counted; a tap opens the count
+  else if (mode === 'now' && window.ccLayers.areas && !open && cat === 'homeless') for (const d of NOW) if (d.counts && life(d) > .02) drawCounts(d.counts, cam, v, w, h, null, placed, d); // the topic itself shows where people were counted; a tap opens the count
   if (open && sel.alpr && LAY.alpr) drawAlpr(cam, v, w, h);
   g2.globalAlpha = 1; labels.forEach(f => f());
 }
@@ -670,7 +668,7 @@ drawTrack(); $('#head').style.display = 'none'; addEventListener('resize', drawT
 import('./hist_ground.js?v=13'); // History tab: historic creeks and marshes painted into the terrain, not an overlay
 
 // The seal, top left: pointing at it slides the tabs out (end of this file); a click closes the card, eases the camera back to the overview and resumes the slow spin.
-// Quiet (75%) while the map turns on its own, brighter once the visitor has moved the map or opened a card.
+// Always solid. The class 'moved' says the visitor has moved the map or opened a card, so a tap flies back (see the menu below).
 (() => {
 
   const b = document.createElement('button'); b.id = 'seal'; b.setAttribute('aria-label', 'Menu, and back to the whole county'); document.body.append(b);
@@ -730,17 +728,19 @@ import('./hist_ground.js?v=13'); // History tab: historic creeks and marshes pai
   open(); addEventListener('hashchange', open); })();
 // the menu: the tabs slide out of the seal, and most of them have a drop-down (News: topics, History: eras, the others: whatever their menu() lists).
 // With a mouse it opens on pointing and folds away again; on a touch screen a tap on the seal opens it and a tap on a tab opens its drop-down.
+// When the map first appears it is already open, for GREET ms, so visitors know it exists; using it in that time leaves it to them.
 (() => {
+  const GREET = 5000;
   const seal = $('#seal'), row = $('#mode'), drop = document.createElement('div'); drop.id = 'navm'; drop.setAttribute('role', 'menu'); document.body.append(drop);
   const esc = t => String(t).replace(/[&<>"]/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[m]);
   const keyOf = b => b.dataset.tab || b.dataset.m, btnOf = k => row.querySelector(`[data-tab="${k}"], [data-m="${k}"]`);
   const eraRows = () => ERAS.map(([e, y], i) => [String(i), e.split(/\s*[(:]\s*/)[0], null, y > 1700 ? Math.round(y) : '', mode === 'hist' && !extTab && ERAS.filter(q => q[1] <= (window.ccHistYear ?? 1700)).length - 1 === i]);
   const MENU = { now: () => topicRows().map(r => [...r, mode === 'now' && !extTab && r[0] === cat]), hist: eraRows }, rowsOf = k => MENU[k] || tabs.get(k)?.menu;
-  let at = null, timer = 0, touch = false; // at: the tab whose drop-down is open
+  let at = null, timer = 0, touch = false, greet = 0; // at: the tab whose drop-down is open; greet: when the opening showing ends
   const isOpen = () => document.body.classList.contains('ccnav');
   const mark = () => { for (const b of row.children) b.classList.toggle('at', keyOf(b) === at); }; // the tab whose drop-down hangs below it
   const shutDrop = () => { at = null; mark(); drop.classList.remove('open'); };
-  const shut = () => { clearTimeout(timer); shutDrop(); document.body.classList.remove('ccnav'); };
+  const shut = () => { clearTimeout(timer); greet = 0; shutDrop(); document.body.classList.remove('ccnav'); };
   const open = () => { clearTimeout(timer); document.body.classList.add('ccnav'); };
   const place = b => { const r = b.getBoundingClientRect(), R = row.getBoundingClientRect(); drop.style.minWidth = Math.round(r.width) + 'px'; drop.style.top = Math.round(R.bottom - 1) + 'px'; drop.style.left = Math.round(Math.max(6, Math.min(R.right - 17 - drop.offsetWidth, r.left))) + 'px'; };
   async function openDrop(k) {
@@ -757,9 +757,10 @@ import('./hist_ground.js?v=13'); // History tab: historic creeks and marshes pai
   addEventListener('click', e => { const b = e.isTrusted && e.target.closest?.('#mode button'); if (!b) return; const k = keyOf(b); e.stopImmediatePropagation();
     if (rowsOf(k) && (touch || tabs.get(k)?.needs)) { if (touch && at === k) shutDrop(); else openDrop(k); return; }
     if (touch) shut(); else shutDrop(); go(k, ''); }, true);
-  addEventListener('pointerdown', e => { touch = e.pointerType !== 'mouse'; if (isOpen() && !e.target.closest('#seal, #mode, #navm')) shut(); }, true);
+  addEventListener('pointerdown', e => { touch = e.pointerType !== 'mouse'; if (!isOpen()) return;
+    if (e.target.closest('#seal, #mode, #navm')) { clearTimeout(timer); greet = 0; } else if (performance.now() >= greet) shut(); else shutDrop(); }, true); // dragging the map right away does not cut the opening showing short
   seal.addEventListener('click', e => { if (!touch || !e.isTrusted) return; const was = isOpen(); was ? shut() : open(); if (!was || !seal.classList.contains('moved')) e.stopImmediatePropagation(); }, true);
-  const later = () => { clearTimeout(timer); timer = setTimeout(() => { if (!row.contains(document.activeElement) || !document.activeElement.matches(':focus-visible')) shut(); }, 450); };
+  const later = () => { clearTimeout(timer); timer = setTimeout(() => { if (!row.contains(document.activeElement) || !document.activeElement.matches(':focus-visible')) shut(); }, Math.max(450, greet - performance.now())); };
   for (const el of [seal, row, drop]) { el.addEventListener('pointerenter', e => { if (e.pointerType === 'mouse' && !e.buttons) open(); }); el.addEventListener('pointerleave', e => { if (e.pointerType === 'mouse') later(); }); }
   row.addEventListener('pointerover', e => { const b = e.pointerType === 'mouse' && e.target.closest('button'); if (b) openDrop(keyOf(b)); });
   // keyboard: the seal takes the focus and opens the row; down goes into the drop-down
@@ -767,5 +768,7 @@ import('./hist_ground.js?v=13'); // History tab: historic creeks and marshes pai
   addEventListener('keydown', e => { if (!isOpen()) return; const B = [...drop.children], i = B.indexOf(document.activeElement);
     if (e.key === 'Escape') { shut(); seal.focus(); } else if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && drop.classList.contains('open')) B[(i + (e.key === 'ArrowDown' ? 1 : i < 0 ? 0 : -1) + B.length) % B.length].focus(); else return;
     e.preventDefault(); e.stopPropagation(); }, true);
-  addEventListener('resize', shut);
+  addEventListener('resize', () => { if (performance.now() < greet) shutDrop(); else shut(); });
+  const hello = () => { if (document.body.classList.contains('intro')) return false; greet = performance.now() + GREET; open(); later(); return true; };
+  if (!hello()) { const w = new MutationObserver(() => { if (hello()) w.disconnect(); }); w.observe(document.body, { attributes: true, attributeFilter: ['class'] }); }
 })();

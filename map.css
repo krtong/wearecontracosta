@@ -163,9 +163,8 @@
 .stp { width: 20px; height: 20px; font-size: 13px; }
 }
 
-#seal{position:fixed;left:10px;top:calc(8px + env(safe-area-inset-top));width:46px;height:46px;border:0;padding:0;border-radius:50%;background:url(seal.webp) center/cover;cursor:pointer;z-index:22;opacity:.75;transition:opacity .3s,transform .2s;filter:drop-shadow(0 1px 3px rgba(0,0,0,.6))}
+#seal{position:fixed;left:10px;top:calc(8px + env(safe-area-inset-top));width:46px;height:46px;border:0;padding:0;border-radius:50%;background:url(seal.webp) center/cover;cursor:pointer;z-index:22;transition:transform .2s;filter:drop-shadow(0 1px 3px rgba(0,0,0,.6))}
 #seal:hover{transform:scale(1.06)}
-#seal.moved{opacity:1}
 @media (max-width:700px){#seal{width:34px;height:34px;left:6px;top:calc(6px + env(safe-area-inset-top))}}
 
 #cbody ul.zn{list-style:none;margin:8px 0 4px;padding:0;font-size:13px;line-height:1.45}
@@ -179,7 +178,6 @@
 box-shadow:inset 0 1.5px 0 rgba(255,238,190,.65),inset 0 -1.5px 0 rgba(94,62,22,.45),0 2px 7px rgba(0,0,0,.5);
 clip-path:inset(-4px 100% -12px 0);visibility:hidden;transition:clip-path .26s ease-out,visibility 0s .26s}
 body.ccnav #mode{clip-path:inset(-4px -10px -12px 0);visibility:visible;transition-delay:0s}
-body.ccnav #seal{opacity:1}
 body.ccnav #era{-webkit-mask-position:0 0;mask-position:0 0;transform:translateX(20px)} /* the era's name sits beside the seal; as the band slides out it is wiped away left to right, and comes back when the band goes in */
 #mode button{padding:0 10px;color:var(--engrave);font:600 13.5px/1 'Source Serif 4',Georgia,serif;letter-spacing:.035em;text-shadow:0 1px 0 rgba(255,240,200,.55)}
 #mode button:is(:hover,:focus-visible,.at){background:rgba(255,244,210,.38);outline:none}
@@ -197,3 +195,9 @@ body.ccnav #era{-webkit-mask-position:0 0;mask-position:0 0;transform:translateX
 body.ccnav #cat{visibility:hidden}
 #navm button{padding:10px 12px}}
 @media (prefers-reduced-motion:reduce){#mode,#era{transition:none}}
+/* the map's own controls (nav.js): north, tilt, zoom */
+#nav{position:fixed;left:12px;bottom:calc(92px + env(safe-area-inset-bottom));z-index:18;display:flex;flex-direction:column;border-radius:10px;overflow:hidden;background:rgba(14,16,20,.86);border:1px solid var(--line)}
+#nav button{width:36px;height:36px;padding:7px;font:600 13px/1 system-ui,-apple-system,Segoe UI,sans-serif;border:0;background:none;color:#eef0f2;cursor:pointer;touch-action:manipulation}#nav button+button{border-top:1px solid var(--line)}
+#nav button:hover{background:rgba(255,255,255,.12)}#nav button:focus-visible{outline:2px solid #f2b65a;outline-offset:-2px}
+#nav svg{display:block;width:100%;height:100%;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}#nav svg [fill]{stroke:none}
+#pins .pin{touch-action:none}

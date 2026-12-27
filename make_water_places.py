@@ -19,7 +19,7 @@ NAMES = {1: 'Diablo Water District', 2: 'Brentwood', 3: 'Antioch', 4: 'Discovery
          11: 'Pittsburg', 12: 'Golden State Water', 13: 'Dublin San Ramon Services District'}
 NO_MAP = 'We found no public map of its street pipes, so they aren’t drawn.'
 SUPPLIERS = {
-    8: ('EBMUD', '4,200 miles of pipe, 170 reservoirs and tanks, 133 pumping plants', 'Counts cover its whole area, including Oakland and Berkeley. Sierra snowmelt from the Mokelumne River supplies most of it. ' + NO_MAP,
+    8: ('EBMUD', '4,200 miles of pipe, 170 reservoirs and tanks, 133 pumping plants', 'Counts cover its whole area, including Oakland and Berkeley. Sierra snowmelt from the Mokelumne River supplies most of it. The green lines around San Ramon are its street mains, published by that city. We found no public map of the rest.',
         'https://www.ebmud.com/download_file/force/58536/735', 'EBMUD 2025 water plan'),
     9: ('CCWD', '778 miles of pipe, 40 reservoirs and tanks, 31 pump stations', 'Contra Costa Water District pumps from the Delta. It serves Concord, Clayton, Clyde, Pacheco, Port Costa and parts of Martinez, Pleasant Hill and Walnut Creek, and sells water to other suppliers. ' + NO_MAP,
         'https://contracostasda.specialdistrict.org/contra-costa-water-district', 'Contra Costa Special Districts Association'),
@@ -97,4 +97,4 @@ def main():
     print(len(kept), 'tank sites', sum(k[8] for k in kept), 'tanks', collections.Counter(NAMES[k[4]] for k in kept))
 
 
-main()
+if __name__ == '__main__': main()

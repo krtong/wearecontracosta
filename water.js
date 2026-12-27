@@ -12,6 +12,7 @@ export async function open(id, g) {
   const W = { spots: 1, groups: [RIVER, CANAL, AQUA, MAINS], pulse, width: [.8, .9, 1.2, 1.5, 2, 2.8, 3.4], metres: [.5, .6, .8, .8, 1.4, 2, 2.4] };
   const [places, ...L] = await Promise.all([fetch('sys/water3d.json').then(r => { if (!r.ok) throw Error('sys/water3d.json returned ' + r.status); return r.json(); }),
     g.lines('sys/water_mains.bin', { ...W, base: .95 }),
+    g.lines('sys/water_sanramon.bin', { ...W, base: .95 }), // from make_water_mains.py
     g.lines('sys/water_pipes.bin', { ...W, base: .95 }),
     g.lines('sys/water_both.bin', { ...W, pulse: pulse && { ...pulse, both: true }, base: .95 }),
     g.city('sys/city', { value: r => SUPPLY[r.water] })]);
@@ -19,5 +20,5 @@ export async function open(id, g) {
   const kinds = { plant: 'Treatment plant', res: 'Reservoir', pump: 'Pumping station', tank: 'Water tanks', edge: 'In and out of the county', store: 'Water storage', sup: 'Water supplier' };
   for (const k in kinds) kinds[k] = { label: kinds[k], color: k === 'edge' ? hex(AQUA) : k === 'store' ? hex(SUPPLY[6]) : hex(RIVER), dot: k === 'store' };
   for (const f of places) if (f.sup) f.c = hex(SUPPLY[f.sup]); else if (f.k === 'store') f.r = 3;
-  return { kinds, labels: places.map(f => ({ at: f.at, t: f.t || f.n, f })), pick: () => null, select: () => {}, key: [...LINES.map(([l, c, k]) => { const at = L.slice(0, 3).flatMap(x => x.spots(k)); return [l, hex(c), s => s.sees(at)]; }), ...NAMES.map(([l, i]) => [l, hex(SUPPLY[i]), s => s.tints.has(SUPPLY[i]) || i === 6 && s.near('store')])] };
+  return { kinds, labels: places.map(f => ({ at: f.at, t: f.t || f.n, f })), pick: () => null, select: () => {}, key: [...LINES.map(([l, c, k]) => { const at = L.slice(0, 4).flatMap(x => x.spots(k)); return [l, hex(c), s => s.sees(at)]; }), ...NAMES.map(([l, i]) => [l, hex(SUPPLY[i]), s => s.tints.has(SUPPLY[i]) || i === 6 && s.near('store')])] };
 }

@@ -181,31 +181,22 @@ async function build() {
     const col = 1 + (overview ? left : left % samples);
     const row0 = 1 + (overview ? top : top % samples);
     // Coarse tiles can extend beyond the county's southern edge. Tiles finer than the grid read between its points.
-    const at = (c, r) => { r = Math.min(height - 2, r); const i = Math.floor(c), j = Math.floor(r), u = c - i, v = r - j, p = j * width + i;
+    const at = (c, r) => { r = Math.min(height - (overview ? 2 : 1), r); const i = Math.floor(c), j = Math.floor(r), u = c - i, v = r - j, p = j * width + i;
       if (!u && !v) return grid[p]; return (grid[p] * (1 - u) + grid[p + (u ? 1 : 0)] * u) * (1 - v) + (grid[p + (v ? width : 0)] * (1 - u) + grid[p + (v ? width : 0) + (u ? 1 : 0)] * u) * v; };
-    // heights on the tile's vertices and one past each edge, so both sides of an edge get the same slope and light
-    const fs = z >= 8 ? 1.25 : 5, gap = side / (VN - 1), out = fine ? 1 : Math.max(1, 1 / stride), Q = VN + 2, H = new Float32Array(Q * Q);
-    const k0 = fine ? gap / fs : 0, n8 = 8 << Math.max(0, z - 8), fx = fine ? 1 + (x % n8) * side / fs : 0, fy = fine ? 1 + (y % n8) * side / fs : 0;
-    for (let j = 0; j < Q; j++) for (let i = 0; i < Q; i++) {
-      const dc = i === 0 ? -out : i === Q - 1 ? VN - 2 + out : i - 1, dr = j === 0 ? -out : j === Q - 1 ? VN - 2 + out : j - 1;
-      let v = at(col + dc * stride, row0 + dr * stride) / unitsPerMeter;
-      if (fine) { const c = Math.max(0, Math.min(fine.width - 1, fx + dc * k0)), r = Math.max(0, Math.min(fine.width - 1, fy + dr * k0)); v += GAP[fine.grid[r * fine.width + c]]; }
-      H[j * Q + i] = v;
-    }
+    const gap = side / (VN - 1), fs = z >= 8 ? 1.25 : 5, k = gap / fs, n = 8 << Math.max(0, z - 8), fx = 1 + (x % n) * side / fs, fy = 1 + (y % n) * side / fs;
+    // height in meters at a vertex, or part of a step from one
+    const ground = (i, j) => at(col + i * stride, row0 + j * stride) / unitsPerMeter + (fine ? GAP[fine.grid[(fy + j * k) * fine.width + fx + i * k]] : 0);
     const h = new Float32Array(VN * VN), normal = new Float32Array(3 * VN * VN);
+    for (let j = 0; j < VN; j++) for (let i = 0; i < VN; i++) h[j * VN + i] = ground(i, j);
+    // Slopes come from the vertices around each one. On the tile's edges, and between the points of the 10 m grid, they come from the
+    // sheet's own points on both sides, which the neighboring tile reads too, so the light meets.
+    const own = fine ? 1 / k : 1 / stride, end = VN - 1;
     for (let j = 0; j < VN; j++) for (let i = 0; i < VN; i++) {
-      const k = j * VN + i, q = (j + 1) * Q + i + 1;
-      h[k] = H[q];
-      let dx, dz;
-      if (fine || stride >= 1) {
-        dx = (H[q - 1] - H[q + 1]) / (gap * (2 + (i === 0 ? out - 1 : 0) + (i === VN - 1 ? out - 1 : 0)));
-        dz = (H[q - Q] - H[q + Q]) / (gap * (2 + (j === 0 ? out - 1 : 0) + (j === VN - 1 ? out - 1 : 0)));
-      } else { // between the grid's points: the grid's own slope
-        dx = (at(col + i * stride - 1, row0 + j * stride) - at(col + i * stride + 1, row0 + j * stride)) / (2 * space * unitsPerMeter);
-        dz = (at(col + i * stride, row0 + j * stride - 1) - at(col + i * stride, row0 + j * stride + 1)) / (2 * space * unitsPerMeter);
-      }
+      const p = j * VN + i, rough = !fine && stride < 1;
+      const dx = rough || !i || i === end ? (ground(i - own, j) - ground(i + own, j)) / (2 * own * gap) : (h[p - 1] - h[p + 1]) / (2 * gap);
+      const dz = rough || !j || j === end ? (ground(i, j - own) - ground(i, j + own)) / (2 * own * gap) : (h[p - VN] - h[p + VN]) / (2 * gap);
       const scale = 1 / Math.sqrt(1 + dx * dx + dz * dz);
-      normal[3 * k] = dx * scale; normal[3 * k + 1] = scale; normal[3 * k + 2] = dz * scale;
+      normal[3 * p] = dx * scale; normal[3 * p + 1] = scale; normal[3 * p + 2] = dz * scale;
     }
     return { height: h, normal, nv: VN };
   }

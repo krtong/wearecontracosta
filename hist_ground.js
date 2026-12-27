@@ -243,7 +243,7 @@ async function build() {
       }
     }
     const surface = await terrain;
-    return r && { tex: tex0(hit ? r.out.slice() : r.out), dz: r.dz, dzPast: surface ? null : oldPast(z, x, y, y0), look: y0 < FIRSTMAP, ink: inkOf(z, x, y, y0), ...surface };
+    return r && { tex: tex0(hit ? r.out.slice() : r.out), dz: r.dz, dzPast: surface ? null : oldPast(z, x, y, y0), look: y0 < FIRSTMAP, ownShade: y0 < FIRSTMAP && !!PRE.ownShade, paper: eraAt(y0)?.kind === 'era', ink: inkOf(z, x, y, y0), ...surface };
   };
   const paint1 = async (key, z, x, y, y0) => {
     const era = eraAt(y0), E = await tile(era, z, x, y), P = await tile(PRE, z, x, y);
@@ -284,7 +284,11 @@ async function build() {
     if (Y < FIRSTMAP && cat.relief && sideOf(z) < cat.relief.overviewStep * (NV - 1)) { const k = sideOf(z) / cat.relief.step / cat.relief.samples; out.push(historyURL(`hist/relief_${Math.floor(x * k)}_${Math.floor(y * k)}.webp`, cat)); }
     if (Y < FIRSTMAP) { const id = fineId(z, x, y); if (id) out.push(historyURL('hist/' + id + '.avif', cat)); }
     return out; };
-  const set = await cc.makeTiles({ filesOf, base: cc.topSet.base, manP: Promise.resolve(man.fine ? { ...man, fine: { ...man.fine, levels: Math.max(man.fine.levels, DEEP) } } : man), fine: true, maxLevel: DEEP, bounds: cat.relief?.bounds, allow, paint, water: true });
+  // the maps' light on 20 m ground (make_hist_light.py), for the far views; without it the coarse 3D ground alone is lit
+  const lightT = await fetch('hist_light.jpg').then(r => { if (!r.ok) throw Error('hist_light.jpg returned ' + r.status); return r.blob(); })
+    .then(b => createImageBitmap(b, { imageOrientation: 'flipY', colorSpaceConversion: 'none', ...(phone && { resizeWidth: 2000, resizeHeight: 1075, resizeQuality: 'high' }) }))
+    .then(im => { const t = new THREE.Texture(im); t.format = THREE.RedFormat; t.flipY = false; t.anisotropy = 4; t.onUpdate = () => { im.close(); t.onUpdate = null; }; t.needsUpdate = true; return t; }).catch(e => { console.warn(e); return null; });
+  const set = await cc.makeTiles({ lightT, filesOf, base: cc.topSet.base, manP: Promise.resolve(man.fine ? { ...man, fine: { ...man.fine, levels: Math.max(man.fine.levels, DEEP) } } : man), fine: true, maxLevel: DEEP, bounds: cat.relief?.bounds, allow, paint, water: true });
   if (!set) return null;
   set.closest = () => Y < FIRSTMAP ? 50 : 0; // meters: about as near as the photo map lets you go
   // Repaint when an era or a visible overlay changes.

@@ -4,7 +4,12 @@
 import { meldEdges } from './seams.js';
 // Weather uniforms for tile sets made without them (all off)
 let WXOFF = null;
-export async function setupTiles({ THREE, model, camera, renderer, maskT, shadeT, meta, cx, cy, lite = false, base = 'tiles/', manP = null, maxLevel = 99, bounds = null, paint = null, water = false, allow = null, wx = null, fine = false, filesOf = null }) {
+// The light on every History map: 2 pm on a clear mid-April day, the sun 51 degrees high from 232 degrees, a little warm, and the
+// blue of the sky. The two add up to exactly 1 in red, green and blue on level ground, so a map's colors show there as they are in its
+// picture; slopes toward the sun come out brighter and a touch warmer, slopes away from it darker and cooler. make_hist_light.py uses the same light.
+const HSUN = 'vec3(-0.4959, 0.7771, 0.3874)', HSUNC = 'vec3(0.828, 0.798, 0.752)', HSKYC = 'vec3(0.172, 0.202, 0.248)'; // toward the sun (east, up, south); shares of the light on level ground
+export async function setupTiles({ THREE, model, camera, renderer, maskT, shadeT, meta, cx, cy, lite = false, base = 'tiles/', manP = null, maxLevel = 99, bounds = null, paint = null, water = false, allow = null, wx = null, fine = false, filesOf = null, lightT = null }) {
+  // water: the History ground, lit as above. lightT: that light on 20 m ground (hist_light.jpg), for tiles too coarse to show the hills' shape
   // paint(key, z, x, y) may supply a texture plus either absolute relief or height offsets.
   let man;
   try { if (manP) man = await manP; else { const r = await fetch(base + 'manifest.json'); if (!r.ok) return null; man = await r.json(); } if (!man) return null; } catch (e) { return null; }
@@ -91,20 +96,20 @@ export async function setupTiles({ THREE, model, camera, renderer, maskT, shadeT
   const GAP = `vMaskUv.x < ${((554960 - meta.x0) / W).toFixed(5)} && vMaskUv.y > ${((4205950 - meta.y0) / H).toFixed(5)}`;
 
   // one material per tile (own photo), sharing the county mask so tiles stop at the county line
-  const makeMat = (tex, shaded, look = 0, ink = null) => { // ink: a picture of map lines and colors laid over the ground, its colors already multiplied by its alpha
+  const makeMat = (tex, shaded, look = 0, ink = null, far = 0, level = 1) => { // ink: a picture of map lines and colors laid over the ground, its colors already multiplied by its alpha. far: 1 takes the light from lightT. level: the light on level ground
     const m = new THREE.MeshStandardMaterial({ map: tex, roughness: 1, metalness: 0, side: THREE.DoubleSide });
     const quad = m.userData.quad = { value: new THREE.Vector4() }; // how much of each quarter finer tiles draw (0 to 1)
     const come = m.userData.come = { value: 1 }; // how far this tile has dissolved in over the coarser one
     m.onBeforeCompile = sh => {
-      sh.uniforms.cMask = { value: maskT }; sh.uniforms.cQuad = quad; sh.uniforms.cCome = come; if (water) { sh.uniforms.cLook = { value: look }; } if (ink) sh.uniforms.cInk = { value: ink }; sh.uniforms.cShade = { value: shadeT };
+      sh.uniforms.cMask = { value: maskT }; sh.uniforms.cQuad = quad; sh.uniforms.cCome = come; if (water) { sh.uniforms.cLook = { value: look }; sh.uniforms.cFar = { value: far }; sh.uniforms.cLevel = { value: level }; sh.uniforms.cLight = { value: lightT || shadeT }; } if (ink) sh.uniforms.cInk = { value: ink }; sh.uniforms.cShade = { value: shadeT };
       // Weather tab (weather.js): real sun or moon light, cast shadows of the hills and the clouds' shadows; off elsewhere
       const X0w = wx || WXOFF; sh.uniforms.cWxOn = X0w.on; sh.uniforms.cWxLit = X0w.lit; sh.uniforms.cWxCloud = X0w.cloud; sh.uniforms.cWxBox = X0w.box; sh.uniforms.cWxSun = X0w.dir; sh.uniforms.cWxH = X0w.h; sh.uniforms.cWxK = X0w.k; sh.uniforms.cWxN = X0w.night || WXOFF.night; sh.uniforms.cWxS = X0w.streets || WXOFF.streets; sh.uniforms.cWxSB = X0w.sbox || WXOFF.sbox; sh.uniforms.cWxNk = X0w.nk || WXOFF.nk; sh.uniforms.cRwOn = X0w.rwOn || WXOFF.rwOn; sh.uniforms.cRwR = X0w.rwR || WXOFF.rwR; sh.uniforms.cRwC = X0w.rwC || WXOFF.rwC;
       sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec2 vMaskUv; varying vec3 vWxP;')
         .replace('#include <begin_vertex>', `#include <begin_vertex>\nvWxP = (modelMatrix * vec4(position, 1.0)).xyz; vMaskUv = vec2((position.x + ${cx.toFixed(1)}) / ${W.toFixed(1)}, 1.0 - (position.z + ${cy.toFixed(1)}) / ${H.toFixed(1)});`);
-      sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform sampler2D cMask; uniform vec4 cQuad; uniform float cCome; uniform sampler2D cShade; varying vec2 vMaskUv;\nuniform float cWxOn, cWxH, cWxK, cWxNk, cRwOn, cRwR; uniform vec3 cRwC[32]; uniform sampler2D cWxLit, cWxCloud, cWxN, cWxS; uniform vec4 cWxBox, cWxSB; uniform vec3 cWxSun; varying vec3 vWxP;' + (water ? 'uniform float cLook;' : '') + (ink ? 'uniform sampler2D cInk;' : ''))
+      sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform sampler2D cMask; uniform vec4 cQuad; uniform float cCome; uniform sampler2D cShade; varying vec2 vMaskUv;\nuniform float cWxOn, cWxH, cWxK, cWxNk, cRwOn, cRwR; uniform vec3 cRwC[32]; uniform sampler2D cWxLit, cWxCloud, cWxN, cWxS; uniform vec4 cWxBox, cWxSB; uniform vec3 cWxSun; varying vec3 vWxP;' + (water ? 'uniform float cLook, cFar, cLevel; uniform sampler2D cLight;' : '') + (ink ? 'uniform sampler2D cInk;' : ''))
         .replace('#include <clipping_planes_fragment>', '#include <clipping_planes_fragment>\nif (texture2D(cMask, vMaskUv).r < 0.5) discard;\n{ vec2 qs = step(0.5, vMapUv); float dq = mix(mix(cQuad.z, cQuad.w, qs.x), mix(cQuad.x, cQuad.y, qs.x), qs.y), dn = fract(52.9829189 * fract(dot(floor(gl_FragCoord.xy), vec2(0.06711056, 0.00583715)))); if (dn < dq || dn >= cCome) discard; }')
         // the photo's missing rectangle (black) takes a plain bay-water colour like the photo's nearby water; nothing outside it is changed
-        .replace('#include <map_fragment>', '#include <map_fragment>\n' + (water ? 'if (cLook < 0.0 && ' : 'if (') + GAP + ') { float nd = 1.0 - clamp(max(diffuseColor.r, max(diffuseColor.g, diffuseColor.b)) / 0.2, 0.0, 1.0); diffuseColor.rgb += vec3(0.37, 0.5, 0.44) * nd; }\n' /* in History only on today's photo (cLook -1); edge texels, part black, get only the missing part added, so no dark seam */ + (shaded ? '' : 'diffuseColor.rgb *= mix(' + SHADE + ', 1.0, cWxOn);') + (water ?
+        .replace('#include <map_fragment>', '#include <map_fragment>\n' + (water ? 'if (cLook < 0.0 && ' : 'if (') + GAP + ') { float nd = 1.0 - clamp(max(diffuseColor.r, max(diffuseColor.g, diffuseColor.b)) / 0.2, 0.0, 1.0); diffuseColor.rgb += vec3(0.37, 0.5, 0.44) * nd; }\n' /* in History only on today's photo (cLook -1); edge texels, part black, get only the missing part added, so no dark seam */ + (shaded || water ? '' : 'diffuseColor.rgb *= mix(' + SHADE + ', 1.0, cWxOn);') + (water ?
           // picture alpha = water code: bay < 0.75, creek ~0.784, land 1 (glossy water with the sky reflected, as hist_ground.js had it)
           // (so the drawn alpha is the material's opacity, not the picture's: a fading tile of a map change thins out)
           '\nfloat bay = clamp((0.75 - sampledDiffuseColor.a) * 4.0, 0.0, 1.0); float river = clamp(1.0 - abs(sampledDiffuseColor.a - 0.784) * 8.0, 0.0, 1.0) * (1.0 - bay); diffuseColor.a = opacity;' + (ink ? '\nvec4 ink = texture2D(cInk, vMapUv); diffuseColor.rgb = diffuseColor.rgb * (1.0 - ink.a) + ink.rgb;' : '') :
@@ -114,7 +119,7 @@ export async function setupTiles({ THREE, model, camera, renderer, maskT, shadeT
         // The vertical edge strips inherit the upward normals of the land.
         // Reversing those on their inner faces leaves a black dotted grid.
         .replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>' + '\nif (!gl_FrontFacing) normal = -normal;')
-        .replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\n' + (water ? 'if (cLook >= 0.0) { reflectedLight.directSpecular *= max(bay, river); reflectedLight.indirectSpecular *= max(bay, river); }\n' /* dry ground on the old maps has no shine: it laid a gray veil over dark soil and trees */ : '') + WXFS)
+        .replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\n' + (water ? 'reflectedLight.directSpecular *= max(bay, river); reflectedLight.indirectSpecular *= max(bay, river);\n' /* dry ground in History has no shine: it laid a gray veil over dark soil and trees */ : '') + WXFS + (water ? HISTFS : ''))
         .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>' + (water ? '\nfloat fres = 0.88 * pow(1.0 - abs(dot(normalize(vViewPosition), normal)), 4.0); totalEmissiveRadiance += bay * fres * vec3(0.30, 0.42, 0.55) * (1.0 - 0.55 * max(cLook, 0.0));' : ''))
         .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>' + (water ? '\nroughnessFactor = mix(mix(roughnessFactor, 0.08, bay), 0.4, river);' : '')); // some tile sets carry the shading in their pictures
     };
@@ -130,6 +135,10 @@ export async function setupTiles({ THREE, model, camera, renderer, maskT, shadeT
   float cd = (cu.x > 0.0 && cu.y > 0.0 && cu.x < 1.0 && cu.y < 1.0) ? texture2D(cWxCloud, cu).r : 0.0;
   float sv = mix(1.0, wl.r * (1.0 - cWxK * cd), cWxOn); reflectedLight.directDiffuse *= sv; reflectedLight.directSpecular *= sv; reflectedLight.indirectDiffuse *= mix(1.0, wl.g, cWxOn);
   if (cWxNk > 0.0) { vec2 nu = (vWxP.xz - cWxBox.xy) / cWxBox.zw; float nl = texture2D(cWxN, nu).r; vec3 pc = diffuseColor.rgb; float lu = dot(pc, vec3(0.3, 0.59, 0.11)), sa = max(pc.r, max(pc.g, pc.b)) - min(pc.r, min(pc.g, pc.b)); vec2 su = (vWxP.xz - cWxSB.xy) / cWxSB.zw; float rm = (su.x < 0.0 || su.x > 1.0 || su.y < 0.0 || su.y > 1.0) ? 0.0 : texture2D(cWxS, su).r; float lit = smoothstep(0.22, 0.6, lu) * (1.0 - smoothstep(0.04, 0.16, sa)) * rm; float lr = fract(sin(dot(floor(vWxP.xz / 90.0), vec2(12.9898, 78.233))) * 43758.5453); /* each 90 m of street has its own photocell level (weather.js lampsOn) */ totalEmissiveRadiance += (vec3(1.0, 0.72, 0.4) * lit * pow(nl, 1.3) * 1.4) * smoothstep(lr * 0.9, lr * 0.9 + 0.1, cWxNk) * cWxOn; } }`;
+  // History: its own fixed light in place of the page's, handing over to the Weather light while the rewind runs
+  const HISTFS = `\n{ vec3 hn = inverseTransformDirection(normal, viewMatrix); float hs = max(dot(hn, ${HSUN}), 0.0) / 0.7771, hk = 0.5 + 0.5 * hn.y;
+  if (cFar > 0.0) { float hl = texture2D(cLight, vMaskUv).r * 1.5; hs = max(hl - 0.202, 0.0) / 0.798; hk = min(hl / 0.202, 1.0); }
+  reflectedLight.directDiffuse = mix(diffuseColor.rgb * cLevel * (${HSUNC} * hs + ${HSKYC} * hk), reflectedLight.directDiffuse, cWxOn); reflectedLight.indirectDiffuse *= cWxOn; }`;
   // night: the towns' lights from space (NASA Black Marble, weather.js), switched on from sunset to sunrise; the glow sits on the
   // photo's grey street pixels (bright, unsaturated), only on roads (lights/mask_*.webp: Census TIGER 2024 roads widened by class,
   // Overture Maps building outlines cut out, so roofs, farmland and hills stay dark). a coloured-in look, not a night photo
@@ -172,7 +181,7 @@ export async function setupTiles({ THREE, model, camera, renderer, maskT, shadeT
     g.boundingSphere.radius += maxDrop(x0, z0, S);
     let tex; if (pt) tex = pt.tex; else { tex = new THREE.Texture(img); tex.flipY = true; tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 8; tex.needsUpdate = true; }
     tex.onUpdate = () => { const im = tex.image; if (im && im.getContext) im.width = im.height = 1; else if (im && im.data) im.data = null; }; // once on the GPU, drop the CPU copy (memory)
-    const mesh = new THREE.Mesh(g, makeMat(tex, man.shaded || !!pt?.height, pt ? (pt.look ? 1 : 0) : -1, pt?.ink)); // -1: no painted picture, today's photo
+    const mesh = new THREE.Mesh(g, makeMat(tex, man.shaded || !!pt?.height, pt ? (pt.look ? 1 : 0) : -1, pt?.ink, lightT && sp >= 20 && !pt?.ownShade ? 1 : 0, pt?.paper ? 0.8 : 1)); // white paper gets a little less light, or its sunny slopes could not show brighter // -1: no painted picture, today's photo
     mesh.userData.earlyRelief = !!pt?.height; mesh.userData.ink = pt?.ink; mesh.userData.nv = NV;
     mesh.visible = false;  mesh.matrixAutoUpdate = false; group.add(mesh); return mesh;
   };

@@ -35,7 +35,7 @@ async function build() {
   // tiles come in atlases, one webp per layer per block of tiles (levels 0-3: the whole level; deeper: 8x8 tiles), empty slots
   // transparent; a few decoded atlases are kept (phones: 4)
   const atlases = new Map(), KEEP = phone ? 4 : 6, N = z => z <= 3 ? 2 ** z : 8;
-  const resolveAtlas = key => cat.aliases?.[key] || key, AV = new Set(cat.layers.filter(l => l.avif).map(l => String(l.i))), fileOf = id => 'hist/' + id + (/^a_[89]/.test(id) || AV.has(id.slice(id.lastIndexOf('_') + 1)) ? '.avif' : '.webp');
+  const resolveAtlas = key => cat.aliases?.[key] || key, AV = new Set(L.filter(l => l.avif).map(l => String(l.i))), fileOf = id => 'hist/' + id + (/^a_[89]/.test(id) || AV.has(id.slice(id.lastIndexOf('_') + 1)) ? '.avif' : '.webp');
   const crags = (z, x, y, i) => z === 9 && AT.has(`a_9_${x >> 3}_${y >> 3}_${i}`); // rocky ground has pictures of its own at 0.6 m per dot
   let used = 0; // a sheet not asked for in 6 s: all are let go (the files stay on the device)
   setInterval(() => { if (!atlases.size || performance.now() - used < 6000) return; for (const q of atlases.values()) q.then(im => im && im.close && setTimeout(() => im.close(), 4000)); atlases.clear(); }, 3000);

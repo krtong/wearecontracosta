@@ -17,8 +17,7 @@ const ALL = data.items, HIST = ALL.filter(d => d.kind === 'history'), NOWALL = A
 let NOW = NOWALL, cat = ''; // interest category filter; categories.json
 const CATS = await window.cc.loadJSON('categories.json').catch(() => null);
 const catsOf = d => !CATS ? [] : CATS.tags[d.id] || d.cats || CATS.topics[d.topic] || [];
-const groupOf = c => (CATS && (CATS.pairs || []).find(p => p[0] === c) || [])[2] || [c]; // a pair shows two topics at once, each in its own colour
-const inCat = (d, c) => !c || groupOf(c).some(g => catsOf(d).includes(g));
+const inCat = (d, c) => !c || catsOf(d).includes(c);
 const CCOL = Object.fromEntries((CATS ? CATS.categories : []).map(c => [c[0], c[2]]));
 // History colours: events grouped by their dataset category
 const HGROUPS = [['native', 'Native peoples', '#e8a75a', ['indigenous']], ['colonial', 'Spanish and Mexican era', '#d0644a', ['mission', 'rancho', 'exploration']],
@@ -29,7 +28,7 @@ const HGROUPS = [['native', 'Native peoples', '#e8a75a', ['indigenous']], ['colo
 const HG_OF = Object.fromEntries(HGROUPS.flatMap(([g, , , cs]) => cs.map(c => [c, g]))), HG_COL = Object.fromEntries(HGROUPS.map(g => [g[0], g[2]]));
 const hgOf = d => HG_OF[d.cat] || 'towns';
 let hcat = '', HISTF = HIST;
-const colOf = d => { if (d.kind === 'history') return HG_COL[hgOf(d)] || ''; if (d.kind !== 'issue') return ''; const cs = catsOf(d); return CCOL[cat && groupOf(cat).find(c => cs.includes(c)) || cs[0]] || ''; }; // dot colour by topic
+const colOf = d => { if (d.kind === 'history') return HG_COL[hgOf(d)] || ''; if (d.kind !== 'issue') return ''; const cs = catsOf(d); return CCOL[cat && cs.includes(cat) ? cat : cs[0]] || ''; }; // dot colour by topic
 let mode = 'now', list = NOW, sel = null;
 
 // ---- time scales: News = months, History = piecewise so recent centuries get room
@@ -131,7 +130,6 @@ let topicRows, setTopic; // the same list, for the drop-down under News
 // colour key: a Key button opens the list of topic colours; pick one to show only that topic, or All
 { const kb = $('#keyb'), km = $('#keym'), esc2 = t => String(t).replace(/[&<>"]/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[m]);
   const rowsNow = () => { const on = NOWALL.filter(d => life(d) > .02), n = c => on.filter(d => inCat(d, c)).length, R = (CATS ? CATS.categories : []).filter(([c]) => n(c)).map(([c, l, col]) => [c, l, col, n(c)]);
-    for (const [c, l, two] of CATS && CATS.pairs || []) { const i = R.findIndex(r => r[0] === two[1]), a = R.some(r => r[0] === two[0]); if (i >= 0 && a) R.splice(i + 1, 0, [c, l, `linear-gradient(90deg, ${CCOL[two[0]]} 50%, ${CCOL[two[1]]} 50%)`, n(c)]); }
     return [['', 'All topics', null, on.length], ...R]; };
   const rowsHist = () => { const n = g => HIST.filter(d => hgOf(d) === g).length; return [['', 'All history', null, HIST.length]].concat(HGROUPS.filter(([g]) => n(g)).map(([g, l, col]) => [g, l, col, n(g)])); };
   topicRows = rowsNow; const cur = () => mode === 'hist' ? hcat : cat;
@@ -618,7 +616,7 @@ function drawShapes() {
       g2.fillStyle = sh.kind === 'city' ? '#fff' : st.s; lines.forEach((l, i) => { g2.strokeText(l, lx, ly + i * lh); g2.fillText(l, lx, ly + i * lh); }); });
   }
   if (open && sel.counts) drawCounts(sel.counts, cam, v, w, h, labels, placed);
-  else if (mode === 'now' && window.ccLayers.areas && !open && cat && groupOf(cat).includes('homeless')) for (const d of NOW) if (d.counts && life(d) > .02) drawCounts(d.counts, cam, v, w, h, null, placed, d); // the topic itself shows where people were counted; a tap opens the count
+  else if (mode === 'now' && window.ccLayers.areas && !open && cat === 'homeless') for (const d of NOW) if (d.counts && life(d) > .02) drawCounts(d.counts, cam, v, w, h, null, placed, d); // the topic itself shows where people were counted; a tap opens the count
   if (open && sel.alpr && LAY.alpr) drawAlpr(cam, v, w, h);
   g2.globalAlpha = 1; labels.forEach(f => f());
 }

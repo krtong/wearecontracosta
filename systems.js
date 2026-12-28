@@ -8,7 +8,7 @@ import { make3d } from './sys3d.js';
 // feat = { k: kind id, n: name, m: facts line, s: sentence, src, srcn, links: [[label, url]], shares: [share],
 //   p: [x, z] | l: [line, ...] | a: [ring, ...] (even-odd, so inner rings are holes),
 //   c: own colour, r: dot radius, g: short text in the dot, shape: 'flame'|'shield'|'sun'|'wind'|'bolt'|'battery'|'drop',
-//   lab: 1 = named from any distance, lp: [x, z] label place, flow: 1 = dashes move from first point to last,
+//   lab: 1 = named from any distance, close: 1 = named only from nearby, lp: [x, z] label place, flow: 1 = dashes move from first point to last,
 //   t: label on the map when it is not the name, exit: 'in'|'out'|'both' (xp: [x, z], xt: text) = arrow where it crosses the county edge,
 //   id / on: a facility lights up with the area whose id is its `on`; grp: 'x' or ['x', 'y'] = lights up together }
 // Scene: x = UTM10 E - centre, z = centre - N, metres at 1:1.
@@ -62,7 +62,7 @@ let G = null, L3 = null; // the 3D system on show
 const drop3 = () => { if (G) G.dispose(); G = L3 = null; };
 async function open3(id) { const g = G = make3d(cc), l = await (await IN3D[id]()).open(id, g); if (G !== g) return null; L3 = l;
   const Q = l.kinds, K = { id: 'st', label: SYS.find(s => s[0] === id)[1], one: id === 'fire' ? 'Fire station' : 'Police station', color: id === 'fire' ? '#d8402f' : '#2f6fd8', draw: 'dot', ...l.kind };
-  return { kinds: [], rows: l.key, K: Q || { st: K }, feats: l.labels.map(({ at, t, f }) => ({ ...f, k: Q ? f.k : 'st', grp: null, id: null, sid: f.id, t, p: [at[0], at[2]], y: at[1], col: Q ? Q[f.k].color : K.color, bare: 1, lab: 1, f3: f })) }; }
+  return { kinds: [], rows: l.key, K: Q || { st: K }, feats: l.labels.map(({ at, t, f }) => ({ ...f, k: Q ? f.k : 'st', grp: null, id: null, sid: f.id, t, p: [at[0], at[2]], y: at[1], col: f.c || (Q ? Q[f.k].color : K.color), bare: Q && Q[f.k].dot ? 0 : 1, lab: 1, f3: f })) }; }
 // ---- the year bar, for systems that have years
 let yb = null; const dropYear = () => { if (yb) yb.remove(); yb = null; document.body.classList.remove('sysyears'); };
 function yearBar(i) { yb = document.createElement('div'); yb.id = 'sysyear'; yb.innerHTML = `<input type="range" min="0" max="${D.years.length - 1}" value="${i}" aria-label="Year"><output></output>`; document.body.append(yb); document.body.classList.add('sysyears');

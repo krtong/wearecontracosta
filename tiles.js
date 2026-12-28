@@ -86,8 +86,8 @@ export async function setupTiles({ THREE, model, camera, renderer, maskT, shadeT
   // Hold the previous view until all visible tiles are ready, then crossfade the entire map.
   const FADE = 1500;
   let hold = null, holdS = new Map(), holdT = 0, fadeMs = FADE, outgoing = [];
-  const MAXQ = lite ? 4 : 16, SHARP = 1.0, KEEP = lite ? 180 : 250, RESTKEEP = lite ? 100 : 160; // phones: about 60 MB of tile pictures at most // phones: fewer parallel loads and a smaller cache, same sharpness
-  const queue = [], PR = Math.min(devicePixelRatio, 2);
+  const MAXQ = lite ? 4 : 16, SHARP = 1.0, KEEP = lite ? 200 : 250, RESTKEEP = lite ? 100 : 160; // phones: fewer parallel loads and a smaller cache, same sharpness
+  const queue = [], PR = Math.min(devicePixelRatio, lite ? 2.5 : 2); // the sharpness tiles are chosen for. A phone's screen has 3 pixels per point, but at 3 a low view took twice as many tiles as at 2, for a picture hardly sharper
 
   // Every map's colors reach the screen as they are in its pictures: only light and shadow change them, never saturation or a tint.
   const SHADE = 'texture2D(cShade, vMaskUv).r * 1.4'; // the hill shadows, about 1 on level ground

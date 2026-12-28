@@ -49,10 +49,11 @@ import simd
     // MARK: what is drawn
     private func path(_ k: String, close: Bool = false, _ p: @autoclosure () -> [[SIMD2<Float>]]) -> Lines.Path? { if let q = paths[k] { return q }; let q = lines?.path(p(), close: close); paths[k] = .some(q); return q }
     private func fill(_ k: String, _ p: @autoclosure () -> [[SIMD2<Float>]]) -> Lines.Area? { if let q = areas[k] { return q }; let q = lines?.area(p()); areas[k] = .some(q); return q }
-    /// A line with a dark one under it, so it shows on light and dark ground alike. Widths are the website's, at its phone scale.
+    private static let thin: Float = 0.4 // points on screen for each of the website's units
+    /// A line with a dark one under it, so it shows on light and dark ground alike. Widths are the website's.
     private func stroke(_ p: Lines.Path?, _ c: UInt32, _ a: Float = 1, _ w: Float, dash: SIMD2<Float>? = nil, dark: (alpha: Float, width: Float)? = nil, when: When = .always) {
-        guard let p else { return }; if let d = dark { marks.append((.line(p, 0, d.alpha, width: d.width * 0.6, dash: dash, behind: false), when)) }
-        marks.append((.line(p, c, a, width: w * 0.6, dash: dash, behind: false), when))
+        guard let p else { return }; if let d = dark { marks.append((.line(p, 0, d.alpha, width: d.width * Overlay.thin, dash: dash, behind: false), when)) }
+        marks.append((.line(p, c, a, width: w * Overlay.thin, dash: dash, behind: false), when))
     }
 
     private func refresh() {

@@ -49,10 +49,10 @@ import simd
     // MARK: pictures
     private func pin(_ color: UInt32, square: Bool, open: Bool) -> UIImage {
         let key = "pin\(color)\(square)\(open)"; if let i = pictures[key] { return i }
-        let d: CGFloat = open ? 20 : 12, size = CGSize(width: d + 12, height: d + 12), c = UIColor(color)
+        let d: CGFloat = open ? 12 : 7, size = CGSize(width: d + 12, height: d + 12), c = UIColor(color)
         let im = UIGraphicsImageRenderer(size: size).image { x in let g = x.cgContext; g.translateBy(x: size.width / 2, y: size.height / 2); if square { g.rotate(by: .pi / 4) }
             func disc(_ r: CGFloat, _ f: UIColor) { f.setFill(); let b = CGRect(x: -r, y: -r, width: 2 * r, height: 2 * r); (square ? UIBezierPath(roundedRect: b, cornerRadius: 2) : UIBezierPath(ovalIn: b)).fill() }
-            let k: CGFloat = square ? 0.85 : 1; if open { disc((d / 2 + 3) * k, .white) } else { disc((d / 2 + 1) * k, UIColor(white: 1, alpha: 0.6)) }; disc(d / 2 * k, UIColor(0x0b0d10)); disc((d / 2 - (open ? 3.4 : 2)) * k, c) }
+            let k: CGFloat = square ? 0.85 : 1; if open { disc((d / 2 + 1.5) * k, .white) } else { disc((d / 2 + 0.6) * k, UIColor(white: 1, alpha: 0.6)) }; disc(d / 2 * k, UIColor(0x0b0d10)); disc((d / 2 - (open ? 1.8 : 1)) * k, c) }
         pictures[key] = im; return im
     }
     private func picture(_ n: Name) -> UIImage {

@@ -46,11 +46,13 @@ struct MapScreen: UIViewRepresentable {
 @MainActor private enum Test {
     static func run(_ b: Board) {
         let d = UserDefaults.standard; guard ["tab", "year", "story", "menu", "list"].contains(where: { d.string(forKey: $0) != nil }) else { return }
+        let given = d.string(forKey: "view") != nil ? b.renderer?.camera?.view : nil
         Task { while b.stories == nil { try? await Task.sleep(for: .milliseconds(100)) }; b.fold()
             if let t = d.string(forKey: "tab").flatMap(Board.Tab.init) { b.show(t) }
             if let y = d.string(forKey: "year").flatMap(Double.init) { b.set(y) }
             if let i = d.string(forKey: "story"), let s = b.stories.flatMap({ s in (s.news + s.events + s.sites).first { $0.id == i } }) { b.show(s.kind == .issue ? .news : .history); b.select(s); b.full = d.bool(forKey: "full") }
             if let m = d.string(forKey: "menu") { b.menu = true; b.drop = Board.Tab(rawValue: m) }
-            if let l = d.string(forKey: "list") { b.picker = l == "layers" ? .layers : .key } }
+            if let l = d.string(forKey: "list") { b.picker = l == "layers" ? .layers : .key }
+            if let v = given { try? await Task.sleep(for: .seconds(2)); b.renderer?.camera?.set(v); b.renderer?.touch() } }
     }
 }

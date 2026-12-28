@@ -36,6 +36,7 @@ import simd
             else if n.beside { // clear of the pins and of the names already there: on its spot, just above it, or just below
                 guard !taken.dropFirst(firstName).contains(where: { $0.intersects(box) }), let dy = [0, -(s.height + 5), s.height + 5].first(where: { d in !taken.contains { $0.intersects(box.offsetBy(dx: 0, dy: d)) } }) else { l.isHidden = true; continue }
                 box.origin.y += dy }
+            else if let dy = [0, -(s.height + 1), s.height + 1].first(where: { d in !taken.dropFirst(firstName).contains { $0.intersects(box.offsetBy(dx: 0, dy: d)) } }) { box.origin.y += dy } // always shown; beside another such name where there is room
             taken.append(box); l.position = CGPoint(x: box.midX, y: box.midY); l.isHidden = false
         }
     }

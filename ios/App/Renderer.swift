@@ -44,8 +44,8 @@ import os
         let d = device, q = queue
         Task {
             do {
-                if !test.bool(forKey: "nointro") { let s = try await Task.detached(priority: .userInitiated) { try Seal(d, q) }.value; seal = s; wake = 5
-                    if let im = s.still(d, q, body: gold, pane: pane, depth: deep, dots: 240) { onSeal?(UIImage(cgImage: im)) } }
+                let s = try await Task.detached(priority: .userInitiated) { try Seal(d, q) }.value; if !test.bool(forKey: "nointro") { seal = s; wake = 5 }
+                if let im = s.still(d, q, body: gold, pane: pane, depth: deep, dots: 240) { onSeal?(UIImage(cgImage: im)) }
                 let p = try await Task.detached(priority: .userInitiated) { try Parts(d, q) }.value
                 (rockT, shadeT, waterT, maskT, lightT, grid, index, wide, sides, floor) = (p.rock, p.shade, p.water, p.mask, p.light, p.grid, p.index, p.wide, p.sides, p.floor); quarter = p.quarter; quarterWide = p.quarterWide; sideCount = p.sideCount
                 today = p.tiles; tiles = p.tiles; camera = Camera(p.county); fit(first: true)

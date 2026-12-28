@@ -29,8 +29,8 @@ struct TimeBar: View {
                 c.fill(Path(CGRect(x: 0, y: 18, width: w, height: 2)), with: .color(.white.opacity(0.14)))
                 var end = -CGFloat.infinity
                 for t in scale.ticks { let p = scale.place(t.y) * w, name = c.resolve(Text(t.name).font(Look.sans(11.5)).foregroundStyle(Look.quiet)), s = name.measure(in: CGSize(width: 200, height: 20))
-                    c.fill(Path(CGRect(x: p, y: 18, width: 1, height: 4)), with: .color(.white.opacity(0.14))); if p - s.width / 2 < end + 6 { continue }
-                    c.draw(name, at: CGPoint(x: p, y: 25), anchor: .top); end = p + s.width / 2 }
+                    c.fill(Path(CGRect(x: p, y: 18, width: 1, height: 4)), with: .color(.white.opacity(0.14))); let from = min(max(p - s.width / 2, 0), w - s.width); if from < end + 6 { continue }
+                    c.draw(name, at: CGPoint(x: from, y: 25), anchor: .topLeading); end = from + s.width }
                 for d in all where d.story !== open { c.opacity = max(board.tab == .history ? 0.42 : 0.15, board.strength(d.story)); c.fill(Path(ellipseIn: CGRect(x: d.at.x - 3.5, y: d.at.y - 3.5, width: 7, height: 7)), with: .color(Look.color(board.color(d.story)))) }
                 c.opacity = 1
                 if board.tab == .history { for y in OldMaps.changes { c.fill(Path(CGRect(x: scale.place(y) * w - 1, y: 12, width: 2, height: 13)), with: .color(Look.moment.opacity(0.75))) } }

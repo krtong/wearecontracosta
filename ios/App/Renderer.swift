@@ -4,6 +4,17 @@ import QuartzCore
 import simd
 import os
 
+/// Another ground drawn in place of today's, such as an old map. `draw` finds the frame (buffer 0) and depth already set, and must
+/// leave its own pipeline, tiles and textures behind it; the sides of the block and the shadow are drawn by the Renderer.
+@MainActor protocol Ground: AnyObject {
+    /// Chooses and loads what the view needs; true while it still changes, so frames keep coming.
+    func update(matrix: simd_float4x4, eye: SIMD3<Float>, focal: Float, now: Double) -> Bool
+    func draw(_ e: MTLRenderCommandEncoder)
+    /// false while today's photo should still be drawn under it (before it is ready, or while it fades in).
+    var covers: Bool { get }
+    func trim()
+}
+
 /// Draws the map (and the seal before it) into one layer, only while something is changing.
 @MainActor final class Renderer {
     struct Frame { var vp: simd_float4x4, eye: SIMD4<Float>, county: SIMD2<Float>, curve: Float, aspect: Float }
@@ -14,6 +25,10 @@ import os
     private let deep, over, none: MTLDepthStencilState
     private var grid, index, sides, floor: MTLBuffer?, sideCount = 0, rockT, shadeT, waterT, maskT, color, depth: MTLTexture?
     private var quarter = 0, last = 0.0, insets = UIEdgeInsets.zero
+    /// Drawn in place of today's photo while set.
+    var ground: Ground? { didSet { wake = max(wake, 10) } }
+    /// After every change of the view, once the map has landed: where pins and names move.
+    var onMove: ((Camera) -> Void)?
     var onSeal: ((UIImage) -> Void)?, onLanded: (() -> Void)?, onProblem: ((String) -> Void)?
     private let log = Logger(subsystem: "com.wearecontracosta.app", category: "map"), test = UserDefaults.standard
 
@@ -117,15 +132,16 @@ import os
         guard let c = camera, screen.x > 1 else { return }
         let atHome = first || length(c.view.target - c.home.target) < 1 && abs(c.view.far - c.home.far) < 1
         c.size = screen; c.top = Float(insets.top); c.bottom = Float(insets.bottom)
-        // held upright, the county's long side runs up the screen: from the Bay at the bottom to the Delta at the top
-        let up = screen.x < screen.y; c.home = c.whole(tilt: up ? 0.62 : 0.94, turn: up ? -.pi / 2 : 0.12); spread = c.spread(c.home)
+        // the website's own framing (frame.js): held upright, from the west, so the county's long side runs up the screen; sideways, from the south
+        let up = screen.x < screen.y, deg = Float.pi / 180; c.home = up ? c.whole(tilt: 44 * deg, turns: [-84 * deg, -94 * deg, -104 * deg]) : c.whole(tilt: 54 * deg, turns: [5 * deg]); spread = c.spread(c.home)
         if atHome { c.set(c.home) }
         if first, let s = test.string(forKey: "view") { let v = s.split(separator: ",").compactMap { Float($0) }; if v.count == 5 { c.set(Sight(target: SIMD3(v[0], c.county.ground(v[0], v[1]) ?? 0, v[1]), far: v[2], tilt: v[3], turn: v[4])) } }
         wake = max(wake, 5)
     }
+    func fly(to s: Sight, _ time: Double = 1.4) { guard let c = camera, landed else { return }; c.fly(s, time); touch() }
     func touch() { wake = max(wake, 20) }
     func home() { guard let c = camera, landed else { return }; c.fly(c.home, 1.4); touch() }
-    func lowMemory() { tiles?.trim(true); tiles?.most = 160; log.notice("low memory") }
+    func lowMemory() { tiles?.trim(true); tiles?.most = 160; ground?.trim(); log.notice("low memory") }
 
     // MARK: a frame
     func frame(_ link: CADisplayLink) {
@@ -139,6 +155,8 @@ import os
             else if tour(c, now) || c.step(now, dt) { wake = max(wake, 3) }
             tiles?.update(matrix: c.matrix, eye: c.view.eye, focal: Float(layer.drawableSize.height) / (2 * c.tanY), now: now)
             if tiles?.busy == true { wake = max(wake, 2) }
+            if let g = ground, landed, g.update(matrix: c.matrix, eye: c.view.eye, focal: Float(layer.drawableSize.height) / (2 * c.tanY), now: now) { wake = max(wake, 2) }
+            if landed, c.view != told || screen != toldSize { told = c.view; toldSize = screen; onMove?(c) }
         }
         guard wake > 0, let color, let depth, intro != nil || tiles != nil, let cb = queue.makeCommandBuffer(), let target = layer.nextDrawable() else { return }
         wake -= 1; drawn += 1
@@ -155,7 +173,8 @@ import os
         if stats { cb.addCompletedHandler { [weak self] b in let t = (b.gpuEndTime - b.gpuStartTime) * 1000; Task { @MainActor in self?.gpu.append(t) } } }
         cb.commit()
     }
-    private func land() { landed = true; onLanded?(); wake = max(wake, 10) }
+    private var told: Sight?, toldSize = SIMD2<Float>(0, 0)
+    private func land() { landed = true; if screen.x < screen.y, let c = camera, c.view == c.home { c.turnSlowly(by: -20 * .pi / 180) }; onLanded?(); wake = max(wake, 10) }
 
     private func map(_ e: MTLRenderCommandEncoder) {
         guard let c = camera, let tiles, let grid, let index, let sides, let floor else { return }
@@ -163,13 +182,14 @@ import os
         e.setVertexBytes(&f, length: MemoryLayout<Frame>.stride, index: 0)
         e.setDepthStencilState(none); e.setRenderPipelineState(shadow); e.setVertexBuffer(floor, offset: 0, index: 2); e.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6)
         e.setDepthStencilState(deep); e.setVertexBuffer(grid, offset: 0, index: 3); for (i, t) in [shadeT, waterT, maskT].enumerated() { e.setFragmentTexture(t, index: i + 1) }
-        for whole in [true, false] { e.setRenderPipelineState(whole ? solid : edge)
+        if ground?.covers != true { for whole in [true, false] { e.setRenderPipelineState(whole ? solid : edge)
             for d in tiles.draws where d.whole == whole {
                 var u = d.u; e.setVertexBytes(&u, length: MemoryLayout<TileU>.stride, index: 1); if !whole { e.setFragmentBytes(&u, length: MemoryLayout<TileU>.stride, index: 1) }
                 e.setVertexBuffer(d.tile.heights, offset: 0, index: 2); e.setFragmentTexture(d.tile.photo, index: 0)
                 if u.quads == .zero { e.drawIndexedPrimitives(type: .triangle, indexCount: quarter * 4, indexType: .uint16, indexBuffer: index, indexBufferOffset: 0) }
                 else { for q in 0..<4 where u.quads[q] < 1 { e.drawIndexedPrimitives(type: .triangle, indexCount: quarter, indexType: .uint16, indexBuffer: index, indexBufferOffset: q * quarter * 2) } }
-            } }
+            } } }
+        if landed { ground?.draw(e) }
         e.setRenderPipelineState(rock); e.setVertexBuffer(sides, offset: 0, index: 2); e.setFragmentTexture(rockT, index: 0); e.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: sideCount)
     }
 

@@ -24,7 +24,7 @@ final class Camera {
     init(_ c: County) { county = c }
 
     var aspect: Float { size.x / max(size.y, 1) }
-    func set(_ v: Sight) { view = v; flight = nil; glide = .zero; still = false }
+    func set(_ v: Sight) { view = v; flight = nil; drift = nil; glide = .zero; still = false }
 
     // MARK: matrices
     static func look(_ v: Sight) -> simd_float4x4 {
@@ -44,22 +44,35 @@ final class Camera {
         return normalize(r * x + u * y - f)
     }
 
+    /// Where a spot on the map is on screen, in points; nil when it is behind the camera. Heights are as stored: Earth's curve is taken off here.
+    func screenPoint(_ p: SIMD3<Float>) -> SIMD2<Float>? {
+        let q = matrix * SIMD4(p.x, p.y - County.drop(p.x, p.z), p.z, 1); guard q.w > 1 else { return nil }
+        return SIMD2((q.x / q.w + 1) / 2 * size.x, (1 - q.y / q.w) / 2 * size.y)
+    }
+    /// The spot on the ground under a point of the screen; nil in the sky or off the county.
+    func spot(at p: SIMD2<Float>) -> SIMD3<Float>? {
+        let e = view.eye, d = ray(p); guard let t = county.reach(e, d) else { return nil }; let q = e + d * t; return county.outside(q.x, q.z) < 0 ? q : nil
+    }
+
     // MARK: the whole county
-    /// The closest view with the given direction that shows the whole block between the margins.
-    func whole(tilt: Float, turn: Float) -> Sight {
-        var v = Sight(target: SIMD3(0, -2500, 0), far: 200_000, tilt: tilt, turn: turn)
+    /// The closest view that shows the whole block between the margins, from each of the given sides; it stands at the first.
+    func whole(tilt: Float, turns: [Float]) -> Sight {
+        var v = Sight(target: SIMD3(0, -2500, 0), far: 200_000, tilt: tilt, turn: turns[0])
         let pts = stride(from: 0, to: county.ring.count, by: 20).flatMap { i -> [SIMD3<Float>] in let p = county.ring[i], d = County.drop(p.x, p.z); return [p - SIMD3(0, d, 0), SIMD3(p.x, Float(county.meta.zmin) - d, p.z)] }
-        let side: Float = 0.95, hi = 1 - 2 * (top + 8) / size.y, lo = -1 + 2 * (bottom + 8) / size.y
-        for _ in 0..<24 {
-            let m = Camera.lens(tanX: tanY * aspect, tanY: tanY, near: 1) * Camera.look(v)
+        let side: Float = 0.96, hi = 1 - 2 * (top + 56) / size.y, lo = -1 + 2 * (bottom + 56) / size.y
+        for _ in 0..<16 {
             var a = SIMD2<Float>(repeating: 1e9), b = SIMD2<Float>(repeating: -1e9)
-            for p in pts { let q = m * SIMD4(p, 1), s = SIMD2(q.x, q.y) / q.w; a = min(a, s); b = max(b, s) }
+            for t in turns { var w = v; w.turn = t; let m = Camera.lens(tanX: tanY * aspect, tanY: tanY, near: 1) * Camera.look(w)
+                for p in pts { let q = m * SIMD4(p, 1), s = SIMD2(q.x, q.y) / q.w; a = min(a, s); b = max(b, s) } }
             let mid = (a + b) / 2, r = SIMD3<Float>(cos(v.turn), 0, -sin(v.turn)), u = cross(v.offset, r)
             v.target += r * (mid.x * tanY * aspect * v.far) + u * ((mid.y - (hi + lo) / 2) * tanY * v.far)
             v.far *= max((b.x - a.x) / (2 * side), (b.y - a.y) / (hi - lo))
         }
         return v
     }
+    private var drift: (from: Float, by: Float, start: Double)?
+    /// Turns slowly for a minute after the opening, as the website does, until a finger touches the map.
+    func turnSlowly(by a: Float) { drift = (view.turn, a, -1) }
 
     /// How far from the middle of the screen the block's farthest corner is, as a share of half the screen's narrow side.
     func spread(_ v: Sight) -> Float {
@@ -71,7 +84,7 @@ final class Camera {
     // MARK: fingers
     private var anchor: SIMD3<Float>?
     func grab(_ p: SIMD2<Float>) {
-        flight = nil; glide = .zero; still = false
+        flight = nil; drift = nil; glide = .zero; still = false
         // turn round, and zoom about, the ground in the middle of the screen
         let e = view.eye, f = -view.offset
         if let t = county.reach(e, f), county.outside(e.x + f.x * t, e.z + f.z * t) < 0 { view.target = e + f * t; view.far = t }
@@ -99,7 +112,7 @@ final class Camera {
         to.far = max(view.far / k, Camera.closest); to.target = spot + (view.target - spot) / k; fly(to, 0.35)
     }
     func fly(_ v: Sight, _ time: Double) {
-        var to = v; to.turn = view.turn + remainder(v.turn - view.turn, 2 * .pi); glide = .zero; flight = (view, to, -1, time); still = false
+        var to = v; to.turn = view.turn + remainder(v.turn - view.turn, 2 * .pi); glide = .zero; drift = nil; flight = (view, to, -1, time); still = false
     }
 
     // MARK: limits
@@ -133,6 +146,12 @@ final class Camera {
             let r = f.from.far / f.to.far, k = abs(r - 1) < 0.01 ? t : (1 - view.far / f.from.far) / (1 - 1 / r); view.target = f.from.target + (f.to.target - f.from.target) * k
             if now - f.start >= f.time { view = f.to; flight = nil }
             return true
+        }
+        if var d = drift {
+            if d.start < 0 { d.start = now; drift = d }
+            let t = Float(min(1, (now - d.start) / 60)), e: Float = 0.08 // speeds up and slows down gently at either end
+            view.turn = d.from + d.by * (t < e ? t * t / (2 * e) : t > 1 - e ? 1 - e - (1 - t) * (1 - t) / (2 * e) : t - e / 2) / (1 - e)
+            if t >= 1 { drift = nil }; return true
         }
         if length(glide) > view.far * 0.002 { view.target.x += glide.x * dt; view.target.z += glide.y * dt; glide *= exp(-4 * dt); limit(); return true }
         glide = .zero; defer { still = true }; return !still

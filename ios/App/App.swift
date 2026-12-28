@@ -7,7 +7,10 @@ import simd
 }
 
 struct Screen: View {
-    @State private var seal: UIImage?, landed = false, problem: String?, home = 0
+    @State private var seal: UIImage?
+    @State private var landed = false
+    @State private var problem: String?
+    @State private var home = 0
     var body: some View {
         ZStack(alignment: .topLeading) {
             MapScreen(home: home, seal: $seal, landed: $landed, problem: $problem).ignoresSafeArea()

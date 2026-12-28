@@ -11,17 +11,34 @@ struct TileKey: Hashable, Sendable {
     func child(_ q: Int) -> TileKey { TileKey(z + 1, 2 * x + (q & 1), 2 * y + (q >> 1)) }
 }
 
-struct TileU { var origin: SIMD2<Float>, size: Float, skirt: Float, quads = SIMD4<Float>(repeating: 0), come: Float = 1, pad = SIMD3<Float>(repeating: 0) }
+struct TileU { var origin: SIMD2<Float>, size: Float, skirt: Float, quads = SIMD4<Float>(repeating: 0), come: Float = 1, level: Float = 1, far: Float = 0, ink: Float = 0, keep = SIMD2<Float>(0, 1), pad = SIMD2<Float>(0, 0) }
 
-/// Today's photo on the 3D ground, as squares that split into four sharper ones the closer they are.
+/// One finished square of another map, such as an old year.
+struct GroundTile: Sendable {
+    var rgba: [UInt8]      // 256 x 256, top row first, not multiplied by alpha; alpha says where water is
+    var heights: [Float]   // 67 x 67 metres: the tile's 65 x 65 and one point past each edge
+    var ink: [UInt8]?      // lines laid over the picture, same size, multiplied by their alpha
+    var far = false        // light from hist_light.jpg, for ground too coarse to show the hills
+    var level: Float = 1   // the light on level ground
+}
+/// Another map on the same squares as today's. A new group of years is a new source.
+protocol GroundSource: AnyObject, Sendable {
+    var last: Int { get }
+    func has(_ k: TileKey) -> Bool
+    func range(_ k: TileKey) -> SIMD2<Float>   // lowest and highest ground in it
+    func make(_ k: TileKey) async throws -> GroundTile
+}
+
+/// A map on the 3D ground (today's photo, or a source's), as squares that split into four sharper ones the closer they are.
 /// Level 0 is 82 km across; level 8 is 320 m, at 1.25 m a dot. The files are the website's own (tpk_naip).
 final class Tiles {
     private struct Manifest: Decodable { struct Fine: Decodable { let skip: [String] }; let tiles: [String: [Float]]; let s0: Float; let x0, y1: Double; let fine: Fine }
-    final class Tile { var heights: MTLBuffer?, photo: MTLTexture?, inside = false, used = 0, asked = false, failed = -100.0, at = 0.0; var ready: Bool { photo != nil } }
+    final class Tile { var heights: MTLBuffer?, photo: MTLTexture?, ink: MTLTexture?, far = false, level: Float = 1, inside = false, used = 0, asked = false, failed = -100.0, at = 0.0; var ready: Bool { photo != nil } }
     struct Draw { let tile: Tile, u: TileU, whole: Bool }
-    struct Built: @unchecked Sendable { let heights: MTLBuffer, photo: MTLTexture, inside: Bool }
+    struct Built: @unchecked Sendable { let heights: MTLBuffer, photo: MTLTexture, inside: Bool; var ink: MTLTexture? = nil, far = false, level: Float = 1 }
 
-    static let last = 8, n = 65
+    static let n = 65
+    let source: GroundSource?, last: Int
     private let device: MTLDevice, queue: MTLCommandQueue, county: County, mask: Bitmap
     private let range: [TileKey: SIMD2<Float>], open: Set<TileKey>, side: Float, west: Float, north: Float
     private var tiles: [TileKey: Tile] = [:], frame = 0, loading = 0, wanted: [(px: Float, key: TileKey)] = []
@@ -31,14 +48,19 @@ final class Tiles {
     var most = 260 // about 100 MB
 
     init(_ d: MTLDevice, _ q: MTLCommandQueue, _ c: County, mask m: Bitmap) throws {
-        device = d; queue = q; county = c; mask = m
+        device = d; queue = q; county = c; mask = m; source = nil; last = 8
         let man = try JSONDecoder().decode(Manifest.self, from: Files.bundled("manifest.json"))
         var r: [TileKey: SIMD2<Float>] = [:]; for (k, v) in man.tiles { if let k = TileKey(k[...]) { r[k] = SIMD2(v[0], v[1]) } }
         range = r; open = Set(man.fine.skip.compactMap { TileKey($0[...]) }); side = man.s0
         west = Float(man.x0 - c.meta.x0) - c.width / 2; north = Float(c.meta.y1 - man.y1) - c.depth / 2
     }
 
-    private func has(_ k: TileKey) -> Bool { k.z > 7 ? range[k.land] != nil && !open.contains(k.land) : range[k] != nil }
+    /// The same squares, filled by another map.
+    init(_ t: Tiles, source s: GroundSource) {
+        device = t.device; queue = t.queue; county = t.county; mask = t.mask; range = t.range; open = t.open; side = t.side; west = t.west; north = t.north; source = s; last = s.last; most = t.most
+    }
+
+    private func has(_ k: TileKey) -> Bool { if let source { return source.has(k) }; return k.z > 7 ? range[k.land] != nil && !open.contains(k.land) : range[k] != nil }
     private func size(_ z: Int) -> Float { side / Float(1 << z) }
     private func corner(_ k: TileKey) -> SIMD2<Float> { let s = size(k.z); return SIMD2(west + Float(k.x) * s, north + Float(k.y) * s) }
 
@@ -62,7 +84,7 @@ final class Tiles {
     /// Draws a tile or the sharper ones in it, and says how much of its square is covered, 0 to 1.
     /// A sharper tile dissolves in over the coarser one; while any is missing, the coarser one fills only that quarter.
     private func visit(_ k: TileKey, over: Bool) -> Float {
-        guard has(k), let r = range[k.land] else { return 1 }
+        guard has(k), let r = source?.range(k) ?? range[k.land] else { return 1 }
         let s = size(k.z), c = corner(k), fall = County.drop(max(abs(c.x), abs(c.x + s)), max(abs(c.y), abs(c.y + s)))
         let lo = SIMD3(c.x, r.x - s / 30 - fall, c.y), hi = SIMD3(c.x + s, r.y, c.y + s)
         for p in planes { let far = SIMD3(p.x > 0 ? hi.x : lo.x, p.y > 0 ? hi.y : lo.y, p.z > 0 ? hi.z : lo.z); if dot(SIMD3(p.x, p.y, p.z), far) + p.w < 0 { return 1 } }
@@ -72,7 +94,7 @@ final class Tiles {
         if t.ready && t.at == 0 { t.at = over ? now : -1 }
         let come: Float = !t.ready ? 0 : t.at < 0 ? 1 : min(1, Float((now - t.at) / 0.25)); if come < 1 && t.ready { fading = true }
         var quads = SIMD4<Float>(repeating: 0)
-        if px > 256 && k.z < Tiles.last {
+        if px > 256 && k.z < last {
             let start = draws.count; var whole = true, any = false
             for q in 0..<4 { let kid = k.child(q); if has(kid) { any = true }
                 if t.ready && come < 1 { whole = false; continue } // this one finishes coming in first
@@ -83,7 +105,7 @@ final class Tiles {
             } else { quads = .zero }
         }
         guard t.ready else { return 0 }
-        draws.append(Draw(tile: t, u: TileU(origin: c, size: s, skirt: max(4, s / 30), quads: quads, come: come), whole: t.inside && come >= 1 && quads == .zero))
+        draws.append(Draw(tile: t, u: TileU(origin: c, size: s, skirt: max(4, s / 30), quads: quads, come: come, level: t.level, far: t.far ? 1 : 0, ink: t.ink == nil ? 0 : 1), whole: t.inside && come >= 1 && quads == .zero))
         return come
     }
 
@@ -94,11 +116,21 @@ final class Tiles {
         Task.detached(priority: .userInitiated) { [self] in
             let b = try? await build(k)
             await MainActor.run { loading -= 1; t.asked = false
-                if let b { t.heights = b.heights; t.photo = b.photo; t.inside = b.inside } else { t.failed = CACurrentMediaTimeNow() } }
+                if let b { t.heights = b.heights; t.photo = b.photo; t.ink = b.ink; t.far = b.far; t.level = b.level; t.inside = b.inside } else { t.failed = CACurrentMediaTimeNow() } }
         }
     }
 
+    private func picture(_ bytes: UnsafeRawPointer, row: Int) throws -> MTLTexture {
+        let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm_srgb, width: 256, height: 256, mipmapped: true); d.storageMode = .shared; d.usage = .shaderRead
+        guard let tex = device.makeTexture(descriptor: d), let cb = queue.makeCommandBuffer(), let blit = cb.makeBlitCommandEncoder() else { throw CocoaError(.fileReadTooLarge) }
+        tex.replace(region: MTLRegionMake2D(0, 0, 256, 256), mipmapLevel: 0, withBytes: bytes, bytesPerRow: row); blit.generateMipmaps(for: tex); blit.endEncoding(); cb.commit(); return tex
+    }
+
     private func build(_ k: TileKey) async throws -> Built {
+        if let source {
+            let t = try await source.make(k); guard t.rgba.count == 256 * 256 * 4, t.heights.count == 67 * 67, t.ink.map({ $0.count == 256 * 256 * 4 }) ?? true else { throw CocoaError(.fileReadCorruptFile) }
+            return Built(heights: try shape(t.heights, k), photo: try picture(t.rgba, row: 1024), inside: inside(k), ink: try t.ink.map { try picture($0, row: 1024) }, far: t.far, level: t.level)
+        }
         let l = k.land, sh = max(l.z - 3, 0), landName = l.z <= 3 ? "h_t_\(l.z).webp" : "h_3_\(l.x >> sh)_\(l.y >> sh)_\(l.z).webp"
         let photoName = k.z <= 3 ? "p_t_\(k.z).webp" : "f_\(k.z)_\(k.x >> 3)_\(k.y >> 3).avif"
         async let landA = lands.get(landName) { try Bitmap(await Files.tile(landName)) }
@@ -106,11 +138,7 @@ final class Tiles {
         let (land, photo) = try await (landA, photoA)
         let px = k.z <= 3 ? k.x : k.x & 7, py = k.z <= 3 ? k.y : k.y & 7
         guard (px + 1) * 256 <= photo.w, (py + 1) * 256 <= photo.h else { throw CocoaError(.fileReadCorruptFile) }
-
-        let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm_srgb, width: 256, height: 256, mipmapped: true); d.storageMode = .shared; d.usage = .shaderRead
-        guard let tex = device.makeTexture(descriptor: d), let cb = queue.makeCommandBuffer(), let blit = cb.makeBlitCommandEncoder() else { throw CocoaError(.fileReadTooLarge) }
-        tex.replace(region: MTLRegionMake2D(0, 0, 256, 256), mipmapLevel: 0, withBytes: photo.bytes + (py * 256 * photo.w + px * 256) * 4, bytesPerRow: photo.row)
-        blit.generateMipmaps(for: tex); blit.endEncoding(); cb.commit()
+        let tex = try picture(photo.bytes + (py * 256 * photo.w + px * 256) * 4, row: photo.row)
 
         let n = Tiles.n, p = land.bytes.assumingMemoryBound(to: UInt8.self), across = land.w / n, down = land.h / n
         let cx = l.z <= 3 ? l.x : l.x - ((l.x >> sh) << sh), cy = l.z <= 3 ? l.y : l.y - ((l.y >> sh) << sh)
@@ -134,19 +162,28 @@ final class Tiles {
             for j in 0..<m { for i in 0..<e { let u = i - 1, o = j * m + 2 + sx + (u >> 1); rows[j * e + i] = u & 1 == 0 ? base[o] : curve(base[o - 1], base[o], base[o + 1], base[min(o + 2, j * m + m - 1)]) } }
             for j in 0..<e { let v = j - 1, r = 2 + sy + (v >> 1); for i in 0..<e { h[j * e + i] = v & 1 == 0 ? rows[r * e + i] : curve(rows[(r - 1) * e + i], rows[r * e + i], rows[(r + 1) * e + i], rows[min(r + 2, m - 1) * e + i]) } }
         }
+        return Built(heights: try shape(h, k), photo: tex, inside: inside(k))
+    }
+
+    /// The points the graphics chip draws, with the slope at each, from heights that reach one point past each edge.
+    private func shape(_ h: [Float], _ k: TileKey) throws -> MTLBuffer {
+        let n = Tiles.n, e = n + 2
         struct V { var h: Float, x: Int16, z: Int16 }
         guard let buf = device.makeBuffer(length: n * n * 8, options: .storageModeShared) else { throw CocoaError(.fileReadTooLarge) }
         let v = buf.contents().assumingMemoryBound(to: V.self), step = size(k.z) / Float(n - 1)
         for j in 0..<n { for i in 0..<n { let o = (j + 1) * e + i + 1
             let nn = normalize(SIMD3((h[o - 1] - h[o + 1]) / (2 * step), 1, (h[o - e] - h[o + e]) / (2 * step)))
             v[j * n + i] = V(h: h[o], x: Int16(nn.x * 32767), z: Int16(nn.z * 32767)) } }
+        return buf
+    }
 
-        // wholly in the county? Then it is drawn without looking at the county line dot by dot
+    /// Wholly in the county? Then it is drawn without looking at the county line dot by dot.
+    private func inside(_ k: TileKey) -> Bool {
         let c = corner(k), s = size(k.z), q = mask.bytes.assumingMemoryBound(to: UInt8.self); var inside = true
         let x0 = Int((c.x / county.width + 0.5) * Float(mask.w)) - 1, x1 = Int(((c.x + s) / county.width + 0.5) * Float(mask.w)) + 1, y0 = Int((c.y / county.depth + 0.5) * Float(mask.h)) - 1, y1 = Int(((c.y + s) / county.depth + 0.5) * Float(mask.h)) + 1
         if x0 < 0 || y0 < 0 || x1 >= mask.w || y1 >= mask.h { inside = false }
         else { scan: for y in y0...y1 { for x in x0...x1 where q[y * mask.w + x] < 250 { inside = false; break scan } } }
-        return Built(heights: buf, photo: tex, inside: inside)
+        return inside
     }
 
     /// Lets go of what can be fetched again.
@@ -154,6 +191,8 @@ final class Tiles {
         Task { await photos.clear(); await lands.clear() }
         if hard { for (k, t) in tiles where t.ready && t.used < frame && k.z > 3 { tiles[k] = nil } }
     }
+    /// Off the screen: only the far views are kept.
+    func rest() { trim(false); for (k, t) in tiles where t.ready && k.z > 4 { tiles[k] = nil }; draws = []; busy = true }
 }
 
 func CACurrentMediaTimeNow() -> Double { ProcessInfo.processInfo.systemUptime }

@@ -239,7 +239,7 @@ function loadJSON(path) {
 const historyCatalog = () => loadJSON('hist/catalog.json');
 const NEWS_MODULE = 'news.js?v=20';
 const WARM = ['news.json', 'categories.json', 'bridge3d.json', 'bridges3d.json', 'news.js', 'calendar.js', 'bounds.js', 'hist_ground.js', 'hist_water.js', 'hist_franks.js', 'seams.js', 'terrain.js', 'region_tin.json.gz', 'calendar.json', 'culture.json', 'culture.js', 'bounds/towns.json', 'bounds/places.json', 'weather.js', 'guestbook.js', 'systems.js', 'fb.js', 'gb_towns.json',
-  ...Object.keys(SIZES).filter(k => /^hist\/a_[0-4]_\d+_\d+_0\.webp$/.test(k)), ...Object.keys(SIZES).filter(k => /^tpk_naip\/(h_3_\d+_\d+_[45]\.webp|f_[45]_\d+_\d+\.avif)$/.test(k))]; /* and today's photo map at the two next sharper levels and the opening History ground down to level 4 */ // History's map atlases for the opening view are fetched by hist_ground.js (ccHistReady) behind the coin
+  ...Object.keys(SIZES).filter(k => /^hist\/a_[0-4]_\d+_\d+_0\.avif$/.test(k)), ...Object.keys(SIZES).filter(k => /^tpk_naip\/(h_3_\d+_\d+_[45]\.webp|f_[45]_\d+_\d+\.avif)$/.test(k))]; /* and today's photo map at the two next sharper levels and the opening History ground down to level 4 */ // History's map atlases for the opening view are fetched by hist_ground.js (ccHistReady) behind the coin
 // the plan: everything the loading screen fetches, listed at the start so the bar's total is known from the first byte
 for (const k of [P + 'meta.json', P + 'ringz.json', PHONE ? P + 'mask.png' : 'mask.png', 'zone.png', 'strat.png', 'walls.js', 'beds.json', P + 's120.png', PHONE ? P + 'water.png' : 'water.png', P + 'wc120.png']) want(k, 'files');
 for (const k of ['tpk_naip/manifest.json', ...Object.keys(SIZES).filter(k => /^tpk_naip\/[hp]_t_[0-3]\.webp$/.test(k))]) want(k, 'photo');
@@ -247,7 +247,7 @@ for (const k of [P + 'shade' + (PHONE ? '_2k' : '') + '.jpg', P + 'g120.png']) w
 for (const k of WARM) want(k, 'tabs');
 // Behind the loading screen: the whole county at medium sharpness, today's photo (5 m) and the opening History ground (10 m), so
 // nothing within a normal zoom has to wait. Finer pictures are fetched for the place being looked at (stream.js).
-const DEEP = Object.keys(SIZES).filter(k => /^(tpk_naip\/(h_3_\d+_\d+_6\.webp|f_6_\d+_\d+\.avif)|hist\/(a_5_\d+_\d+_0|relief_\w+)\.webp)$/.test(k));
+const DEEP = Object.keys(SIZES).filter(k => /^(tpk_naip\/(h_3_\d+_\d+_6\.webp|f_6_\d+_\d+\.avif)|hist\/(a_5_\d+_\d+_0\.avif|relief_\w+\.webp))$/.test(k));
 for (const k of DEEP) want(k, 'deep');
 // only into the browser's cache, four at a time: each file is read and let go, nothing is decoded or kept in memory
 let mapGo; const mapIn = new Promise(r => { mapGo = r; });   // the map's own pictures go first; this waits for them

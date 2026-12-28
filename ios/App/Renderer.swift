@@ -183,7 +183,8 @@ import os
             if let s = intro { var v = c.home; if s.flying { let q = spread / (0.97 * s.ring); v.far *= pow(1 + q * q * q * q, 0.25) }; c.set(v) }
             else if tour(c, now) || c.step(now, dt) { wake = max(wake, 3) }
             for t in [tiles, next, old] { t?.update(matrix: c.matrix, eye: c.view.eye, focal: Float(layer.drawableSize.height) / (2 * c.tanY), now: now); if t?.busy == true { wake = max(wake, 2) } }
-            if let r = rewind, intro == nil, r.moving { let n = next; r.step(Double(dt), ready: n.map { $0.covered && (!$0.busy || asked > 0 && now - asked > 20) } ?? true); wake = max(wake, 2); tellFade() }
+            if let r = rewind, intro == nil, r.moving, r.running || r.shown > 0 || next == nil { // names wait for the map they belong to
+                 let n = next; r.step(Double(dt), ready: n.map { $0.covered && (!$0.busy || asked > 0 && now - asked > 20) } ?? true); wake = max(wake, 2); tellFade() }
             if let n = next { if asked == 0 { asked = now }; if rewind?.running != true, n.covered && (!n.busy || now - asked > 20) { old = tiles; tiles = n; next = nil; changed = now } }
             if let o = old { wake = max(wake, 2); if now - changed > 1.5 { old = nil; if o === today { o.rest() } } }
             if landed, c.view != told || screen != toldSize { told = c.view; toldSize = screen; onMove?(c) }

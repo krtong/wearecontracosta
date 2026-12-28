@@ -17,7 +17,7 @@ html body #seal { width: 44px; height: 44px; left: 6px; top: var(--top); }
 html body #mode { left: 28px; right: 6px; top: calc(2px + var(--top)); height: auto; padding: 0 6px 0 26px; display: grid; grid-template-columns: repeat(4, auto); justify-content: stretch; border-radius: 0 14px 14px 14px; overflow: hidden; }
 html body #mode button { height: 40px; padding: 0 2px; font-size: min(14.5px, 3.9vw); letter-spacing: 0; white-space: nowrap; }
 html body #navm { max-height: calc(100% - 96px - var(--top) - var(--low)); font-size: 15px; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; }
-html body #navm { max-width: calc(100vw - 12px); }
+html body #navm { width: max-content; max-width: calc(100vw - 12px); }
 html body #navm button { min-height: 40px; padding: 8px 12px; white-space: normal; }
 html body #navm em { font-size: 13px; }
 html body.ccnav :is(#cat, #culkey, #gbw, #syskey) { visibility: hidden; }

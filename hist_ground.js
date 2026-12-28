@@ -1,6 +1,7 @@
 import { historyURL } from './hist_water.js?v=3';
 import { meldEdges } from './seams.js';
 import { createCreeks } from './hist_creeks.js';
+import { createClose, readTrees } from './hist_close.js';
 import { franksStage, intersectsFranks, paintFranks, tractYears } from './hist_franks.js';
 // The catalog supplies dated county maps. Earlier years use the reconstructed
 // ground with land grants and language areas selected by the History dial.
@@ -25,10 +26,12 @@ async function build() {
   const publish = () => { window.ccHistEras = [{ y: grant0(), label: 'Ranchos' }, ...tractYears, ...BASE.map(l => ({ y: l.y, label: l.kind === 'era' ? 'USGS map' : 'Aerial photo' })), { y: 2024, label: 'Aerial photo' }].sort((a,b) => a.y-b.y);
     dispatchEvent(new Event('histeras')); };
   publish();
-  const L5 = cat.levels, DEEP = phone ? Math.min(8, cat.deep || L5) : cat.deep || L5, D5 = new Set(cat.d5 || []), D6 = new Set(cat.d6 || []), AT = new Set(cat.atl || []);
-  const allow = k => { const [z, x, y] = k.split('/').map(Number); return z > 8 ? allow(`8/${x >> 1}/${y >> 1}`) && FINEH.has(`h_8_${x >> 4}_${y >> 4}`) : z > 7 ? Y < FIRSTMAP && sharp(x, y) && allow(`7/${x >> 1}/${y >> 1}`) : z <= L5 || (z === 7 && Y < FIRSTMAP && D6.has(`6/${x >> 1}/${y >> 1}`)) || (z === 6 && D5.has(`5/${x >> 1}/${y >> 1}`)); };
+  const L5 = cat.levels, DEEP = phone ? Math.min(8, cat.deep || L5) : cat.close ? Math.max(cat.deep, 11) : cat.deep || L5, D5 = new Set(cat.d5 || []), D6 = new Set(cat.d6 || []), AT = new Set(cat.atl || []);
+  const allow = k => { const [z, x, y] = k.split('/').map(Number); return z > 8 ? allow(`8/${x >> z - 8}/${y >> z - 8}`) && FINEH.has(`h_8_${x >> z - 5}_${y >> z - 5}`) : z > 7 ? Y < FIRSTMAP && sharp(x, y) && allow(`7/${x >> 1}/${y >> 1}`) : z <= L5 || (z === 7 && Y < FIRSTMAP && D6.has(`6/${x >> 1}/${y >> 1}`)) || (z === 6 && D5.has(`5/${x >> 1}/${y >> 1}`)); };
   // sheets of close-up heights (cat.relief.fine), and how many vertices a side the 1500s tiles get: four times the triangles of today's close by, the same farther off, where the picture's own light carries the relief
-  const FINEH = new Set(cat.relief?.fine || []), vertices = z => phone || z < 9 ? NV : 129;
+  // While only part of the first ground is made with its whole light in the picture, cat.whole lists those tiles; finer tiles go by the 1.25 m sheet they are cut from. No list: all of them.
+  const WHOLE = cat.whole && new Set(cat.whole), whole = (z, x, y) => { if (!WHOLE) return true; const d = Math.max(z - 8, 0); return WHOLE.has(`${z - d}/${x >> d}/${y >> d}`); };
+  const FINEH = new Set(cat.relief?.fine || []), vertices = z => phone || z < 9 ? NV : z > 10 ? 33 : z > 9 ? 65 : 129; // never finer than the 1.25 m the heights have
   // the level past the photo map's own (1.25 m per dot) has the ground before the first map only, 8x8 tiles to a file
   const sharp = (x, y) => AT.has(`a_8_${x >> 3}_${y >> 3}_${PRE.i}`);
   let Y = -1e5, paintYear = Y;
@@ -223,8 +226,26 @@ async function build() {
       const c = Math.min(dzW - 1, Math.max(0, Math.round(e / meta.grid))), r = Math.min(dzH - 1, Math.max(0, Math.round(n / meta.grid))); return DZ[r * dzW + c]; }; };
   // the same for the neighbours' first points past the left, right, top and bottom edge (tiles.js lights both sides of an edge alike)
   const oldPast = (z, x, y, y0) => { const at = oldGround(z, x, y, y0); return at && [k => at(-1, k), k => at(NV, k), k => at(k, -1), k => at(k, NV)].map(f => Float32Array.from({ length: NV }, (_, k) => f(k))); };
+  // Tiles nearer than the finest picture are drawn on the graphics chip (hist_close.js) from that picture and the sheet's trees.
+  const treeSheets = new Map(), TREES = new Set(cat.close?.trees || []);
+  const treesOf = (X, Y) => { const id = `t_8_${X}_${Y}`; if (!TREES.has(id)) return null; let job = treeSheets.get(id); if (job) treeSheets.delete(id);
+    else job = fetch(historyURL(`hist/${id}.bin`, cat)).then(r => { if (!r.ok) throw Error(id + ' returned ' + r.status); return new Response(r.body.pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer(); })
+      .then(b => { const west = X0 + X * 2560, north = Y1 - Y * 2560; return { west, north, trees: readTrees(b, west, north) }; }).catch(e => { console.warn(e); treeSheets.delete(id); return null; });
+    treeSheets.set(id, job); while (treeSheets.size > 4) treeSheets.delete(treeSheets.keys().next().value); return job; };
+  let closeUp = null; const closer = () => closeUp ||= bmp(historyURL('hist/crowns.webp', cat)).then(im => { const t = new THREE.Texture(im); t.flipY = false; t.minFilter = THREE.LinearMipmapLinearFilter; t.magFilter = THREE.LinearFilter; t.format = THREE.RedFormat; t.needsUpdate = true; return createClose({ THREE, renderer: cc.renderer, crowns: t }); });
+  const pc = document.createElement('canvas'), pg = pc.getContext('2d', { willReadFrequently: true });
+  const closeTile = async (z, x, y, y0) => {
+    const c = await closer().catch(e => { console.warn(e); return null; }); if (!c) return null;
+    const side = S0 / 2 ** z, west = X0 + x * side, north = Y1 - y * side, size = (side + 2 * c.reach) / 1.25, px = x * side / 1.25 - c.reach / 1.25, py = y * side / 1.25 - c.reach / 1.25, jobs = [];
+    for (let Y = Math.floor(py / 2048); Y * 2048 < py + size; Y++) for (let X = Math.floor(px / 2048); X * 2048 < px + size; X++) jobs.push([X, Y]);
+    const land = earlyRelief(z, x, y), [pics, lists] = await Promise.all([Promise.all(jobs.map(([X, Y]) => atlas(8, X * 8, Y * 8, PRE.i))), Promise.all(jobs.map(([X, Y]) => treesOf(X, Y)))]), surface = await land;
+    if (!surface || !pics.some(Boolean)) return null;
+    pc.width = pc.height = size; pics.forEach((a, i) => a && pg.drawImage(a.im, jobs[i][0] * 2048 - px, jobs[i][1] * 2048 - py)); const patch = new Uint8Array(pg.getImageData(0, 0, size, size).data.buffer);
+    const V = surface.nv, h = surface.height, row = (j, i0) => { let s = 0; for (let i = 0; i < V; i++) s += h[i0 ? j * V + i : i * V + j]; return s / V; }, slope = [(row(V - 1, false) - row(0, false)) / side, (row(0, true) - row(V - 1, true)) / side];
+    return { tex: c.tile({ west, north, side, patch, size, slope, lists: lists.filter(Boolean) }), look: true, ownShade: !!PRE.ownShade, ownLight: !!PRE.ownShade && whole(z, x, y), level: cat.level || 1, ink: inkOf(z, x, y, y0), ...surface }; };
   const paint = async (key, z, x, y) => {
     const y0 = paintYear; if (y0 >= 2024) return null; // NAIP 2024: today's tile as it is
+    if (z > 8 && cat.close && y0 < FIRSTMAP) { const t = await closeTile(z, x, y, y0); if (t) return t; }
     // Only the affected tiles need separate copies for the levee changes.
     const stage = franksStage(y0);
     const mk = key + '|' + groundState(y0, stage && intersectsFranks(frame(z, x, y)) ? stage : null);
@@ -248,7 +269,7 @@ async function build() {
     const surface = await terrain;
     // The first ground also shows where a later map has no sheet. Its picture holds its own light there too.
     const alone = !!PRE.ownShade && (y0 < FIRSTMAP || (y0 < 2024 && !(await tile(eraAt(y0), z, x, y))));
-    return r && { tex: tex0(hit ? r.out.slice() : r.out), dz: r.dz, dzPast: surface ? null : oldPast(z, x, y, y0), look: y0 < FIRSTMAP, ownShade: alone, level: y0 < FIRSTMAP && cat.level || 1, paper: eraAt(y0)?.kind === 'era', ink: inkOf(z, x, y, y0), ...surface };
+    return r && { tex: tex0(hit ? r.out.slice() : r.out), dz: r.dz, dzPast: surface ? null : oldPast(z, x, y, y0), look: y0 < FIRSTMAP, ownShade: alone, ownLight: alone && whole(z, x, y), level: y0 < FIRSTMAP && cat.level || 1, paper: eraAt(y0)?.kind === 'era', ink: inkOf(z, x, y, y0), ...surface };
   };
   const paint1 = async (key, z, x, y, y0) => {
     const era = eraAt(y0), E = await tile(era, z, x, y), P = await tile(PRE, z, x, y);
@@ -329,7 +350,7 @@ async function build() {
   const today = o => o.isMesh && o.material && o.material.transparent && o.material.opacity < 0.5;
   const photoShare = () => { // how much of the ground on screen is today's photo, 0 to 1 (painted years are DataTextures)
     let under = 0, over = 0, gone = 0; // the fading tiles all share one opacity
-    for (const { visible, material: m } of set.group.children) { if (!visible || !m.map) continue; const photo = m.map.isDataTexture ? 0 : 1; if (m.transparent) { gone = m.opacity; over = photo; } else under = photo; }
+    for (const { visible, material: m } of set.group.children) { if (!visible || !m.map) continue; const photo = m.map.isDataTexture || m.map.isRenderTargetTexture ? 0 : 1; if (m.transparent) { gone = m.opacity; over = photo; } else under = photo; }
     return under * (1 - gone) + over * gone; };
   // water in the creeks of the 1500s, on the ground of the years before the first map
   const creeks = createCreeks({ THREE, parent: model, camera: cc.camera, renderer: cc.renderer, url: historyURL('hist/creeks.bin', cat), mask: cc.maskT, span: [W, H], curve: cc.curveK, changed: () => cc.kick(3) });

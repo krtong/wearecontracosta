@@ -1,9 +1,10 @@
-"""Data/seal.bin: one face of the opening seal, from the website's own coin (coin/core.js, coin/glyphs.js), with fewer triangles.
-The app draws it twice, the second time turned round. python3 tools/make_seal.py   (needs numpy, fast-simplification)
+"""Data/seal.bin: one face of the opening seal, from the website's own coin (coin/core.js, coin/glyphs_lite.js, the letters
+the website uses on phones).
+The app draws it twice, the second time turned round. python3 tools/make_seal.py   (needs numpy)
 Layout: uint32 vertices, uint32 indices; then per vertex float32 x y z, int8 nx ny nz 0, uint8 material 0 0 0; then uint32 indices.
 Materials: 0 the gold field and its lips, 1 letters and stars, 2 beads and ropes, 3 the edge."""
-import re, base64, json, struct, os, math, numpy as np, fast_simplification as fs
-here = os.path.dirname(os.path.abspath(__file__)); t = open(here + '/../../coin/glyphs.js').read()
+import re, base64, json, struct, os, math, numpy as np
+here = os.path.dirname(os.path.abspath(__file__)); t = open(here + '/../../coin/glyphs_lite.js').read()
 IDX = json.JSONDecoder().raw_decode(t[t.index('IDX = ') + 6:])[0]
 b = base64.b64decode(re.search(r"DATA\s*=\s*['\"`]([A-Za-z0-9+/=]+)", t).group(1))
 T, AR, QI = .11, .022, .766
@@ -15,7 +16,7 @@ def normals(P, F):
 for g in IDX:
     p = np.frombuffer(b, '<i2', g['nv'] * 3, at).reshape(-1, 3) / 32767 * g['s']; at += g['nv'] * 6
     f = np.frombuffer(b, '<u2', g['ni'], at).reshape(-1, 3).astype(np.int64); at += g['ni'] * 2
-    p, f = fs.simplify(p.astype(np.float32), f.astype(np.int32), target_reduction=.75); G[g['c']] = (p.astype(np.float64), f.astype(np.int64), g['cx'])
+    G[g['c']] = (p, f, g['cx'])
 V, N, M, I = [], [], [], []; nv = 0
 def add(p, n, f, m):
     global nv
@@ -43,13 +44,13 @@ def balls(r, n, z, scale, turn, nr, nc):
     for i in range(n):
         a = i / n * 2 * math.pi; w = a + turn; R = np.array([[math.cos(w), -math.sin(w), 0], [math.sin(w), math.cos(w), 0], [0, 0, 1]])
         q = p * scale @ R.T + [r * math.cos(a), r * math.sin(a), z]; m = p / scale; m = m / np.linalg.norm(m, axis=1, keepdims=True) @ R.T; add(q, m, f, 2)
-balls(.826, 220, T / 2, np.array([.0065] * 3), 0, 4, 10)
-for r, n in ((.806, 560), (.956, 660)): balls(r, n, T / 2 + .0012, np.array([.0062, .0026, .0034]), math.pi / 2 + .85, 4, 8)
+balls(.826, 220, T / 2, np.array([.0065] * 3), 0, 3, 6)
+for r, n in ((.806, 560), (.956, 660)): balls(r, n, T / 2 + .0012, np.array([.0062, .0026, .0034]), math.pi / 2 + .85, 3, 6)
 def prof(q):
     o = 0
     x = (q - .785) / .019; o += AR * math.sqrt(1 - x * x) if abs(x) < 1 else 0
     x = (q - .979) / .021; return o + ((AR * 1.25 * math.sqrt(1 - x * x) if abs(x) < 1 else 0) if x < 0 else AR * 1.25 * math.sqrt(max(0, 1 - .6 * x * x)))
-SEG = 256; lip = lambda c, w: [c - w * math.cos(k / 14 * math.pi) for k in range(15)]
+SEG = 288; lip = lambda c, w: [c - w * math.cos(k / 14 * math.pi) for k in range(15)]
 rows = sorted(set([round(x, 6) for x in [QI] + lip(.785, .019) + [.85, .9] + [x for x in lip(.979, .021)] if QI <= x <= 1]))
 th = np.arange(SEG) / SEG * 2 * math.pi; P, Q = [], []
 for q in rows:

@@ -116,7 +116,7 @@ async function build() {
     return { c, v, n }; })().catch(() => null));
   const purl = (ps, k) => new URL('__histpaint/' + ps.v + '/' + encodeURIComponent(k), location.href).href;
   const Z = typeof CompressionStream === 'function'; let pq = Promise.resolve(), saving = 0, fails = 0;
-  const SAVEQ = phone ? 6 : 24; // tiles waiting to be stored, each with a 280 KB copy of its own: when the map moves faster than they can be stored, the rest are not kept (before, thousands waited, over 1 GB)
+  const SAVEQ = phone ? 6 : 24; // tiles waiting to be stored, each holding 280 KB: when the map moves faster than they can be stored, the rest are not kept (before, thousands waited, over 1 GB)
   const pget = async k => { const ps = await popen(); if (!ps) return null; const r = await ps.c.match(purl(ps, k)); if (!r) return null;
     const buf = await (r.headers.get('x-z') ? new Response(r.body.pipeThrough(new DecompressionStream('deflate-raw'))) : r).arrayBuffer();
     return buf.byteLength === PBYTES + NV * NV * 4 ? { out: new Uint8Array(buf, 0, PBYTES), dz: new Float32Array(buf, PBYTES, NV * NV) } : null; };
@@ -209,7 +209,7 @@ async function build() {
     } else {
       r = await pget(mk).catch(() => null);
       if (!r) { const f0 = fails; r = await paint1(key, z, x, y, y0);
-        if (r && r.dz && r.out.length === PBYTES && fails === f0 && saving < SAVEQ) { const keep = { out: r.out.slice(), dz: r.dz.slice() }; saving++; pq = pq.then(() => pput(mk, keep)).catch(() => { }).then(() => { saving--; }); } } // stored for the next visit, one at a time, while this one goes on
+        if (r && r.dz && r.out.length === PBYTES && fails === f0 && saving < SAVEQ) { const keep = { out: r.out, dz: r.dz }; /* nothing changes these afterwards, so no copies */ saving++; pq = pq.then(() => pput(mk, keep)).catch(() => { }).then(() => { saving--; }); } } // stored for the next visit, one at a time, while this one goes on
       if (r && MEMO && r.out.length === 256 * 256 * 4) {
         memo.set(mk, { out: r.out.slice(), dz: r.dz });
         while (memo.size > MEMO) memo.delete(memo.keys().next().value);
@@ -225,8 +225,10 @@ async function build() {
     // the era map over the pre-colonial ground (its alpha = water code); the old printed sheets leave the bay as blank paper:
     // there the pre-colonial bay water shows
     const side = 256;
-    const out = new Uint8Array(side * side * 4), sheet = era && era.kind === 'era' && era.y < 1950;
-    for (let r=0; r<side; r++) {
+    // before the first map there is nothing to mix: the picture just read is turned over where it lies, with no second 256 KB beside it
+    const plain = P && !E && !U, out = plain ? new Uint8Array(P.buffer) : new Uint8Array(side * side * 4), sheet = era && era.kind === 'era' && era.y < 1950;
+    if (plain) for (let r = 0, n = side * 4, row = new Uint8Array(n); r < side / 2; r++) { const a = r * n, b = (side - 1 - r) * n; row.set(out.subarray(a, a + n)); out.copyWithin(a, b, b + n); out.set(row, b); }
+    else for (let r=0; r<side; r++) {
       const o=(side-1-r)*side;
       for (let c=0; c<side; c++) {
         const k=(r*side+c)*4, q=(o+c)*4;

@@ -45,8 +45,8 @@ final class Rewind: @unchecked Sendable {
 
         func texture(_ f: MTLPixelFormat, _ w: Int, _ h: Int, _ use: MTLTextureUsage, _ mode: MTLStorageMode) throws -> MTLTexture {
             let t = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: f, width: w, height: h, mipmapped: false); t.usage = use; t.storageMode = mode; guard let x = d.makeTexture(descriptor: t) else { throw CocoaError(.fileReadTooLarge) }; return x }
-        let b = try Bitmap(Files.bundled("height.png")), g = b.heights().map { Float16($0) }; heights = try texture(.r16Float, b.w, b.h, .shaderRead, .shared)
-        g.withUnsafeBytes { heights.replace(region: MTLRegionMake2D(0, 0, b.w, b.h), mipmapLevel: 0, withBytes: $0.baseAddress!, bytesPerRow: b.w * 2) }
+        let b = try Bitmap(Files.bundled("height.png")), g = b.heights().map { Float16($0) }, land = try texture(.r16Float, b.w, b.h, .shaderRead, .shared); heights = land
+        g.withUnsafeBytes { land.replace(region: MTLRegionMake2D(0, 0, b.w, b.h), mipmapLevel: 0, withBytes: $0.baseAddress!, bytesPerRow: b.w * 2) }
         let w = 896, h = Int(Float(w) * c.depth / c.width); light = try texture(.rgba8Unorm, w, h, [.shaderRead, .renderTarget], .private); open = try texture(.r8Unorm, w, h, [.shaderRead, .renderTarget], .private)
         let m = try Bitmap(Files.bundled("moon.jpg")); moonT = try texture(.rgba8Unorm, m.w, m.h, .shaderRead, .shared); moonT.replace(region: MTLRegionMake2D(0, 0, m.w, m.h), mipmapLevel: 0, withBytes: m.bytes, bytesPerRow: m.row)
 

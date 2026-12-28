@@ -1,7 +1,7 @@
 import { historyURL } from './hist_water.js?v=3';
 import { meldEdges } from './seams.js';
 import { createCreeks } from './hist_creeks.js';
-import { createClose, readCloseSheet } from './hist_close.js';
+import { createClose, readCloseSheet, shapeSteps, standing } from './hist_close.js';
 import { sheetStore } from './sheets.js';
 import { franksStage, intersectsFranks, paintFranks, tractYears } from './hist_franks.js';
 // The catalog supplies dated county maps. Earlier years use the reconstructed
@@ -21,6 +21,8 @@ async function build() {
   const W = meta.x1 - meta.x0, H = meta.y1 - meta.y0;
   const man = await cc.topSet.manifest, S0 = man.s0, X0 = man.x0, Y1 = man.y1, NV = man.nv;
   const L = cat.layers.map((m, i) => ({ ...m, i })), PRE = L.find(l => l.id === 'pre');
+  // the reconstructed grounds, newest first: each is shown from its year y until the next one's. A ground may bring heights of its own (relief)
+  const GROUNDS = L.filter(l => l.kind === 'ground').sort((a, b) => b.y - a.y), groundAt = y0 => GROUNDS.find(l => l.y <= y0) || GROUNDS[GROUNDS.length - 1], reliefOf = l => l.relief || cat.relief;
   // the base maps in date order: era maps and the NAIP photos (each covers the whole county)
   const BASE = L.filter(l => l.kind === 'era' || l.kind === 'colour').sort((a, b) => a.y - b.y), FIRSTMAP = BASE.length ? BASE[0].y : 1e9;
   const grant0 = () => { const R = window.ccRanchoAreas; return R && R.length ? Math.min(...R.map(r => r.granted)) : 1823; };
@@ -28,12 +30,12 @@ async function build() {
     dispatchEvent(new Event('histeras')); };
   publish();
   const L5 = cat.levels, DEEP = phone ? Math.min(8, cat.deep || L5) : cat.close ? Math.max(cat.deep, 11) : cat.deep || L5, D5 = new Set(cat.d5 || []), D6 = new Set(cat.d6 || []), AT = new Set(cat.atl || []);
-  const allow = k => { const [z, x, y] = k.split('/').map(Number); return z > 8 ? allow(`8/${x >> z - 8}/${y >> z - 8}`) && FINEH.has(`h_8_${x >> z - 5}_${y >> z - 5}`) : z > 7 ? Y < FIRSTMAP && sharp(x, y) && allow(`7/${x >> 1}/${y >> 1}`) : z <= L5 || (z === 7 && Y < FIRSTMAP && D6.has(`6/${x >> 1}/${y >> 1}`)) || (z === 6 && D5.has(`5/${x >> 1}/${y >> 1}`)); };
+  const allow = k => { const [z, x, y] = k.split('/').map(Number); return z > 8 ? allow(`8/${x >> z - 8}/${y >> z - 8}`) && FINEH.has(`${reliefOf(groundAt(Y)).finePrefix || 'h_'}8_${x >> z - 5}_${y >> z - 5}`) : z > 7 ? Y < FIRSTMAP && sharp(x, y) && allow(`7/${x >> 1}/${y >> 1}`) : z <= L5 || (z === 7 && Y < FIRSTMAP && D6.has(`6/${x >> 1}/${y >> 1}`)) || (z === 6 && D5.has(`5/${x >> 1}/${y >> 1}`)); };
   // sheets of close-up heights (cat.relief.fine), and how many vertices a side the 1500s tiles get: four times the triangles of today's close by, the same farther off, where the picture's own light carries the relief
   // The 1500s pictures hold their own light, as the 2026 photo does, and the 3D ground's slopes are lit over them as they are over the photo: ownLight stays off, or the old map looks flat beside today's
-  const FINEH = new Set(cat.relief?.fine || []), vertices = z => phone || z < 9 ? NV : z > 10 ? 33 : z > 9 ? 65 : 129; // never finer than the 1.25 m the heights have
+  const FINEH = new Set(GROUNDS.flatMap(l => reliefOf(l)?.fine || [])), vertices = z => z < 8 || z > 9 ? NV : z === 8 ? 129 : 97; // up to a point every 1.25 m for the ground, and every .3 m close by, where trees and rocks stand up from it
   // the level past the photo map's own (1.25 m per dot) has the ground before the first map only, 8x8 tiles to a file
-  const sharp = (x, y) => AT.has(`a_8_${x >> 3}_${y >> 3}_${PRE.i}`);
+  const sharp = (x, y) => AT.has(`a_8_${x >> 3}_${y >> 3}_${groundAt(Y).i}`);
   let Y = -1e5, paintYear = Y;
   // tiles come in atlases, one webp per layer per block of tiles (levels 0-3: the whole level; deeper: 8x8 tiles), empty slots
   // transparent; a few stay unpacked (sheets.js)
@@ -139,14 +141,14 @@ async function build() {
   // the same vertices. A one-sample border allows identical normals on both
   // sides of a sheet boundary. No modern orthophoto is needed for these tiles.
   const reliefSheets = new Map();
-  function readSheet(id) {
+  function readSheet(id, rel) {
     let job = reliefSheets.get(id);
     if (job) reliefSheets.delete(id);
-    else job = bmp(historyURL('hist/relief_' + id + '.webp', cat)).then(im => {
+    else job = bmp(historyURL('hist/' + id + '.webp', cat)).then(im => {
       try {
         const { width, height } = im;
-        const size = cat.relief.samples + 3;
-        if (width !== size || height !== (id === 'overview' ? cat.relief.overviewRows + 3 : size)) return null;
+        const size = rel.samples + 3;
+        if (width !== size || height !== (id.endsWith('overview') ? rel.overviewRows + 3 : size)) return null;
         const raw = px(im);
         const grid = new Uint16Array(width * height);
         for (let i = 0; i < grid.length; i++) grid[i] = raw[4*i] * 256 + raw[4*i + 1];
@@ -165,7 +167,8 @@ async function build() {
   // 5 m, as the difference from the 10 m heights (a gray picture, finest near zero: v = 127.5 + 127.5 * sign(d) * sqrt(|d| / 40)).
   const fineSheets = new Map(), GAP = Float32Array.from({ length: 256 }, (_, v) => { const t = (v - 127.5) / 127.5; return Math.abs(t) < .005 ? 0 : Math.sign(t) * t * t; });
   // meters at the ends of a sheet's height scale: 40, or relief.range where trees stand in the heights too (relief.wide lists those sheets; no list: all)
-  const TALLH = cat.relief?.wide && new Set(cat.relief.wide), rangeOf = id => !TALLH || TALLH.has(id) ? cat.relief?.range || 40 : 40;
+  const heightRange = id => { const r = cat.relief?.range; return (typeof r === 'object' ? r[id.match(/(\d+)_\d+_\d+$/)[1]] : r) || 40; }; // one number, or one for each level of sheets
+  const TALLH = cat.relief?.wide && new Set(cat.relief.wide), rangeOf = id => !TALLH || TALLH.has(id) ? heightRange(id) : 40;
   function readFine(id) {
     let job = fineSheets.get(id);
     if (job) fineSheets.delete(id);
@@ -179,17 +182,18 @@ async function build() {
     while (fineSheets.size > (phone ? 3 : 8)) fineSheets.delete(fineSheets.keys().next().value);
     return job;
   }
-  const fineId = (z, x, y) => { if (z < 7) return null; const s = Math.min(z, 8), k = z - s + 3, id = `h_${s}_${x >> k}_${y >> k}`; return FINEH.has(id) ? id : null; };
+  const fineId = (z, x, y, l) => { if (z < 7) return null; const s = Math.min(z, 8), k = z - s + 3, id = `${reliefOf(l).finePrefix || 'h_'}${s}_${x >> k}_${y >> k}`; return FINEH.has(id) ? id : null; };
 
-  async function earlyRelief(z, x, y) {
-    const { step, overviewStep, samples, unitsPerMeter } = cat.relief;
+  const nineId = (z, x, y, l) => { if (z < 9) return null; const k = z - 6, id = `${reliefOf(l).finePrefix || 'h_'}9_${x >> k}_${y >> k}`; return FINEH.has(id) ? id : null; };
+  async function earlyRelief(z, x, y, l, things = null) { // things: what stands on the ground here (treesOf)
+    const rel = reliefOf(l), { step, overviewStep, samples, unitsPerMeter, prefix = 'relief_', base = 0 } = rel; // base: the height stored as 0
     const side = S0 / 2 ** z;
     const overview = side >= overviewStep * (NV - 1);
     const space = overview ? overviewStep : step;
-    const VN = vertices(z), span = side / space, stride = span / (VN - 1);
+    const VN = z === 10 && nineId(z, x, y, l) ? 97 : vertices(z), span = side / space, stride = span / (VN - 1);
     const left = x * span, top = y * span;
-    const id = overview ? 'overview' : Math.floor(left / samples) + '_' + Math.floor(top / samples), fid = fineId(z, x, y);
-    const reach = fid && rangeOf(fid), [sheet, fine] = await Promise.all([readSheet(id), fid && readFine(fid)]);
+    const id = prefix + (overview ? 'overview' : Math.floor(left / samples) + '_' + Math.floor(top / samples)), fid = fineId(z, x, y, l);
+    const nid = nineId(z, x, y, l), reach = fid && rangeOf(fid), [sheet, fine, nine] = await Promise.all([readSheet(id, rel), fid && readFine(fid), nid && readFine(nid)]);
     if (!sheet) return null;
     const { width, height, grid } = sheet;
     const col = 1 + (overview ? left : left % samples);
@@ -197,9 +201,13 @@ async function build() {
     // Coarse tiles can extend beyond the county's southern edge. Tiles finer than the grid read between its points.
     const at = (c, r) => { r = Math.min(height - (overview ? 2 : 1), r); const i = Math.floor(c), j = Math.floor(r), u = c - i, v = r - j, p = j * width + i;
       if (!u && !v) return grid[p]; return (grid[p] * (1 - u) + grid[p + (u ? 1 : 0)] * u) * (1 - v) + (grid[p + (v ? width : 0)] * (1 - u) + grid[p + (v ? width : 0) + (u ? 1 : 0)] * u) * v; };
-    const gap = side / (VN - 1), fs = z >= 8 ? 1.25 : 5, k = gap / fs, n = 8 << Math.max(0, z - 8), fx = 1 + (x % n) * side / fs, fy = 1 + (y % n) * side / fs;
+    const between = (c, r) => { const i = Math.floor(c), j = Math.floor(r), u = c - i, v = r - j, p = j * fine.width + i, g = q => GAP[fine.grid[q]]; if (!u && !v) return g(p);
+      return (g(p) * (1 - u) + g(p + (u ? 1 : 0)) * u) * (1 - v) + (g(p + (v ? fine.width : 0)) * (1 - u) + g(p + (v ? fine.width : 0) + (u ? 1 : 0)) * u) * v; };
+    // rocky squares: what the ground at 0.625 m a dot has beyond that, 128 for nothing and 4 cm a step
+    const extra = (c, r) => { const i = Math.floor(c), j = Math.floor(r), u = c - i, v = r - j, w = nine.width, g = nine.grid, p = j * w + i, a = u ? 1 : 0, b = v ? w : 0; return .04 * ((g[p] * (1 - u) + g[p + a] * u) * (1 - v) + (g[p + b] * (1 - u) + g[p + a + b] * u) * v - 128); }, nn = z < 9 ? 1 : 8 << (z - 9), nx = 1 + (x % nn) * side / .625, ny = 1 + (y % nn) * side / .625;
+    const gap = side / (VN - 1), fz = fid ? +fid.match(/(\d+)_\d+_\d+$/)[1] : Math.min(z, 8), fs = fz === 8 ? (fine ? 2560 / (fine.width - 3) : 1.25) : 5, k = gap / fs, n = 8 << Math.max(0, z - fz), fx = 1 + (x % n) * side / fs, fy = 1 + (y % n) * side / fs;
     // height in meters at a vertex, or part of a step from one
-    const ground = (i, j) => at(col + i * stride, row0 + j * stride) / unitsPerMeter + (fine ? reach * GAP[fine.grid[(fy + j * k) * fine.width + fx + i * k]] : 0);
+    const ground = (i, j) => at(col + i * stride, row0 + j * stride) / unitsPerMeter + base + (fine ? reach * between(fx + i * k, fy + j * k) : 0) + (nine ? extra(nx + i * gap / .625, ny + j * gap / .625) : 0);
     const h = new Float32Array(VN * VN), normal = new Float32Array(3 * VN * VN);
     for (let j = 0; j < VN; j++) for (let i = 0; i < VN; i++) h[j * VN + i] = ground(i, j);
     // Slopes come from the vertices around each one. On the tile's edges, and between the points of the 10 m grid, they come from the
@@ -212,7 +220,13 @@ async function build() {
       const scale = 1 / Math.sqrt(1 + dx * dx + dz * dz);
       normal[3 * p] = dx * scale; normal[3 * p + 1] = scale; normal[3 * p + 2] = dz * scale;
     }
-    return { height: h, normal, nv: VN };
+    if (!things?.length) return { height: h, normal, nv: VN };
+    // As in Google Earth, one surface: the ground, and over it whatever stands there. bare: the ground alone
+    const up = standing(things, await shapes(), X0 + x * side, Y1 - y * side, gap, VN, await creeksNear(l, X0 + x * side, Y1 - y * side, side)), w = VN + 2, height2 = new Float32Array(h), slopes = new Float32Array(normal);
+    for (let j = 0; j < VN; j++) for (let i = 0; i < VN; i++) { const p = j * VN + i, q = (j + 1) * w + i + 1; height2[p] += up[q];
+      const dx = normal[3 * p] / normal[3 * p + 1] + (up[q - 1] - up[q + 1]) / (2 * gap), dz = normal[3 * p + 2] / normal[3 * p + 1] + (up[q - w] - up[q + w]) / (2 * gap), scale = 1 / Math.sqrt(1 + dx * dx + dz * dz);
+      slopes[3 * p] = dx * scale; slopes[3 * p + 1] = scale; slopes[3 * p + 2] = dz * scale; }
+    return { height: height2, normal: slopes, nv: VN, tall: true, bare: { height: h, normal } };
   }
 
   // meters the ground stood higher in this year than today at point (i, j) of a tile's heights; also just past its edges (-1, NV)
@@ -225,24 +239,30 @@ async function build() {
   const oldPast = (z, x, y, y0) => { const at = oldGround(z, x, y, y0); return at && [k => at(-1, k), k => at(NV, k), k => at(k, -1), k => at(k, NV)].map(f => Float32Array.from({ length: NV }, (_, k) => f(k))); };
   // Tiles nearer than the finest picture are drawn on the graphics chip (hist_close.js) from that picture and the sheet's trees.
   const treeSheets = new Map(), TREES = new Set(cat.close?.trees || []);
-  const treesOf = (X, Y) => { const id = `t_8_${X}_${Y}`; if (!TREES.has(id)) return null; let job = treeSheets.get(id); if (job) treeSheets.delete(id);
+  const treesOf = (X, Y, l) => { const id = `t_8_${X}_${Y}${l === PRE ? '' : '_' + l.i}`; if (!TREES.has(id)) return null; let job = treeSheets.get(id); if (job) treeSheets.delete(id);
     else job = fetch(historyURL(`hist/${id}.bin`, cat)).then(r => { if (!r.ok) throw Error(id + ' returned ' + r.status); return new Response(r.body.pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer(); })
       .then(b => readCloseSheet(b, X0 + X * 2560, Y1 - Y * 2560)).catch(e => { console.warn(e); treeSheets.delete(id); return null; });
-    treeSheets.set(id, job); while (treeSheets.size > 4) treeSheets.delete(treeSheets.keys().next().value); return job; };
+    treeSheets.set(id, job); while (treeSheets.size > (phone ? 2 : 4)) /* about 5 MB each once unpacked */ treeSheets.delete(treeSheets.keys().next().value); return job; };
+  let shapeJob = null; const shapes = () => shapeJob ||= bmp(historyURL('hist/crowns.webp', cat)).then(im => shapeSteps({ data: px(im), width: im.width, height: im.height }).slice(phone ? 2 : 0)) /* phones raise crowns at one point every 2.5 m, so the large shapes (15 MB) aren't kept */;
+  const thingsAt = async (z, x, y, l) => { if (!l.stands || z < 8) return null; const s = S0 / 2 ** z, a = Math.floor((x * s - 20) / 2560), b = Math.floor(((x + 1) * s + 20) / 2560), c = Math.floor((y * s - 20) / 2560), d = Math.floor(((y + 1) * s + 20) / 2560), jobs = []; for (let Y = c; Y <= d; Y++) for (let X = a; X <= b; X++) jobs.push(treesOf(X, Y, l)); return (await Promise.all(jobs)).filter(Boolean); };
+  const creeksNear = async (l, west, north, side) => { const mx = meta.x0 + W / 2, my = meta.y1 - H / 2, x = west - mx, z = my - north; return (await streams.get(l).near(x - 20, z - 20, x + side + 20, z + side + 20)).map(([a, b, c, d, w]) => [a + mx, my - b, c + mx, my - d, w]); };
   let closeUp = null; const closer = () => closeUp ||= bmp(historyURL('hist/crowns.webp', cat)).then(im => { const t = new THREE.Texture(im); t.flipY = false; t.minFilter = THREE.LinearMipmapLinearFilter; t.magFilter = THREE.LinearFilter; t.format = THREE.RedFormat; t.needsUpdate = true; return createClose({ THREE, renderer: cc.renderer, crowns: t, colors: cat.close.colors }); });
   const pc = document.createElement('canvas'), pg = pc.getContext('2d', { willReadFrequently: true });
   const closeTile = async (z, x, y, y0) => {
     const c = await closer().catch(e => { console.warn(e); return null; }); if (!c) return null;
     const side = S0 / 2 ** z, west = X0 + x * side, north = Y1 - y * side, size = (side + 2 * c.reach) / 1.25, px = x * side / 1.25 - c.reach / 1.25, py = y * side / 1.25 - c.reach / 1.25, jobs = [];
     for (let Y = Math.floor(py / 2048); Y * 2048 < py + size; Y++) for (let X = Math.floor(px / 2048); X * 2048 < px + size; X++) jobs.push([X, Y]);
-    const land = earlyRelief(z, x, y), lists = await Promise.all(jobs.map(([X, Y]) => treesOf(X, Y))), surface = await land, ids = jobs.map(([X, Y]) => sheetOf(8, X * 8, Y * 8, PRE.i));
+    const l = groundAt(y0), lists = await Promise.all(jobs.map(([X, Y]) => treesOf(X, Y, l))), land = earlyRelief(z, x, y, l, l.stands ? lists.filter(Boolean) : null), surface = await land, ids = jobs.map(([X, Y]) => sheetOf(8, X * 8, Y * 8, l.i)), nines = [];
     if (!surface || !ids.some(Boolean)) return null;
-    const got = await atlases.take(ids.filter(Boolean)); let patch;
+    for (let Y = Math.floor(py / 1024); Y * 1024 < py + size; Y++) for (let X = Math.floor(px / 1024); X * 1024 < px + size; X++) { const id = sheetOf(9, X * 8, Y * 8, l.i); if (id) nines.push([id, X, Y]); }
+    const per = nines.length ? 2 : 1, wide = size * per; // 0.625 m a dot where the ground has sheets of its own at that size, else 1.25 m
+    const got = await atlases.take([...ids.filter(Boolean), ...nines.map(n => n[0])]); let patch;
     try { if (!ids.some(id => id && got.get(id))) return null;
-      pc.width = pc.height = size; ids.forEach((id, i) => { const im = id && got.get(id); if (im) pg.drawImage(im, jobs[i][0] * 2048 - px, jobs[i][1] * 2048 - py); }); patch = new Uint8Array(pg.getImageData(0, 0, size, size).data.buffer); } finally { got.done(); }
-    const V = surface.nv, h = surface.height, row = (j, i0) => { let s = 0; for (let i = 0; i < V; i++) s += h[i0 ? j * V + i : i * V + j]; return s / V; }, slope = [(row(V - 1, false) - row(0, false)) / side, (row(0, true) - row(V - 1, true)) / side];
-    const rise = new Float32Array(2 * V * V), M = surface.normal; for (let j = 0, p = 0; j < V; j++) for (let i = 0; i < V; i++) { const q = 3 * ((V - 1 - j) * V + i); rise[p++] = -M[q] / M[q + 1]; rise[p++] = M[q + 2] / M[q + 1]; }
-    return { tex: c.tile({ west, north, side, patch, size, slope, rise, lists: lists.filter(Boolean) }), look: true, ownShade: !!PRE.ownShade, ownLight: false, level: cat.level || 1, ink: inkOf(z, x, y, y0), ...surface }; };
+      pc.width = pc.height = wide; pg.imageSmoothingQuality = 'high'; ids.forEach((id, i) => { const im = id && got.get(id); if (im) pg.drawImage(im, (jobs[i][0] * 2048 - px) * per, (jobs[i][1] * 2048 - py) * per, 2048 * per, 2048 * per); });
+      for (const [id, X, Y] of nines) { const im = got.get(id); if (im) { pg.clearRect((X * 1024 - px) * 2, (Y * 1024 - py) * 2, 2048, 2048); pg.drawImage(im, (X * 1024 - px) * 2, (Y * 1024 - py) * 2); } } patch = new Uint8Array(pg.getImageData(0, 0, wide, wide).data.buffer); } finally { got.done(); }
+    const V = surface.nv, h = (surface.bare || surface).height, row = (j, i0) => { let s = 0; for (let i = 0; i < V; i++) s += h[i0 ? j * V + i : i * V + j]; return s / V; }, slope = [(row(V - 1, false) - row(0, false)) / side, (row(0, true) - row(V - 1, true)) / side];
+    const rise = new Float32Array(2 * V * V), M = (surface.bare || surface).normal; for (let j = 0, p = 0; j < V; j++) for (let i = 0; i < V; i++) { const q = 3 * ((V - 1 - j) * V + i); rise[p++] = -M[q] / M[q + 1]; rise[p++] = M[q + 2] / M[q + 1]; }
+    return { tex: c.tile({ west, north, side, patch, size: wide, slope, rise, lists: lists.filter(Boolean) }), look: true, ownShade: !!l.ownShade, ownLight: false, level: cat.level || 1, ink: inkOf(z, x, y, y0), ...surface }; };
   const paint = async (key, z, x, y) => {
     const y0 = paintYear; if (y0 >= 2024) return null; // NAIP 2024: today's tile as it is
     if (z > 8 && cat.close && y0 < FIRSTMAP) { const t = await closeTile(z, x, y, y0); if (t) return t; }
@@ -250,7 +270,7 @@ async function build() {
     const stage = franksStage(y0);
     const mk = key + '|' + groundState(y0, stage && intersectsFranks(frame(z, x, y)) ? stage : null);
     const hit = memo.get(mk);
-    const terrain = y0 < FIRSTMAP && cat.relief ? earlyRelief(z, x, y) : null;
+    const terrain = y0 < FIRSTMAP && cat.relief ? thingsAt(z, x, y, groundAt(y0)).then(t => earlyRelief(z, x, y, groundAt(y0), t)) : null;
     // Keep the large relief arrays out of the era cache. A cached colour tile
     // can resample its vertices and normals from the shared elevation sheet.
     let r = hit;
@@ -268,11 +288,11 @@ async function build() {
     }
     const surface = await terrain;
     // The first ground also shows where a later map has no sheet. Its picture holds its own light there too.
-    const alone = !!PRE.ownShade && (y0 < FIRSTMAP || (y0 < 2024 && !(await tile(eraAt(y0), z, x, y))));
+    const alone = !!groundAt(y0).ownShade && (y0 < FIRSTMAP || (y0 < 2024 && !(await tile(eraAt(y0), z, x, y))));
     return r && { tex: tex0(hit ? r.out.slice() : r.out), dz: r.dz, dzPast: surface ? null : oldPast(z, x, y, y0), look: y0 < FIRSTMAP, ownShade: alone, ownLight: false, level: y0 < FIRSTMAP && cat.level || 1, paper: eraAt(y0)?.kind === 'era', ink: inkOf(z, x, y, y0), ...surface };
   };
   const paint1 = async (key, z, x, y, y0) => {
-    const era = eraAt(y0), E = await tile(era, z, x, y), P = await tile(PRE, z, x, y);
+    const era = eraAt(y0), E = await tile(era, z, x, y), P = await tile(era ? PRE : groundAt(y0), z, x, y);
     // a photo year's few uncovered spots (2010 covers 99.1%) show the photo before it, not the pre-colonial ground
     const bi = era ? BASE.indexOf(era) : -1, U = era && era.kind === 'colour' && bi > 0 && BASE[bi - 1].kind === 'colour' ? await tile(BASE[bi - 1], z, x, y) : null;
     // the era map over the pre-colonial ground (its alpha = water code); the old printed sheets leave the bay as blank paper:
@@ -308,9 +328,9 @@ async function build() {
   // the files a tile of the year on the dial is drawn from (stream.js fetches them ahead of the view)
   const sideOf = z => S0 / 2 ** z;
   const filesOf = (z, x, y) => { const out = [], n = N(z), add = (l, z, x, y) => { if (z > 8 && !crags(z, x, y, l.i)) { x >>= z - 8; y >>= z - 8; z = 8; } const id = resolveAtlas(`a_${z}_${Math.floor(x / n)}_${Math.floor(y / n)}_${l.i}`); if (AT.has(id)) out.push(historyURL(fileOf(id), cat)); };
-    if (Y >= 2024) return out; for (const l of [eraAt(Y), PRE]) if (l) { if (z <= L5 || D5.has(`5/${x >> (z - L5)}/${y >> (z - L5)}`)) add(l, z, x, y); if (z > L5) add(l, L5, x >> (z - L5), y >> (z - L5)); }
-    if (Y < FIRSTMAP && cat.relief && sideOf(z) < cat.relief.overviewStep * (NV - 1)) { const k = sideOf(z) / cat.relief.step / cat.relief.samples; out.push(historyURL(`hist/relief_${Math.floor(x * k)}_${Math.floor(y * k)}.webp`, cat)); }
-    if (Y < FIRSTMAP) { const id = fineId(z, x, y); if (id) out.push(historyURL('hist/' + id + '.avif', cat)); }
+    if (Y >= 2024) return out; for (const l of [eraAt(Y), eraAt(Y) ? PRE : groundAt(Y)]) if (l) { if (z <= L5 || D5.has(`5/${x >> (z - L5)}/${y >> (z - L5)}`)) add(l, z, x, y); if (z > L5) add(l, L5, x >> (z - L5), y >> (z - L5)); }
+    if (Y < FIRSTMAP && cat.relief && sideOf(z) < cat.relief.overviewStep * (NV - 1)) { const k = sideOf(z) / cat.relief.step / cat.relief.samples; out.push(historyURL(`hist/${reliefOf(groundAt(Y)).prefix || 'relief_'}${Math.floor(x * k)}_${Math.floor(y * k)}.webp`, cat)); }
+    if (Y < FIRSTMAP) { const id = fineId(z, x, y, groundAt(Y)); if (id) out.push(historyURL('hist/' + id + '.avif', cat)); }
     return out; };
   // the maps' light on 20 m ground (make_hist_light.py), for the far views; without it the coarse 3D ground alone is lit
   const lightT = await fetch('hist_light.jpg').then(r => { if (!r.ok) throw Error('hist_light.jpg returned ' + r.status); return r.blob(); })
@@ -321,7 +341,7 @@ async function build() {
   set.closest = () => Y < FIRSTMAP ? 50 : 0; // meters: about as near as the photo map lets you go
   // Repaint when an era or a visible overlay changes.
   // At most one repaint round per 120 ms while the dial is dragged, and always one for where it stops
-  const groundState = (y0, stage) => [(eraAt(y0) || {}).id, y0 < 1940, stage].join('|'); // the ground picture alone
+  const groundState = (y0, stage) => [(eraAt(y0) || {}).id, y0 < 1940, stage, eraAt(y0) ? '' : groundAt(y0).id].join('|'); // the ground picture alone
   const state = (y0, stage = franksStage(y0)) => [y0 >= 2024 ? 'now' : groundState(y0, stage), ranchosAt(y0).length, tribesOn(y0)].join('|');
   let rt = 0, rq = false, shown = null;
   const kick = ms => {
@@ -355,11 +375,22 @@ async function build() {
     for (const { visible, material: m } of set.group.children) { if (!visible || !m.map) continue; const photo = m.map.isDataTexture || m.map.isRenderTargetTexture ? 0 : 1; if (m.transparent) { gone = m.opacity; over = photo; } else under = photo; }
     return under * (1 - gone) + over * gone; };
   // water in the creeks of the 1500s, on the ground of the years before the first map
-  const creeks = createCreeks({ THREE, parent: model, camera: cc.camera, renderer: cc.renderer, url: historyURL('hist/creeks.bin', cat), mask: cc.maskT, span: [W, H], curve: cc.curveK, changed: () => cc.kick(3) });
+  // each ground has its own creeks, loaded when its years are first shown
+  const streams = new Map(GROUNDS.map(l => [l, createCreeks({ THREE, parent: model, camera: cc.camera, renderer: cc.renderer, url: historyURL(`hist/${l.creeks || 'creeks.bin'}`, cat), base: l.creekBase ?? -50, mask: cc.maskT, span: [W, H], curve: cc.curveK, keep: !!l.stands, changed: () => cc.kick(3) })]));
+  // the cut sides of the county end at the ground of the year shown: a ground may bring its own heights along the county line (edge, in 0.1 m, one per point of the line)
+  const wall = model.children.find(o => o.geometry && o.geometry.attributes.gtop), EDGE = new Map(), wall0 = wall && { y: wall.geometry.attributes.gtop.array.slice(), v: wall.geometry.attributes.uv.array.slice() };
+  let sides = null; // the ground whose heights the sides have now
+  const sidesOf = l => { if (!wall) return; const own = l && l.edge ? l : null;
+    if (own && !EDGE.has(own)) { EDGE.set(own, null); fetch(historyURL('hist/' + own.edge, cat)).then(r => { if (!r.ok) throw Error(own.edge + ' returned ' + r.status); return r.json(); }).then(h => { EDGE.set(own, h); cc.kick(2); }).catch(e => console.warn(e)); }
+    const h = own && EDGE.get(own), to = h ? own : null; if (to === sides) return; sides = to;
+    const { position: P, uv, gtop } = wall.geometry.attributes, n = gtop.count / 2, perMeter = (wall0.v[1] - wall0.v[3]) / (wall0.y[0] - P.getY(1)); // how far the rock picture moves for a meter up
+    for (let k = 0; k < n; k++) { const y = h ? h[k % (n - 1)] / 10 : wall0.y[2 * k]; P.setY(2 * k, y); gtop.setX(2 * k, y); gtop.setX(2 * k + 1, y); uv.setY(2 * k, wall0.v[4 * k + 1] + (y - wall0.y[2 * k]) * perMeter); }
+    P.needsUpdate = uv.needsUpdate = gtop.needsUpdate = true; };
   let water = [];
   const b0 = scene.onBeforeRender, a0 = scene.onAfterRender;
   scene.onBeforeRender = function (...a) { if (b0) b0.apply(this, a);
-    creeks.show(live && set.group.visible && paintYear < FIRSTMAP && photoShare() < .5); if (creeks.tick()) cc.kick(2);
+    sidesOf(live && set.group.visible && paintYear < FIRSTMAP && photoShare() < .5 ? groundAt(paintYear) : null);
+    for (const [l, creeks] of streams) { creeks.show(live && set.group.visible && paintYear < FIRSTMAP && groundAt(paintYear) === l && photoShare() < .5); if (creeks.tick()) cc.kick(2); }
     if (live) { const k = photoShare(); water = model.children.filter(o => today(o) && o.visible).map(o => [o, o.material.opacity]); for (const [o, full] of water) { o.visible = k > 0; o.material.opacity = full * k; } } };
   scene.onAfterRender = function (...a) { for (const [o, full] of water) { o.visible = true; o.material.opacity = full; } water = []; if (a0) a0.apply(this, a); };
   return set;

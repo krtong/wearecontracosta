@@ -24,6 +24,39 @@ export function readCloseSheet(buf, west, north, side = 2560) {
   return { west, north, trees, sorted: !grids, n, kinds: n ? new Uint8Array(buf, o + 2, n * n) : null };
 }
 
+// How high the things standing on the ground reach over it, in meters: trees, shrubs and whatever else a sheet's file lists (a kind, a place, a width, a height and a shape seen from above in hist/crowns.webp).
+// The same places, turns and shapes as in the picture, so the 3D surface stands up exactly where the picture shows a crown. Returns nv + 2 points a side, gap meters apart, one ring past the tile's edges.
+const WIDE = [1.3563, 1.0935, 1.2561, 1.5758, 1.3461, 1.355, 1.5985, 1.2483, 2.5512, 1.8383, 1.3267]; // how much wider a shape's picture is than its crown
+export function shapeSteps({ data, width, height }) { // the shapes at full size, a half, a quarter and so on. a: height times cover, c: cover, so a coarse surface keeps a crown's round top and steep sides instead of a spike
+  let w = width, h = height, a = new Float32Array(w * h), c = new Float32Array(w * h); for (let i = 0; i < a.length; i++) if (data[4 * i] > 30) { a[i] = data[4 * i] / 255; c[i] = 1; }
+  // Seen from above, a crown's rim is as high as its outer leaves, and a surface can't show the open air under them. So each crown is rounded down toward its rim, over a sixth of its width
+  const S = width / SHAPES, r = Math.round(S / 7), run = new Float32Array(Math.max(w, h) + 1), blur = (m, W, dx, dy) => { const b = new Float32Array(m.length); for (let l = 0; l < m.length / W; l++) { for (let i = 0; i < W; i++) run[i + 1] = run[i] + m[l * dy + i * dx]; for (let i = 0; i < W; i++) { const q = i - i % S, lo = Math.max(q, i - r), hi = Math.min(q + S, i + r + 1); b[l * dy + i * dx] = (run[hi] - run[lo]) / (2 * r + 1); } } return b; };
+  let near = c; for (let k = 0; k < 2; k++) near = blur(blur(near, w, 1, w), h, w, 1);
+  for (let i = 0; i < a.length; i++) if (c[i]) { const t = Math.max(0, Math.min(1, (near[i] - .3) / .6)); a[i] *= .25 + .75 * Math.sqrt(t * (2 - t)); }
+  const out = [{ a, c, w, h }];
+  const half = m => { const W = w / 2, H = h / 2, b = new Float32Array(W * H); for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { const p = 2 * y * w + 2 * x; b[y * W + x] = (m[p] + m[p + 1] + m[p + w] + m[p + w + 1]) / 4; } return b; };
+  while (out.length < 5 && !(w & 1) && !(h & 1)) { a = half(a); c = half(c); w /= 2; h /= 2; out.push({ a, c, w, h }); }
+  return out; }
+// where a list starts and ends for a tile: plants with places of their own (sorted) lie in bands of 20 m from north to south. dy: added to a plant's north, span: the tile's size, past: how far outside it to look
+const bandOf = ({ trees: T, sorted }, dy, span, past) => { if (!sorted) return [0, T.length]; const from = y => { let a = 0, b = T.length / 6; while (a < b) { const m = a + b >> 1; if (T[6 * m + 1] + dy > y) a = m + 1; else b = m; } return 6 * a; }; return [from(span + past), from(-past)]; };
+export function standing(lists, shapes, west, north, gap, nv, streams = []) { // streams: pieces of creek [east, north, east, north, half width], kept clear of crowns so that their water shows
+  const n = nv + 2, up = new Float32Array(n * n), span = (nv + 1) * gap, I0 = Math.round(west / gap), J0 = Math.round(north / gap), rough = (i, j) => { const v = Math.sin((I0 + i) * 12.9898 + (J0 - j) * 78.233) * 43758.5453; return v - Math.floor(v); }; // rough: leaf clusters, the same on both sides of a tile's edge
+  // point (i, j) lies (i - 1) * gap east and (j - 1) * gap south of the tile's corner
+  for (const L of lists) { const T = L.trees, dx = L.west - west + gap, dy = north - L.north + gap, [first, last] = bandOf(L, L.north - north - gap + span, span, 40);
+    for (let o = first; o < last; o += 6) { const x = T[o] + dx, y = dy - T[o + 1], code = Math.round(T[o + 3]), k = code % 16, step = code >> 4, R = 1.15 * T[o + 2] * WIDE[k];
+      if (x < -R || y < -R || x > span + R || y > span + R) continue;
+      const px = T[o + 4], py = T[o + 5], tall = HIGH[k] * T[o + 2] ** CURVE[k] * (.85 + .3 * px) * (step ? 1.12 ** (step - 8) : 1), t = 6.2832 * (py * 997 % 1), f = px < .5 ? 1 : -1, c = Math.cos(t), s = Math.sin(t);
+      const fit = Math.round(Math.log2(gap * shapes[0].w / SHAPES / (2 * R))), m = shapes[Math.max(0, Math.min(shapes.length - 1, k === 8 ? Math.max(fit, 3) : gap < 1 ? fit + 1 : fit))] /* bare limbs are far thinner than the surface's points: a dead tree stands as one narrow shape */, e = m.w / SHAPES, u0 = Math.floor(py * 9.999) * e, v0 = k * e;
+      for (let j = Math.max(0, Math.ceil((y - R) / gap)); j < n && j * gap <= y + R; j++) for (let i = Math.max(0, Math.ceil((x - R) / gap)); i < n && i * gap <= x + R; i++) {
+        const a = (i * gap - x) / R, b = (j * gap - y) / R, u = ((a * c * f + b * s) * .5 + .5) * e - .5, v = ((b * c - a * s * f) * .5 + .5) * e - .5; if (u < 0 || v < 0 || u > e - 1.001 || v > e - 1.001) continue;
+        const U = Math.floor(u), V = Math.floor(v), g = u - U, q = v - V, p = (v0 + V) * m.w + u0 + U, mix = d => (d[p] * (1 - g) + d[p + 1] * g) * (1 - q) + (d[p + m.w] * (1 - g) + d[p + m.w + 1] * g) * q, cover = mix(m.c);
+        if (cover > .45) { const top = mix(m.a) / cover * tall, z = top - rough(i, j) * Math.min(1.2, .2 * top); if (z > up[j * n + i]) up[j * n + i] = z; } } } }
+  for (const [e0, n0, e1, n1, half] of streams) { const x0 = e0 - west + gap, y0 = north - n0 + gap, x1 = e1 - west + gap, y1 = north - n1 + gap, w = half + 2.5, ax = x1 - x0, ay = y1 - y0, l = ax * ax + ay * ay || 1;
+    for (let j = Math.max(0, Math.ceil((Math.min(y0, y1) - w) / gap)); j < n && j * gap <= Math.max(y0, y1) + w; j++) for (let i = Math.max(0, Math.ceil((Math.min(x0, x1) - w) / gap)); i < n && i * gap <= Math.max(x0, x1) + w; i++) {
+      if (!up[j * n + i]) continue; const x = i * gap - x0, y = j * gap - y0, t = Math.max(0, Math.min(1, (x * ax + y * ay) / l)), far = Math.hypot(x - t * ax, y - t * ay) - half - .5; if (far < 2) up[j * n + i] *= Math.max(0, far / 2); } }
+  return up;
+}
+
 const NOISE = `
   uint h3(ivec2 c, int s) { uint v = uint(c.x) * 374761393u + uint(c.y) * 668265263u + uint(s) * 1442695041u; v = (v ^ (v >> 13)) * 1274126177u; v = (v ^ (v >> 15)) * 2246822519u; return v ^ (v >> 16); }
   float h1(ivec2 c, int s) { return float(h3(c, s) & 0xffffffu) / 16777216.0; }
@@ -118,9 +151,9 @@ export function createClose({ THREE, renderer, crowns, colors }) { // colors: li
     int kindOf(vec3 k) { return k.g > .5 ? 2 : k.b > .5 ? 3 : k.r > .5 ? 1 : 0; }
     float scree(vec2 q, vec2 w) { float a = 0.; for (int i = 0; i < 12; i++) { float r = 1.5 + 1.3 * float(i), t = 2.39996 * float(i); vec2 p = q + r * vec2(cos(t), sin(t)) / span; a += texture(kinds, vec2(p.x, 1. - p.y)).g * (1. - .06 * float(i)); } return clamp(a / 4.5 + .35 * noise(w / 4., 133) * min(1., a), 0., 1.); } // how much bare rock stands within 16 m
     void main() { vec2 p = (gl_FragCoord.xy - .5) / ${N - 1}. * side, q = (p + reach) / span, w = origin + p + reach; vec4 b = pic(q), t = textureLod(light, q, 0.), wide = textureLod(light, q, log2(2.2 / dot_)); float leaf = step(.5, t.g); vec4 m = leaf > .5 ? wide : textureLod(light, q, log2(1.6 / dot_));
-      vec3 k = kindAt(q, w); int kind = kindOf(k); vec4 c = vec4(0.), pool = vec4(0.); float near = 0., wetness = 0.; bool soil = leaf < .5 && kind == 0; vec2 torn = soil ? (1.5 * vec2(noise(w / 1.7, 175), noise(w / 1.7, 176)) + 1.2 * vec2(noise(w / .8, 171), noise(w / .8, 172)) + .7 * vec2(noise(w / .33, 173), noise(w / .33, 174))) / span : vec2(0.); if (soil) { vec2 far = vec2(3. / span, 0.); torn *= smoothstep(.9, .99, min(pic(q).a, min(min(pic(q + far).a, pic(q - far).a), min(pic(q + far.yx).a, pic(q - far.yx).a)))); } /* not at the water's edge */ float tight = soil ? .9 : 3.5; // where one soil or low plant meets the next, tufts of each stand in the other instead of a soft blend
+      vec3 k = kindAt(q, w); int kind = kindOf(k); vec4 c = vec4(0.), pool = vec4(0.); float near = 0., wetness = 0.; bool soil = leaf < .5 && kind == 0; vec2 torn = soil ? (1.5 * vec2(noise(w / 1.7, 175), noise(w / 1.7, 176)) + 1.2 * vec2(noise(w / .8, 171), noise(w / .8, 172)) + .7 * vec2(noise(w / .33, 173), noise(w / .33, 174))) / span : vec2(0.); if (soil) { vec2 far = vec2(3. / span, 0.); torn *= smoothstep(.9, .99, min(pic(q).a, min(min(pic(q + far).a, pic(q - far).a), min(pic(q + far.yx).a, pic(q - far.yx).a)))); } /* not at the water's edge */ float grain = clamp(span / float(textureSize(base, 0).x) / 1.25, .5, 1.), tight = (soil ? .9 : 3.5) * grain * grain; /* a picture with finer dots is mixed over less ground */ // where one soil or low plant meets the next, tufts of each stand in the other instead of a soft blend
       // leaves take the color of leafy dots, soil that of soil dots, rock of rock, gravel of gravel, water of water, the nearest counting most
-      for (int i = 0; i < 26; i++) { float r = i == 0 ? 0. : .55 * sqrt(float(i)) * (i > 12 ? 1.7 : 1.), a = 2.39996 * float(i); vec2 at = q + r * vec2(cos(a), sin(a)) / span; vec4 d = pic(at), even = pic(at + torn); if (soil) d.rgb = even.a > .95 ? even.rgb : d.rgb; float l = leafy(d.rgb), wet = clamp((1. - d.a) * 2., 0., 1.), g = exp(-r * r / tight), n = exp(-r * r / .9); vec2 from = soil ? at + torn : at; vec3 e = texture(kinds, vec2(from.x, 1. - from.y)).rgb;
+      for (int i = 0; i < 26; i++) { float r = i == 0 ? 0. : .55 * grain * sqrt(float(i)) * (i > 12 ? 1.7 : 1.), a = 2.39996 * float(i); vec2 at = q + r * vec2(cos(a), sin(a)) / span; vec4 d = pic(at), even = pic(at + torn); if (soil) d.rgb = even.a > .95 ? even.rgb : d.rgb; float l = leafy(d.rgb), wet = clamp((1. - d.a) * 2., 0., 1.), g = exp(-r * r / tight), n = exp(-r * r / (.9 * grain * grain)); vec2 from = soil ? at + torn : at; vec3 e = texture(kinds, vec2(from.x, 1. - from.y)).rgb;
         float same = leaf > .5 ? l : (1. - l) * (kind == 3 ? smoothstep(.2, .8, e.b) : kind == 2 ? smoothstep(.2, .8, e.g) : 1. - .97 * smoothstep(.1, .6, max(e.b, e.g)));
         c += vec4(d.rgb, 1.) * (same * (1. - .98 * wet) + .0004) * g; pool += vec4(d.rgb, 1.) * (wet * wet + .0004) * g; near += n; wetness += wet * n; }
       vec3 col = c.rgb / c.a; float mean = leaf > .5 ? m.r / max(m.g, .02) : m.b / max(m.a, .02), own = leaf > .5 ? t.r : t.b;

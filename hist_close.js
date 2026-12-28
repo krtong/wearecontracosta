@@ -17,9 +17,11 @@ export function readCloseSheet(buf, west, north, side = 2560) {
   for (let k = 0; k < grids; k++) { const s = CELLS[k], i0 = Math.floor(west / s), j0 = Math.floor((north - side) / s), ni = d.getUint16(o, true), nj = d.getUint16(o + 2, true), kinds = new Uint8Array(buf, o + 4, ni * nj), rad = new Uint8Array(buf, o + 4 + ni * nj, ni * nj), sd = seed + k * 131; o += 4 + 2 * ni * nj;
     for (let a = 0; a < ni; a++) for (let b = 0; b < nj; b++) { const q = a * nj + b; if (!kinds[q]) continue; const i = i0 + a, j = j0 + b;
       out.push((i + hash(i, j, sd + 1)) * s, (j + hash(i, j, sd + 2)) * s, (LEAST[k] + (MOST[k] - LEAST[k]) * hash(i, j, sd + 5) ** 1.4) * 1.08 ** (rad[q] - 64), kinds[q] - 1, hash(i, j, sd + 12), hash(i, j, sd + 13)); } }
+  if (!grids) { const c = d.getUint32(o, true); o += 4; const X = new Uint16Array(buf, o, c), Y = new Uint16Array(buf, o + 2 * c, c), B = new Uint8Array(buf, o + 4 * c, 4 * c); o += 8 * c; // plants from the growth model: each has a place of its own (pack_free.py)
+    for (let i = 0; i < c; i++) out.push(west + (X[i] + .5) / 25.6, north - (Y[i] + .5) / 25.6, .25 * 1.02 ** B[c + i], B[i], B[2 * c + i] / 255, B[3 * c + i] / 255); }
   const trees = Float32Array.from(out.map((v, i) => i % 6 === 0 ? v - west : i % 6 === 1 ? v - north : v)); // from the sheet's corner, to keep the numbers small
   const n = o < buf.byteLength ? d.getUint16(o, true) : 0; // then the kind of ground on a 2.5 m grid, top row first: 1 reeds, 2 bare rock, 3 gravel, 0 anything else
-  return { west, north, trees, n, kinds: n ? new Uint8Array(buf, o + 2, n * n) : null };
+  return { west, north, trees, sorted: !grids, n, kinds: n ? new Uint8Array(buf, o + 2, n * n) : null };
 }
 
 const NOISE = `
@@ -64,7 +66,7 @@ export function createClose({ THREE, renderer, crowns, colors }) { // colors: li
       vec2 p = position.xy; at = tree.xy + p * R; vec2 w = vec2(p.x, -p.y); q = vec2(w.x * cos(t) * f + w.y * sin(t), w.y * cos(t) - w.x * sin(t) * f) * .5 + .5; // turned and mirrored as in the picture
       gl_Position = vec4((tree.xy + p * R) / span * 2. - 1., 0., 1.); }`,
     `uniform sampler2D crowns; uniform float span; uniform vec2 origin; in vec2 q, at; flat in float size; flat in vec2 cell; flat in float tall, own; out vec4 o; ${NOISE}
-    void main() { if (min(q.x, q.y) < .006 || max(q.x, q.y) > .994) discard; vec2 w = origin + at, e = .5 * (.3 * vec2(noise(w / .7, 3), noise(w / .7, 4)) + .16 * vec2(noise(w / .3, 7), noise(w / .3, 8))) / size; float z = texture(crowns, (cell + clamp(q + e, .006, .994)) / vec2(${SHAPES}., ${KIND}.)).r; if (z < .12) discard;
+    void main() { if (min(q.x, q.y) < .006 || max(q.x, q.y) > .994) discard; vec2 w = origin + at, e = .5 * (.3 * vec2(noise(w / .7, 3), noise(w / .7, 4)) + .16 * vec2(noise(w / .3, 7), noise(w / .3, 8))) / size; vec2 c = (cell + clamp(q + e, .006, .994)) / vec2(${SHAPES}., ${KIND}.); bool bare = cell.y > 7.5 && cell.y < 8.5; float z = bare ? textureLod(crowns, c, 0.).r : texture(crowns, c).r; if (z < .12) discard; // bare limbs are read from the full-size sheet: a smaller one would thicken them
       float h = z * tall; o = vec4(h, cell.y > 7.5 && cell.y < 8.5 ? .85 : 1., own, z); gl_FragDepth = 1. - h / 130.; }`, { crowns: u.crowns, span: u.span, origin: u.origin }, { depthTest: true, depthWrite: true });
   const brushMat = raw(FULL, `uniform sampler2D base, kinds; uniform vec2 origin; uniform float span, dot_; in vec2 uv; out vec4 o; ${NOISE}
     vec4 pic(vec2 q) { return texture(base, vec2(q.x, 1. - q.y)); }
@@ -140,7 +142,10 @@ export function createClose({ THREE, renderer, crowns, colors }) { // colors: li
   const tile = ({ west, north, side, patch, size, lists, slope = [0, 0], rise = null }) => {
     const span = side + 2 * REACH, d = side / N, n = Math.round(span / d), [P, L] = pair(n), out = new THREE.WebGLRenderTarget(N, N, { depthBuffer: false, minFilter: THREE.LinearMipmapLinearFilter, magFilter: THREE.LinearFilter, generateMipmaps: true, colorSpace: THREE.SRGBColorSpace, anisotropy: 8 });
     const W = west - REACH, S = north - side - REACH; let k = 0, all = 0; for (const l of lists) all += l.trees.length / 6; need(Math.max(all, 1));
-    for (const { trees: T, west: tw, north: tn } of lists) { const dx = tw - W, dy = tn - S; for (let i = 0; i < T.length; i += 6) { const x = T[i] + dx, y = T[i + 1] + dy, r = 1.4 * T[i + 2]; if (x < -r || y < -r || x > span + r || y > span + r) continue; const a = inst.array; a[k] = x; a[k + 1] = y; a[k + 2] = T[i + 2]; a[k + 3] = T[i + 3]; a[k + 4] = T[i + 4]; a[k + 5] = T[i + 5]; k += 6; } }
+    for (const { trees: T, west: tw, north: tn, sorted } of lists) { const dx = tw - W, dy = tn - S;
+      // plants with places of their own lie in bands of 20 m from north to south: only those near the tile are looked at
+      const from = y => { if (!sorted) return y > span ? 0 : T.length; let a = 0, b = T.length / 6; while (a < b) { const m = a + b >> 1; if (T[6 * m + 1] + dy > y) a = m + 1; else b = m; } return 6 * a; };
+      for (let i = from(span + 40), end = from(-40); i < end; i += 6) { const x = T[i] + dx, y = T[i + 1] + dy, r = 1.4 * T[i + 2]; if (x < -r || y < -r || x > span + r || y > span + r) continue; const a = inst.array; a[k] = x; a[k + 1] = y; a[k + 2] = T[i + 2]; a[k + 3] = T[i + 3]; a[k + 4] = T[i + 4]; a[k + 5] = T[i + 5]; k += 6; } }
     inst.clearUpdateRanges(); inst.addUpdateRange(0, k); inst.needsUpdate = true; geo.instanceCount = k / 6;
     const kn = Math.round(span / 2.5), kinds = new Uint8Array(4 * kn * kn); // 2.5 m a dot, one channel for each kind
     for (const l of lists) if (l.kinds) { const x0 = Math.round((W - l.west) / 2.5), y0 = Math.round((l.north - north - REACH) / 2.5); for (let y = Math.max(0, -y0); y < kn && y + y0 < l.n; y++) for (let x = Math.max(0, -x0); x < kn && x + x0 < l.n; x++) { const v = l.kinds[(y + y0) * l.n + x + x0]; if (v) kinds[4 * (y * kn + x) + v - 1] = 255; } }

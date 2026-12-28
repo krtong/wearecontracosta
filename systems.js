@@ -12,12 +12,12 @@ import { make3d } from './sys3d.js';
 //   t: label on the map when it is not the name, exit: 'in'|'out'|'both' (xp: [x, z], xt: text) = arrow where it crosses the county edge,
 //   id / on: a facility lights up with the area whose id is its `on`; grp: 'x' or ['x', 'y'] = lights up together }
 // Scene: x = UTM10 E - centre, z = centre - N, metres at 1:1.
-const SYS = [['water', 'Water'], ['power', 'Power'], ['fire', 'Fire'], ['police', 'Police']];
+const SYS = [['water', 'Water'], ['power', 'Power'], ['fire', 'Fire'], ['police', 'Police'], ['income', 'Income']];
 // Systems built in 3D: open(id, g) puts them on the map and returns { labels, pick, select, key } (see safety.js). Their stations become feats with no dot.
 const IN3D = { power: () => import('./power3d.js'), water: () => import('./water.js'), fire: () => import('./safety.js'), police: () => import('./safety.js') };
 // Systems that change by year: load() returns what sys/<id>.json would hold, plus years: [label, ...] and setYear(i), which rewrites its feats
 // for that year (hide: 1 = not there that year; series: [{ title, pts: [[label, value or null], ...], at: i }] = a small chart on the card).
-const BYYEAR = {};
+const BYYEAR = { income: () => import('./income.js') };
 const css = document.createElement('style'); css.textContent = `
 #syscard { position: fixed; right: 12px; top: 12px; width: 310px; box-sizing: border-box; max-height: calc(100% - 24px); overflow: auto; z-index: 20; display: none;
   font: 13px/1.45 system-ui, -apple-system, Segoe UI, sans-serif; color: #eef0f2; background: rgba(14,16,20,.78); backdrop-filter: blur(10px);

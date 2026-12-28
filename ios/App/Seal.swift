@@ -11,7 +11,7 @@ final class Seal {
     private let mesh: MTLBuffer, index: MTLBuffer, count: Int, gold: [MTLTexture], scene: [MTLTexture], blend: Float
     private(set) var angle: Float = -70 * .pi / 180 // starts part-way round, so a face comes to the front after about four seconds
     private var leave: (face: Float, start: Double?)?
-    static let flight = 3.4, far: Float = 1 / 0.84 / tan(14 * Float.pi / 180)
+    static let flight = 3.4, far: Float = 1 / 0.88 / tan(14 * Float.pi / 180)
     private(set) var k: Float = 0 // how far through the ring, 0 to 1
     var flying: Bool { leave?.start != nil }
 

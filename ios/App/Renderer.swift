@@ -117,8 +117,8 @@ import os
         guard let c = camera, screen.x > 1 else { return }
         let atHome = first || length(c.view.target - c.home.target) < 1 && abs(c.view.far - c.home.far) < 1
         c.size = screen; c.top = Float(insets.top); c.bottom = Float(insets.bottom)
-        // held upright, the county's long side runs up the screen: from the Bay at the bottom to the Delta at the top
-        let up = screen.x < screen.y; c.home = c.whole(tilt: up ? 0.62 : 0.94, turn: up ? -.pi / 2 : 0.12); spread = c.spread(c.home)
+        // the website's own framing (frame.js): held upright, from the west, so the county's long side runs up the screen; sideways, from the south
+        let up = screen.x < screen.y, deg = Float.pi / 180; c.home = up ? c.whole(tilt: 44 * deg, turns: [-84 * deg, -94 * deg, -104 * deg]) : c.whole(tilt: 54 * deg, turns: [5 * deg]); spread = c.spread(c.home)
         if atHome { c.set(c.home) }
         if first, let s = test.string(forKey: "view") { let v = s.split(separator: ",").compactMap { Float($0) }; if v.count == 5 { c.set(Sight(target: SIMD3(v[0], c.county.ground(v[0], v[1]) ?? 0, v[1]), far: v[2], tilt: v[3], turn: v[4])) } }
         wake = max(wake, 5)
@@ -155,7 +155,7 @@ import os
         if stats { cb.addCompletedHandler { [weak self] b in let t = (b.gpuEndTime - b.gpuStartTime) * 1000; Task { @MainActor in self?.gpu.append(t) } } }
         cb.commit()
     }
-    private func land() { landed = true; onLanded?(); wake = max(wake, 10) }
+    private func land() { landed = true; if screen.x < screen.y, let c = camera, c.view == c.home { c.turnSlowly(by: -20 * .pi / 180) }; onLanded?(); wake = max(wake, 10) }
 
     private func map(_ e: MTLRenderCommandEncoder) {
         guard let c = camera, let tiles, let grid, let index, let sides, let floor else { return }

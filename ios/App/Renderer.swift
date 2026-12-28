@@ -4,29 +4,19 @@ import QuartzCore
 import simd
 import os
 
-/// Another ground drawn in place of today's, such as an old map. `draw` finds the frame (buffer 0) and depth already set, and must
-/// leave its own pipeline, tiles and textures behind it; the sides of the block and the shadow are drawn by the Renderer.
-@MainActor protocol Ground: AnyObject {
-    /// Chooses and loads what the view needs; true while it still changes, so frames keep coming.
-    func update(matrix: simd_float4x4, eye: SIMD3<Float>, focal: Float, now: Double) -> Bool
-    func draw(_ e: MTLRenderCommandEncoder)
-    /// false while today's photo should still be drawn under it (before it is ready, or while it fades in).
-    var covers: Bool { get }
-    func trim()
-}
-
 /// Draws the map (and the seal before it) into one layer, only while something is changing.
 @MainActor final class Renderer {
     struct Frame { var vp: simd_float4x4, eye: SIMD4<Float>, county: SIMD2<Float>, curve: Float, aspect: Float }
     let device: MTLDevice, queue: MTLCommandQueue, layer: CAMetalLayer
     private(set) var camera: Camera?
-    private var tiles: Tiles?, seal: Seal?, spread: Float = 1, landed = false, wake = 30
-    private let back, solid, edge, rock, shadow, gold, pane: MTLRenderPipelineState
+    private var today: Tiles?, tiles: Tiles?, next: Tiles?, old: Tiles?, changed = 0.0, asked = 0.0 // tiles: the map on screen; next: one still being fetched; old: one dissolving away
+    private var seal: Seal?, spread: Float = 1, landed = false, wake = 30
+    private let back, solid, edge, oldSolid, oldEdge, rock, shadow, gold, pane: MTLRenderPipelineState
     private let deep, over, none: MTLDepthStencilState
-    private var grid, index, sides, floor: MTLBuffer?, sideCount = 0, rockT, shadeT, waterT, maskT, color, depth: MTLTexture?
+    private var grid, index, sides, floor: MTLBuffer?, sideCount = 0, rockT, shadeT, waterT, maskT, lightT, color, depth: MTLTexture?
     private var quarter = 0, last = 0.0, insets = UIEdgeInsets.zero
-    /// Drawn in place of today's photo while set.
-    var ground: Ground? { didSet { wake = max(wake, 10) } }
+    /// Drawn on the map, after the ground and with its depth; the frame is in vertex buffer 0. Shapes on the map belong here.
+    var overlay: ((MTLRenderCommandEncoder, Frame) -> Void)?
     /// After every change of the view, once the map has landed: where pins and names move.
     var onMove: ((Camera) -> Void)?
     var onSeal: ((UIImage) -> Void)?, onLanded: (() -> Void)?, onProblem: ((String) -> Void)?
@@ -43,7 +33,7 @@ import os
             if blend { c.isBlendingEnabled = true; c.sourceRGBBlendFactor = .sourceAlpha; c.destinationRGBBlendFactor = .oneMinusSourceAlpha; c.sourceAlphaBlendFactor = .one; c.destinationAlphaBlendFactor = .oneMinusSourceAlpha }
             return try d.makeRenderPipelineState(descriptor: p)
         }
-        back = try pipe("backV", "backF", blend: true); solid = try pipe("tileV", "tileF"); edge = try pipe("tileV", "tileEdgeF", dots: true); rock = try pipe("sideV", "rockF"); shadow = try pipe("sideV", "shadowF", blend: true)
+        back = try pipe("backV", "backF", blend: true); solid = try pipe("tileV", "tileF"); edge = try pipe("tileV", "tileEdgeF", dots: true); oldSolid = try pipe("tileV", "oldF"); oldEdge = try pipe("tileV", "oldEdgeF", dots: true); rock = try pipe("sideV", "rockF"); shadow = try pipe("sideV", "shadowF", blend: true)
         gold = try pipe("sealV", "sealF"); pane = try pipe("paneV", "paneF", blend: true)
         func depthState(_ c: MTLCompareFunction, _ w: Bool) -> MTLDepthStencilState { let s = MTLDepthStencilDescriptor(); s.depthCompareFunction = c; s.isDepthWriteEnabled = w; return d.makeDepthStencilState(descriptor: s)! }
         deep = depthState(.greaterEqual, true); over = depthState(.always, true); none = depthState(.greaterEqual, false)
@@ -57,14 +47,14 @@ import os
                 if !test.bool(forKey: "nointro") { let s = try await Task.detached(priority: .userInitiated) { try Seal(d, q) }.value; seal = s; wake = 5
                     if let im = s.still(d, q, body: gold, pane: pane, depth: deep, dots: 240) { onSeal?(UIImage(cgImage: im)) } }
                 let p = try await Task.detached(priority: .userInitiated) { try Parts(d, q) }.value
-                (rockT, shadeT, waterT, maskT, grid, index, sides, floor) = (p.rock, p.shade, p.water, p.mask, p.grid, p.index, p.sides, p.floor); quarter = p.quarter; sideCount = p.sideCount
-                tiles = p.tiles; camera = Camera(p.county); fit(first: true)
+                (rockT, shadeT, waterT, maskT, lightT, grid, index, sides, floor) = (p.rock, p.shade, p.water, p.mask, p.light, p.grid, p.index, p.sides, p.floor); quarter = p.quarter; sideCount = p.sideCount
+                today = p.tiles; tiles = p.tiles; camera = Camera(p.county); fit(first: true)
             } catch { log.error("load: \(error)"); onProblem?("The map’s files could not be opened. Please reinstall the app.") }
         }
     }
     /// Everything made once, away from the screen's thread.
     struct Parts: @unchecked Sendable {
-        let county: County, tiles: Tiles, rock, shade, water, mask: MTLTexture, grid, index, sides, floor: MTLBuffer, quarter, sideCount: Int
+        let county: County, tiles: Tiles, rock, shade, water, mask, light: MTLTexture, grid, index, sides, floor: MTLBuffer, quarter, sideCount: Int
         init(_ d: MTLDevice, _ q: MTLCommandQueue) throws {
             county = try County(); let c = county
             func one(_ name: String) throws -> (Bitmap, MTLTexture) { // one byte a dot
@@ -72,7 +62,7 @@ import os
                 guard let x = d.makeTexture(descriptor: t), let cb = q.makeCommandBuffer(), let e = cb.makeBlitCommandEncoder() else { throw CocoaError(.fileReadTooLarge) }
                 x.replace(region: MTLRegionMake2D(0, 0, b.w, b.h), mipmapLevel: 0, withBytes: b.bytes, bytesPerRow: b.w); e.generateMipmaps(for: x); e.endEncoding(); cb.commit(); return (b, x)
             }
-            let m = try one("mask.png"); mask = m.1; water = try one("water.png").1; shade = try one("shade.jpg").1
+            let m = try one("mask.png"); mask = m.1; water = try one("water.png").1; shade = try one("shade.jpg").1; light = try one("hist_light.jpg").1
             tiles = try Tiles(d, q, c, mask: m.0)
             // the rock on the cut sides comes ready for the graphics chip, every size after the other
             let wall = try Files.bundled("wall.astc"), t = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .astc_6x6_ldr, width: 16384, height: 1024, mipmapped: true); t.storageMode = .shared; t.usage = .shaderRead
@@ -139,9 +129,18 @@ import os
         wake = max(wake, 5)
     }
     func fly(to s: Sight, _ time: Double = 1.4) { guard let c = camera, landed else { return }; c.fly(s, time); touch() }
+    /// Shows another map, or today's photo again (nil). The one on screen stays until every square of the view is ready, then the whole map dissolves into the new one.
+    func show(_ s: GroundSource?) {
+        guard let today else { return }
+        if s == nil && tiles === today { next = nil; return }; if let s, tiles?.source === s { next = nil; return }
+        if old != nil { let o = old; old = nil; if o === today { o?.rest() } }
+        if s != nil && next === today { today.rest() }
+        next = s.map { Tiles(today, source: $0) } ?? today; asked = 0; touch()
+    }
+    var changing: Bool { next != nil || old != nil }
     func touch() { wake = max(wake, 20) }
     func home() { guard let c = camera, landed else { return }; c.fly(c.home, 1.4); touch() }
-    func lowMemory() { tiles?.trim(true); tiles?.most = 160; ground?.trim(); log.notice("low memory") }
+    func lowMemory() { for t in [today, tiles, next] { t?.trim(true); t?.most = 160 }; log.notice("low memory") }
 
     // MARK: a frame
     func frame(_ link: CADisplayLink) {
@@ -153,9 +152,9 @@ import os
         if let c = camera {
             if let s = intro { var v = c.home; if s.flying { let q = spread / (0.97 * s.ring); v.far *= pow(1 + q * q * q * q, 0.25) }; c.set(v) }
             else if tour(c, now) || c.step(now, dt) { wake = max(wake, 3) }
-            tiles?.update(matrix: c.matrix, eye: c.view.eye, focal: Float(layer.drawableSize.height) / (2 * c.tanY), now: now)
-            if tiles?.busy == true { wake = max(wake, 2) }
-            if let g = ground, landed, g.update(matrix: c.matrix, eye: c.view.eye, focal: Float(layer.drawableSize.height) / (2 * c.tanY), now: now) { wake = max(wake, 2) }
+            for t in [tiles, next, old] { t?.update(matrix: c.matrix, eye: c.view.eye, focal: Float(layer.drawableSize.height) / (2 * c.tanY), now: now); if t?.busy == true { wake = max(wake, 2) } }
+            if let n = next { if asked == 0 { asked = now }; if n.covered && (!n.busy || now - asked > 20) { old = tiles; tiles = n; next = nil; changed = now } }
+            if let o = old { wake = max(wake, 2); if now - changed > 1.5 { old = nil; if o === today { o.rest() } } }
             if landed, c.view != told || screen != toldSize { told = c.view; toldSize = screen; onMove?(c) }
         }
         guard wake > 0, let color, let depth, intro != nil || tiles != nil, let cb = queue.makeCommandBuffer(), let target = layer.nextDrawable() else { return }
@@ -182,15 +181,21 @@ import os
         e.setVertexBytes(&f, length: MemoryLayout<Frame>.stride, index: 0)
         e.setDepthStencilState(none); e.setRenderPipelineState(shadow); e.setVertexBuffer(floor, offset: 0, index: 2); e.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6)
         e.setDepthStencilState(deep); e.setVertexBuffer(grid, offset: 0, index: 3); for (i, t) in [shadeT, waterT, maskT].enumerated() { e.setFragmentTexture(t, index: i + 1) }
-        if ground?.covers != true { for whole in [true, false] { e.setRenderPipelineState(whole ? solid : edge)
-            for d in tiles.draws where d.whole == whole {
-                var u = d.u; e.setVertexBytes(&u, length: MemoryLayout<TileU>.stride, index: 1); if !whole { e.setFragmentBytes(&u, length: MemoryLayout<TileU>.stride, index: 1) }
-                e.setVertexBuffer(d.tile.heights, offset: 0, index: 2); e.setFragmentTexture(d.tile.photo, index: 0)
+        e.setFragmentTexture(lightT, index: 5); let k = old == nil ? 1 : smooth(0, 1, Float((last - changed) / 1.5))
+        if let old { draw(old, e, keep: SIMD2(k, 1), grid: index) }
+        draw(tiles, e, keep: SIMD2(0, old == nil ? 1 : k), grid: index)
+        e.setRenderPipelineState(rock); e.setVertexBuffer(sides, offset: 0, index: 2); e.setFragmentTexture(rockT, index: 0); e.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: sideCount)
+        if landed { overlay?(e, f) }
+    }
+    private func draw(_ t: Tiles, _ e: MTLRenderCommandEncoder, keep: SIMD2<Float>, grid index: MTLBuffer) {
+        let part = keep != SIMD2(0, 1), history = t.source != nil
+        for whole in [true, false] { e.setRenderPipelineState(whole && !part ? (history ? oldSolid : solid) : (history ? oldEdge : edge))
+            for d in t.draws where d.whole == whole {
+                var u = d.u; u.keep = keep; e.setVertexBytes(&u, length: MemoryLayout<TileU>.stride, index: 1); if history || part || !whole { e.setFragmentBytes(&u, length: MemoryLayout<TileU>.stride, index: 1) }
+                e.setVertexBuffer(d.tile.heights, offset: 0, index: 2); e.setFragmentTexture(d.tile.photo, index: 0); if history { e.setFragmentTexture(d.tile.ink ?? d.tile.photo, index: 4) }
                 if u.quads == .zero { e.drawIndexedPrimitives(type: .triangle, indexCount: quarter * 4, indexType: .uint16, indexBuffer: index, indexBufferOffset: 0) }
                 else { for q in 0..<4 where u.quads[q] < 1 { e.drawIndexedPrimitives(type: .triangle, indexCount: quarter, indexType: .uint16, indexBuffer: index, indexBufferOffset: q * quarter * 2) } }
-            } } }
-        if landed { ground?.draw(e) }
-        e.setRenderPipelineState(rock); e.setVertexBuffer(sides, offset: 0, index: 2); e.setFragmentTexture(rockT, index: 0); e.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: sideCount)
+            } }
     }
 
     // MARK: measuring (launch with -stats YES; -tour YES flies a fixed path; -nointro YES; -view x,z,far,tilt,turn)
@@ -212,6 +217,6 @@ import os
         let stops = [c.home, Sight(target: SIMD3(8400, 900, 3400), far: 14_000, tilt: 1.1, turn: -1.2), Sight(target: SIMD3(8400, 1000, 3400), far: 1_200, tilt: 1.2, turn: 0.4), Sight(target: SIMD3(-9000, 60, 4000), far: 900, tilt: 0.7, turn: 0.4), Sight(target: SIMD3(-9000, 60, 4000), far: 20_000, tilt: 1.2, turn: 2.4), c.home]
         let t = Float(now - tourStart) / 6; guard t >= 0, t < Float(stops.count - 1) else { return false }
         let a = stops[Int(t)], b = stops[Int(t) + 1], k = smooth(0, 0.85, t - floorf(t)), ta = a.turn, tb = b.turn
-        c.set(Sight(target: a.target + (b.target - a.target) * k, far: exp(mixed(log(a.far), log(b.far), k)), tilt: mixed(a.tilt, b.tilt, k), turn: mixed(ta, tb, k))); return true
+        c.set(Sight(target: a.target + (b.target - a.target) * k, far: exp(mixed(Darwin.log(a.far), Darwin.log(b.far), k)), tilt: mixed(a.tilt, b.tilt, k), turn: mixed(ta, tb, k))); return true
     }
 }

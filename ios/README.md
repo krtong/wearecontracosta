@@ -8,3 +8,7 @@ A native app (Swift and Metal). It draws the county itself; it is not the websit
 - `Data/` holds the two files made for the app: `seal.bin` (`tools/make_seal.py`) and `wall.astc` (`tools/bake_wall.cjs`, then `tools/make_wall.py`).
 - To measure, launch with `-stats YES` (prints speed and memory every 2 s), `-tour YES` (flies a fixed path), `-nointro YES`, `-view x,z,distance,tilt,turn`.
 - Nothing in this folder is published on the website (`.github/workflows/pages.yml` removes it first).
+
+## Another map on the same ground (History)
+
+`Renderer.show(source)` changes the map to a `GroundSource` (Tiles.swift), `show(nil)` goes back to today's photo. The source makes finished squares on the same grid as `tpk_naip` (same corner, 82 km at level 0). The map on screen stays until every square of the view is ready, then the whole map dissolves into the new one over 1.5 s. Its colors are not changed on the way to the screen; only light and shadow act on them (`oldGround` in Shaders.msl). `Renderer.overlay` draws lines and shapes on top.

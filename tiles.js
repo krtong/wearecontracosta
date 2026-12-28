@@ -179,7 +179,7 @@ export async function setupTiles({ THREE, model, camera, renderer, maskT, shadeT
     for (let e = 0; e < (SKIRT ? nE - 1 : 0); e++) { const a = edge[e], b = edge[e + 1], c = N + e, d = N + e + 1; I[t++] = a; I[t++] = b; I[t++] = c; I[t++] = c; I[t++] = b; I[t++] = d; }
     shapes.set(NV, { uv: new THREE.BufferAttribute(U, 2), index: new THREE.BufferAttribute(I.subarray(0, t), 1) }); } // the same for every tile, so there is one of each
     const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.BufferAttribute(P, 3)); g.setAttribute('uv', shapes.get(NV).uv); const nA = new THREE.BufferAttribute(Nn, 3); nA.onUpload(function () { this.array = null; }); g.setAttribute('normal', nA);
+    g.setAttribute('position', new THREE.BufferAttribute(P, 3)); g.setAttribute('uv', shapes.get(NV).uv); const N16 = new Int16Array(Nn.length / 3 * 4); for (let i = 0, k = 0; i < Nn.length; i += 3, k += 4) for (let j = 0; j < 3; j++) N16[k + j] = Math.round(Nn[i + j] * 32767); const nA = new THREE.BufferAttribute(N16, 4, true); /* a third less memory than full numbers, and no visible difference */ nA.onUpload(function () { this.array = null; }); g.setAttribute('normal', nA);
     g.setIndex(shapes.get(NV).index); g.computeBoundingSphere(); g.computeBoundingBox();
     g.boundingSphere.radius += maxDrop(x0, z0, S);
     let tex; if (pt) tex = pt.tex; else { tex = new THREE.Texture(img); tex.flipY = true; tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 8; tex.needsUpdate = true; }

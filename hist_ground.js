@@ -27,8 +27,8 @@ async function build() {
   publish();
   const L5 = cat.levels, DEEP = phone ? Math.min(8, cat.deep || L5) : cat.deep || L5, D5 = new Set(cat.d5 || []), D6 = new Set(cat.d6 || []), AT = new Set(cat.atl || []);
   const allow = k => { const [z, x, y] = k.split('/').map(Number); return z > 8 ? allow(`8/${x >> 1}/${y >> 1}`) && FINEH.has(`h_8_${x >> 4}_${y >> 4}`) : z > 7 ? Y < FIRSTMAP && sharp(x, y) && allow(`7/${x >> 1}/${y >> 1}`) : z <= L5 || (z === 7 && Y < FIRSTMAP && D6.has(`6/${x >> 1}/${y >> 1}`)) || (z === 6 && D5.has(`5/${x >> 1}/${y >> 1}`)); };
-  // sheets of close-up heights (cat.relief.fine), and how many vertices a side the 1500s tiles get: four times the triangles of today's
-  const FINEH = new Set(cat.relief?.fine || []), VN = phone ? NV : 129;
+  // sheets of close-up heights (cat.relief.fine), and how many vertices a side the 1500s tiles get: four times the triangles of today's close by, the same farther off, where the picture's own light carries the relief
+  const FINEH = new Set(cat.relief?.fine || []), vertices = z => phone || z < 9 ? NV : 129;
   // the level past the photo map's own (1.25 m per dot) has the ground before the first map only, 8x8 tiles to a file
   const sharp = (x, y) => AT.has(`a_8_${x >> 3}_${y >> 3}_${PRE.i}`);
   let Y = -1e5, paintYear = Y;
@@ -186,7 +186,7 @@ async function build() {
     const side = S0 / 2 ** z;
     const overview = side >= overviewStep * (NV - 1);
     const space = overview ? overviewStep : step;
-    const span = side / space, stride = span / (VN - 1);
+    const VN = vertices(z), span = side / space, stride = span / (VN - 1);
     const left = x * span, top = y * span;
     const id = overview ? 'overview' : Math.floor(left / samples) + '_' + Math.floor(top / samples), fid = fineId(z, x, y);
     const [sheet, fine] = await Promise.all([readSheet(id), fid && readFine(fid)]);
@@ -246,7 +246,9 @@ async function build() {
       }
     }
     const surface = await terrain;
-    return r && { tex: tex0(hit ? r.out.slice() : r.out), dz: r.dz, dzPast: surface ? null : oldPast(z, x, y, y0), look: y0 < FIRSTMAP, ownShade: y0 < FIRSTMAP && !!PRE.ownShade, level: y0 < FIRSTMAP && cat.level || 1, paper: eraAt(y0)?.kind === 'era', ink: inkOf(z, x, y, y0), ...surface };
+    // The first ground also shows where a later map has no sheet. Its picture holds its own light there too.
+    const alone = !!PRE.ownShade && (y0 < FIRSTMAP || (y0 < 2024 && !(await tile(eraAt(y0), z, x, y))));
+    return r && { tex: tex0(hit ? r.out.slice() : r.out), dz: r.dz, dzPast: surface ? null : oldPast(z, x, y, y0), look: y0 < FIRSTMAP, ownShade: alone, level: y0 < FIRSTMAP && cat.level || 1, paper: eraAt(y0)?.kind === 'era', ink: inkOf(z, x, y, y0), ...surface };
   };
   const paint1 = async (key, z, x, y, y0) => {
     const era = eraAt(y0), E = await tile(era, z, x, y), P = await tile(PRE, z, x, y);

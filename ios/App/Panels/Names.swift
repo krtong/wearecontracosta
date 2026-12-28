@@ -62,7 +62,7 @@ import simd
         func text(_ extra: [NSAttributedString.Key: Any]) -> NSAttributedString { NSAttributedString(string: n.text, attributes: [.font: f, .paragraphStyle: p, .kern: s.spacing].merging(extra) { $1 }) }
         let fill = text([.foregroundColor: UIColor(s.color)]), edge = text([.strokeColor: UIColor(white: 0, alpha: 0.65), .strokeWidth: 3 / s.size * 100])
         let r = fill.boundingRect(with: CGSize(width: s.width > 0 ? s.width : 1000, height: 400), options: [.usesLineFragmentOrigin], context: nil).integral, size = CGSize(width: r.width + 6, height: r.height + 4 + (n.dotted ? 4 : 0)), box = CGRect(x: 3, y: 1, width: r.width, height: r.height)
-        let im = UIGraphicsImageRenderer(size: size).image { _ in edge.draw(with: box, options: [.usesLineFragmentOrigin], context: nil); fill.draw(with: box, options: [.usesLineFragmentOrigin], context: nil)
+        let im = UIGraphicsImageRenderer(size: size).image { x in x.cgContext.setLineJoin(.round); edge.draw(with: box, options: [.usesLineFragmentOrigin], context: nil); fill.draw(with: box, options: [.usesLineFragmentOrigin], context: nil)
             if n.dotted { UIColor(s.color).setFill(); UIBezierPath(ovalIn: CGRect(x: size.width / 2 - 1.7, y: size.height - 4, width: 3.4, height: 3.4)).fill() } }
         pictures[key] = im; return im
     }

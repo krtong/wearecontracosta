@@ -167,7 +167,7 @@ import os
         guard let n = next else { return }; tiles = n; next = nil; old = nil; today?.rest(); if let l = later { later = nil; show(l) } }
     private func tellFade() { let f = rewind?.shown ?? 1; if f != fade { fade = f; onFade?(f) } }
 
-    var changing: Bool { next != nil || old != nil }
+    var changing: Bool { next != nil || old != nil || rewind?.moving == true }
     func touch() { wake = max(wake, 20) }
     func home() { guard let c = camera, landed else { return }; c.fly(c.home, 1.4); touch() }
     func lowMemory() { for t in [today, tiles, next] { t?.trim(true); t?.most = 160 }; log.notice("low memory") }

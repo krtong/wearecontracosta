@@ -34,6 +34,8 @@ struct MapScreen: UIViewRepresentable {
 final class MapView: UIView {
     override class var layerClass: AnyClass { CAMetalLayer.self }
     private(set) var renderer: Renderer?
+    /// One tap: the point on screen. The map does nothing with it itself.
+    var onTap: ((CGPoint) -> Void)?
     private var link: CADisplayLink?, landed = false
     private enum Two { case unsure, tilt, pinch }
     private var down: [UITouch] = [], two = Two.unsure, first: [CGPoint] = [], track: [(t: Double, p: SIMD2<Float>)] = []
@@ -44,6 +46,7 @@ final class MapView: UIView {
         catch { print("start: \(error)"); DispatchQueue.main.async { problem("This iPhone can’t draw the map.") }; return }
         let l = CADisplayLink(target: self, selector: #selector(tick)); l.preferredFrameRateRange = CAFrameRateRange(minimum: 30, maximum: 120, preferred: 120); l.add(to: .main, forMode: .common); link = l
         let d = UITapGestureRecognizer(target: self, action: #selector(twice)); d.numberOfTapsRequired = 2; d.cancelsTouchesInView = false; addGestureRecognizer(d)
+        let one = UITapGestureRecognizer(target: self, action: #selector(once)); one.require(toFail: d); one.cancelsTouchesInView = false; addGestureRecognizer(one)
         let c = NotificationCenter.default
         c.addObserver(forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: .main) { [weak self] _ in MainActor.assumeIsolated { self?.renderer?.lowMemory() } }
         c.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in MainActor.assumeIsolated { self?.link?.isPaused = true } }
@@ -79,5 +82,6 @@ final class MapView: UIView {
         else { grab() }
     }
     override func touchesCancelled(_ t: Set<UITouch>, with e: UIEvent?) { down.removeAll { t.contains($0) }; track = [] }
+    @objc private func once(_ g: UITapGestureRecognizer) { if landed { onTap?(g.location(in: self)) } }
     @objc private func twice(_ g: UITapGestureRecognizer) { guard landed else { return }; let p = g.location(in: self); renderer?.camera?.zoom(at: SIMD2(Float(p.x), Float(p.y)), by: 2.5); renderer?.touch() }
 }

@@ -44,6 +44,16 @@ final class Camera {
         return normalize(r * x + u * y - f)
     }
 
+    /// Where a spot on the map is on screen, in points; nil when it is behind the camera. Heights are as stored: Earth's curve is taken off here.
+    func screenPoint(_ p: SIMD3<Float>) -> SIMD2<Float>? {
+        let q = matrix * SIMD4(p.x, p.y - County.drop(p.x, p.z), p.z, 1); guard q.w > 1 else { return nil }
+        return SIMD2((q.x / q.w + 1) / 2 * size.x, (1 - q.y / q.w) / 2 * size.y)
+    }
+    /// The spot on the ground under a point of the screen; nil in the sky or off the county.
+    func spot(at p: SIMD2<Float>) -> SIMD3<Float>? {
+        let e = view.eye, d = ray(p); guard let t = county.reach(e, d) else { return nil }; let q = e + d * t; return county.outside(q.x, q.z) < 0 ? q : nil
+    }
+
     // MARK: the whole county
     /// The closest view that shows the whole block between the margins, from each of the given sides; it stands at the first.
     func whole(tilt: Float, turns: [Float]) -> Sight {

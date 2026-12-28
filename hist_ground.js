@@ -29,8 +29,7 @@ async function build() {
   const L5 = cat.levels, DEEP = phone ? Math.min(8, cat.deep || L5) : cat.close ? Math.max(cat.deep, 11) : cat.deep || L5, D5 = new Set(cat.d5 || []), D6 = new Set(cat.d6 || []), AT = new Set(cat.atl || []);
   const allow = k => { const [z, x, y] = k.split('/').map(Number); return z > 8 ? allow(`8/${x >> z - 8}/${y >> z - 8}`) && FINEH.has(`h_8_${x >> z - 5}_${y >> z - 5}`) : z > 7 ? Y < FIRSTMAP && sharp(x, y) && allow(`7/${x >> 1}/${y >> 1}`) : z <= L5 || (z === 7 && Y < FIRSTMAP && D6.has(`6/${x >> 1}/${y >> 1}`)) || (z === 6 && D5.has(`5/${x >> 1}/${y >> 1}`)); };
   // sheets of close-up heights (cat.relief.fine), and how many vertices a side the 1500s tiles get: four times the triangles of today's close by, the same farther off, where the picture's own light carries the relief
-  // While only part of the first ground is made with its whole light in the picture, cat.whole lists those sheets (8 x 8 tiles each); finer tiles go by the 1.25 m sheet they are cut from. No list: all of them.
-  const WHOLE = cat.whole && new Set(cat.whole), whole = (z, x, y) => { if (!WHOLE) return true; const d = Math.max(z - 8, 0); const k = d + (z > 3 ? 3 : z); return WHOLE.has(`${z - d}/${x >> k}/${y >> k}`); };
+  // The 1500s pictures hold their own light, as the 2026 photo does, and the 3D ground's slopes are lit over them as they are over the photo: ownLight stays off, or the old map looks flat beside today's
   const FINEH = new Set(cat.relief?.fine || []), vertices = z => phone || z < 9 ? NV : z > 10 ? 33 : z > 9 ? 65 : 129; // never finer than the 1.25 m the heights have
   // the level past the photo map's own (1.25 m per dot) has the ground before the first map only, 8x8 tiles to a file
   const sharp = (x, y) => AT.has(`a_8_${x >> 3}_${y >> 3}_${PRE.i}`);
@@ -248,7 +247,7 @@ async function build() {
     pc.width = pc.height = size; pics.forEach((a, i) => a && pg.drawImage(a.im, jobs[i][0] * 2048 - px, jobs[i][1] * 2048 - py)); const patch = new Uint8Array(pg.getImageData(0, 0, size, size).data.buffer);
     const V = surface.nv, h = surface.height, row = (j, i0) => { let s = 0; for (let i = 0; i < V; i++) s += h[i0 ? j * V + i : i * V + j]; return s / V; }, slope = [(row(V - 1, false) - row(0, false)) / side, (row(0, true) - row(V - 1, true)) / side];
     const rise = new Float32Array(2 * V * V), M = surface.normal; for (let j = 0, p = 0; j < V; j++) for (let i = 0; i < V; i++) { const q = 3 * ((V - 1 - j) * V + i); rise[p++] = -M[q] / M[q + 1]; rise[p++] = M[q + 2] / M[q + 1]; }
-    return { tex: c.tile({ west, north, side, patch, size, slope, rise, lists: lists.filter(Boolean) }), look: true, ownShade: !!PRE.ownShade, ownLight: !!PRE.ownShade && whole(z, x, y), level: cat.level || 1, ink: inkOf(z, x, y, y0), ...surface }; };
+    return { tex: c.tile({ west, north, side, patch, size, slope, rise, lists: lists.filter(Boolean) }), look: true, ownShade: !!PRE.ownShade, ownLight: false, level: cat.level || 1, ink: inkOf(z, x, y, y0), ...surface }; };
   const paint = async (key, z, x, y) => {
     const y0 = paintYear; if (y0 >= 2024) return null; // NAIP 2024: today's tile as it is
     if (z > 8 && cat.close && y0 < FIRSTMAP) { const t = await closeTile(z, x, y, y0); if (t) return t; }
@@ -275,7 +274,7 @@ async function build() {
     const surface = await terrain;
     // The first ground also shows where a later map has no sheet. Its picture holds its own light there too.
     const alone = !!PRE.ownShade && (y0 < FIRSTMAP || (y0 < 2024 && !(await tile(eraAt(y0), z, x, y))));
-    return r && { tex: tex0(hit ? r.out.slice() : r.out), dz: r.dz, dzPast: surface ? null : oldPast(z, x, y, y0), look: y0 < FIRSTMAP, ownShade: alone, ownLight: alone && whole(z, x, y), level: y0 < FIRSTMAP && cat.level || 1, paper: eraAt(y0)?.kind === 'era', ink: inkOf(z, x, y, y0), ...surface };
+    return r && { tex: tex0(hit ? r.out.slice() : r.out), dz: r.dz, dzPast: surface ? null : oldPast(z, x, y, y0), look: y0 < FIRSTMAP, ownShade: alone, ownLight: false, level: y0 < FIRSTMAP && cat.level || 1, paper: eraAt(y0)?.kind === 'era', ink: inkOf(z, x, y, y0), ...surface };
   };
   const paint1 = async (key, z, x, y, y0) => {
     const era = eraAt(y0), E = await tile(era, z, x, y), P = await tile(PRE, z, x, y);

@@ -190,9 +190,8 @@ const drawBar = now => { if (!BAR || barOff) return;   // once faded out after l
   BAR.fillStyle = '#cfd8df'; BAR.beginPath(); BAR.roundRect(0, 0, Math.max(h, w * barP / 100), h, h / 2); BAR.fill(); };
 renderer.setAnimationLoop(() => {
   const now = performance.now(), dt = Math.min(.25, (now - last) / 1000); last = now;   // keeps its true pace even when the busy page makes frames late
-  if (fly && fly.wait) { fly.u = Math.min(1, fly.u + dt / fly.turn);   // swing smoothly from the speed it has to rest, facing the viewer (either face: both are the same)
-    const u = fly.u, D = fly.face - fly.th0, m = fly.v0 * fly.turn; th = fly.th0 + D * u * u * (3 - 2 * u) + m * u * (1 - u) * (1 - u);
-    if (u >= 1) { th = fly.face; fly.wait = false; fly.t0 = now; E.emit('flystart'); } }
+  if (fly && fly.wait) { th += speed(th) * dt * Math.PI / 180;   // keep the natural spin, always the same way round, until a face (either: both are the same) turns to the viewer
+    if (th >= fly.face) { th = fly.face; fly.wait = false; fly.t0 = now; E.emit('flystart'); } }
   else if (fly) { const k = Math.min(1, (now - fly.t0) / fly.ms);
     // once the ring starts to grow toward the viewer it is drawn at one pixel per screen point: it soon covers the whole screen, and at
     // full sharpness the glass's depth march over every pixel made the coin itself stutter (20-40 ms frames on a Mac)
@@ -216,8 +215,7 @@ return {
   bar(p, fin) { barTo = Math.max(barTo, p); if (fin && !barDone) { barTo = 100; barDone = performance.now(); } },
   // hand-off to the site: the coin turns to face the viewer, its landscape fades to clear glass (the county shows through),
   // then the camera flies through the opening
-  // (a face that passed less than 35 degrees ago is the nearest: the coin eases back to it instead of going half way round)
-  fly(ms = 2400) { const back = th % Math.PI < .61, face = (Math.floor(th / Math.PI) + (back ? 0 : 1)) * Math.PI, far = Math.abs(face - th);
-    fly = { wait: true, face, th0: th, u: 0, v0: speed(th) * Math.PI / 180, turn: .7 + 1.1 * far / Math.PI, ms, z0: camera.position.z }; },
+  // (it finishes the turn it is on: it never swings back to a face that has already passed)
+  fly(ms = 2400) { fly = { wait: true, face: Math.ceil(th / Math.PI + 1e-4) * Math.PI, ms, z0: camera.position.z }; },
   stop() { if (done) return; done = true; renderer.setAnimationLoop(null); renderer.dispose(); renderer.forceContextLoss(); } }; // the site is ready: free the GPU
 }

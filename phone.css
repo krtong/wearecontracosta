@@ -9,8 +9,8 @@ html body :is(#bar, #card, #calcard, #culcard, #gbcard, #syscard, #calmenu, #key
 
 /* pins */
 html body #pins { font-size: 12.5px; }
-html body .pin { width: 12px; height: 12px; margin: -6px 0 0 -6px; }
-html body .pin::after { content: ''; position: absolute; inset: -11px; border-radius: 50%; }
+html body .pin { width: 7px; height: 7px; margin: -3.5px 0 0 -3.5px; }
+html body .pin::after { inset: -14px; }
 
 /* the seal and its menu: all the tabs at once, in two rows, instead of one row that has to be slid */
 html body #seal { width: 44px; height: 44px; left: 6px; top: var(--top); }
@@ -49,10 +49,11 @@ html body .tick::before { top: -7px; height: 4px; }
 html body .tick.minor { display: none; }
 html body .mapt { top: 12px; height: 13px; }
 html body #now { top: 2px; height: 30px; }
-html body .dot { top: 19px; } html body .dot::after { inset: -7px; }
+html body .dot { top: 19px; } html body .dot::after { inset: -7px; } html body .dot.i::after { inset: -4px -6px 0; }
+html body :is(#rail, #now, #head) { width: 1px; margin-left: -.5px; } html body #rail { width: auto; height: 1px; margin: 0; }
 html body :is(#cultrack, #gbtrack) .mt { top: 13px; height: 10px; }
 html body :is(#cultrack, #gbtrack) .ev { width: 6px; height: 6px; margin: -3px 0 0 -3px; } html body :is(#cultrack, #gbtrack) .ev::after { inset: -7px; }
-html body #caltrack .ev { top: 19px; width: 9px; height: 9px; margin: -4.5px 0 0 -4.5px; } html body #caltrack .ev.mt { width: 4px; height: 4px; margin: -2px 0 0 -2px; }
+html body #caltrack .ev { top: 19px; width: 7px; height: 7px; margin: -3.5px 0 0 -3.5px; border-width: 1px; } html body #caltrack .ev.mt { width: 4px; height: 4px; margin: -2px 0 0 -2px; }
 html body #wxtrack :is(.rail.sun, .rail.fc) { top: 16px; } html body #wxtrack .tk { top: 14px; } html body #wxtrack :is(.tk.sl) { top: 12px; } html body #wxtrack .tk.nw { top: 10px; }
 /* the date shown stands in a small label above the bar; an open card says the date itself, so the label makes room for it */
 html body :is(#now b, #yr, #caltrack .lb, #cultrack .lb, #gbtrack .lb, #wxtrack .lb) { top: -27px !important; padding: 2px 8px; border-radius: 6px; background: var(--panel); border: 1px solid var(--edge); font: 500 12px/1.4 'IBM Plex Mono', ui-monospace, monospace !important; }

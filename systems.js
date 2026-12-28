@@ -44,7 +44,7 @@ body.ccsys #bar { display: none; } @media (min-width: 701px) { #syscard.all { le
 const $ = s => document.querySelector(s), F = 'system-ui, -apple-system, Segoe UI, sans-serif';
 const esc = t => String(t).replace(/[&<>"]/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[m]);
 const url = u => /^https?:\/\//.test(u || '') ? esc(u) : '#';
-const PHONE = matchMedia('(pointer: coarse)').matches && Math.min(screen.width, screen.height) < 900, LW = PHONE ? .7 : 1;
+const PHONE = matchMedia('(pointer: coarse)').matches && Math.min(screen.width, screen.height) < 900, LW = PHONE ? .4 : 1;
 const STILL = matchMedia('(prefers-reduced-motion: reduce)').matches;
 let cc = null, active = false, cur = null, D = null, sel = null, off = new Set(), wants = 0;
 
@@ -130,7 +130,7 @@ function layout(w, h) {
     if (f.exit) { const e = f.xp || f.p || (() => { const L = f.l[f.l.length - 1]; return [L[L.length - 3], L[L.length - 1]]; })();
       if (proj(e[0], ground(e[0], e[1]) + 8, e[1])) { const x = q[0], y = q[1]; if (x > -10 && x < w + 10 && y > -10 && y < h + 10 && proj(0, 0, 0)) { let dx = x - q[0], dy = y - q[1]; const L = Math.hypot(dx, dy) || 1; labs.push([x, y, f.xt || f.n, f, 3, dx / L, dy / L]); } } } }
 }
-const R0 = PHONE ? 4 : 4.5, rOf = f => (f.r || (f.g ? 8 : R0)) * (PHONE ? .85 : 1);
+const R0 = PHONE ? 2.6 : 4.5, rOf = f => (f.r || (f.g ? 8 : R0)) * (PHONE ? .85 : 1);
 const SHAPES = { flame: 'M0-5C1-2 4-1 4 2A4 4 0 0 1-4 2C-4 0-2-1-2-3-1-2 0-3 0-5Z', shield: 'M0-5L4-3.5V0C4 3 2 4.5 0 5.5-2 4.5-4 3-4 0V-3.5Z', drop: 'M0-5C2-2 4 0 4 2A4 4 0 0 1-4 2C-4 0-2-2 0-5Z', bolt: 'M1-6L-4 1H-.5L-1 6 4-1H.5Z', battery: 'M-5-3H4V-1H5.5V1H4V3H-5Z',
   wind: 'M-.6 0L-.6 6H.6L.6 0ZM0-1L-1-6.5 1-6.5ZM.8.2L5.6 2.2 4.6 4ZM-.8.2L-5.6 2.2-4.6 4Z', sun: 'M-2.8 0A2.8 2.8 0 1 1 2.8 0 2.8 2.8 0 1 1-2.8 0ZM-.6-6H.6V-4H-.6ZM-.6 4H.6V6H-.6ZM-6-.6H-4V.6H-6ZM4-.6H6V.6H4ZM-4.7-3.9L-3.9-4.7-2.5-3.3-3.3-2.5ZM4.7 3.9L3.9 4.7 2.5 3.3 3.3 2.5ZM-4.7 3.9L-3.9 4.7-2.5 3.3-3.3 2.5ZM4.7-3.9L3.9-4.7 2.5-3.3 3.3-2.5Z' }, SP = {};
 function paint(w, h, dpr, t) {
@@ -139,10 +139,10 @@ function paint(w, h, dpr, t) {
     if (f.a) { g2.globalAlpha = a * (f === sel ? .42 : f.o || .24); g2.fillStyle = f.col; g2.fill(path, 'evenodd'); g2.globalAlpha = a; g2.lineWidth = LW * (f === sel ? 2.6 : 1.1); g2.strokeStyle = f === sel ? '#fff' : f.col; g2.stroke(path); continue; }
     const W = LW * (f.w || k.w || 2) * (f === sel ? 1.6 : 1); g2.globalAlpha = a * .6; g2.strokeStyle = '#05070a'; g2.lineWidth = W + 2 * LW; if (!(f.dash ?? k.dash)) g2.stroke(path);
     g2.globalAlpha = a; g2.strokeStyle = f === sel ? '#fff' : f.col; g2.lineWidth = W; g2.setLineDash((f.dash ?? k.dash) ? [W * 3, W * 2.6] : []); if (f.flow && (f.dash ?? k.dash)) g2.lineDashOffset = -t * 14 % (W * 5.6); g2.stroke(path);
-    if (f.flow && !(f.dash ?? k.dash) && !STILL) { g2.globalAlpha = a * .85; g2.strokeStyle = '#fff'; g2.lineWidth = Math.max(1, W * .45); g2.setLineDash([3, 19]); g2.lineDashOffset = -t * 22 % 22; g2.stroke(path); }
+    if (f.flow && !(f.dash ?? k.dash) && !STILL) { g2.globalAlpha = a * .85; g2.strokeStyle = '#fff'; g2.lineWidth = Math.max(PHONE ? .4 : 1, W * .45); g2.setLineDash([3, 19]); g2.lineDashOffset = -t * 22 % 22; g2.stroke(path); }
     g2.setLineDash([]); g2.lineDashOffset = 0; }
   for (const [x, y, f] of dots) { if (f.bare) continue; const on = lit(f), r = rOf(f) * (f === sel ? 1.35 : 1); g2.globalAlpha = on ? 1 : dim;
-    g2.beginPath(); g2.arc(x, y, r + 1.3, 0, 7); g2.fillStyle = 'rgba(6,8,12,.9)'; g2.fill(); g2.beginPath(); g2.arc(x, y, r, 0, 7); g2.fillStyle = f.col; g2.fill(); if (f === sel) { g2.lineWidth = 2; g2.strokeStyle = '#fff'; g2.stroke(); }
+    g2.beginPath(); g2.arc(x, y, r + (PHONE ? .7 : 1.3), 0, 7); g2.fillStyle = 'rgba(6,8,12,.9)'; g2.fill(); g2.beginPath(); g2.arc(x, y, r, 0, 7); g2.fillStyle = f.col; g2.fill(); if (f === sel) { g2.lineWidth = 2; g2.strokeStyle = '#fff'; g2.stroke(); }
     if (f.g) { g2.font = `700 ${Math.round(r * (String(f.g).length > 2 ? .85 : 1.1))}px ${F}`; g2.textAlign = 'center'; g2.textBaseline = 'middle'; g2.fillStyle = '#0b0d11'; g2.fillText(f.g, x, y + .5); g2.textBaseline = 'alphabetic'; }
     else if (SHAPES[f.shape] && r >= 6) { const s = r / 8; g2.translate(x, y); g2.scale(s, s); g2.fillStyle = '#0b0d11'; g2.fill(SP[f.shape] || (SP[f.shape] = new Path2D(SHAPES[f.shape]))); g2.setTransform(dpr, 0, 0, dpr, 0, 0); } }
   g2.globalAlpha = 1; for (const p of placed) { const a = lit(p.f) ? 1 : dim; g2.globalAlpha = a;

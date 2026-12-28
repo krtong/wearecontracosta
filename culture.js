@@ -41,7 +41,7 @@ let IT = [], KINDS = [], KC = {}, KL = {}, loading = null;
 const load = () => loading || (loading = window.cc.loadJSON('culture.json').then(d => {
   KINDS = d.kinds; for (const [k, l, c] of KINDS) { KC[k] = c; KL[k] = l; } IT = d.items; }));
 const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'], DOW = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-const PHONE = matchMedia('(pointer: coarse)').matches && Math.min(screen.width, screen.height) < 900, LW = PHONE ? .6 : 1;
+const PHONE = matchMedia('(pointer: coarse)').matches && Math.min(screen.width, screen.height) < 900, LW = PHONE ? .4 : 1;
 const D0 = -365, D1 = 240, DAYS = D1 - D0, WIN = 30, DAYMS = 864e5;
 const iso = d => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
 const day0 = (() => { const d = new Date(); d.setHours(12, 0, 0, 0); return d; })();
@@ -167,10 +167,10 @@ function draw() {
       if (on) { g2.strokeStyle = 'rgba(0,0,0,.55)'; g2.lineWidth = LW * 6; g2.stroke(path); }
       g2.strokeStyle = on ? '#fff' : col + (sel ? '80' : 'e0'); g2.lineWidth = LW * (on ? 3 : 2); g2.setLineDash(on ? [] : [LW * 5, LW * 3]); g2.stroke(path); g2.setLineDash([]); } }
   // place dots (outlined places have their dot too, so every item can be tapped)
-  const r0 = PHONE ? 2.4 : 4;
+  const r0 = PHONE ? 2 : 4;
   for (const e of list) { prep(e); if (!proj(e.xz[0], e.p3.y, e.xz[1], q) || q[0] < -20 || q[0] > w + 20 || q[1] < -20 || q[1] > h + 20) continue; dots.push([q[0], q[1], e]);
     const on = e === sel, r = on ? r0 * 1.7 : r0, a = bright(e) ? 1 : .38;
-    g2.globalAlpha = sel && !on ? a * .55 : a; g2.beginPath(); g2.arc(q[0], q[1], r + (PHONE ? 1 : 1.4), 0, 7); g2.fillStyle = 'rgba(8,10,14,.85)'; g2.fill();
+    g2.globalAlpha = sel && !on ? a * .55 : a; g2.beginPath(); g2.arc(q[0], q[1], r + (PHONE ? .6 : 1.4), 0, 7); g2.fillStyle = 'rgba(8,10,14,.85)'; g2.fill();
     g2.beginPath(); g2.arc(q[0], q[1], r, 0, 7); g2.fillStyle = KC[e.kind]; g2.fill(); if (on) { g2.lineWidth = 1.5; g2.strokeStyle = '#fff'; g2.stroke(); } g2.globalAlpha = 1; }
   if (sel) { const d = dots.find(x => x[2] === sel); if (d) { g2.font = (PHONE ? '600 10px' : '600 12px') + ' system-ui, -apple-system, Segoe UI, sans-serif'; g2.textAlign = 'center';
     let tx = Math.max(60, Math.min(w - 60, d[0])), ty = Math.max(16, d[1] - r0 * 2 - 6);

@@ -2,13 +2,15 @@
 * { box-sizing: border-box; }
 #pins, #bar, #card { font: 14px/1.45 system-ui, -apple-system, Segoe UI, sans-serif; color: var(--fg); z-index: 20; }
 #pins { position: fixed; inset: 0; pointer-events: none; }
-.pin { position: absolute; width: 12px; height: 12px; margin: -6px 0 0 -6px; border-radius: 50%; pointer-events: auto; cursor: pointer;
-  border: 2px solid #0b0d10; box-shadow: 0 0 0 1px rgba(255,255,255,.6); transition: transform .15s; }
+.pin { position: absolute; width: 8px; height: 8px; margin: -4px 0 0 -4px; border-radius: 50%; pointer-events: auto; cursor: pointer;
+  border: 1px solid #0b0d10; box-shadow: 0 0 0 .5px rgba(255,255,255,.6); transition: transform .15s; }
+.pin::after { content: ''; position: absolute; inset: -4px; border-radius: 50%; }
+@media (pointer: coarse) { .pin::after { inset: -13px; } }
 .pin.h { background: var(--hist); }
 .pin.lm { background: #c98b4a; border-radius: 2px; transform: rotate(45deg); }
 .pin.lm.sel { transform: rotate(45deg) scale(1.7); }
 .pin.i { background: var(--issue); }
-.pin.sel { transform: scale(1.7); box-shadow: 0 0 0 2px #fff, 0 0 14px 4px rgba(242,169,59,.55); z-index: 2; }
+.pin.sel { transform: scale(1.7); box-shadow: 0 0 0 1px #fff, 0 0 10px 3px rgba(242,169,59,.55); z-index: 2; }
 .pin.area { opacity: .75; }
 #bar { position: fixed; left: 12px; right: 12px; bottom: calc(12px + env(safe-area-inset-bottom)); height: 66px; background: var(--bg);
   backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); border: 1px solid var(--line); border-radius: 14px; display: flex; align-items: center; gap: 12px; padding: 0 14px; user-select: none; }
@@ -34,7 +36,10 @@
 .dot:hover, .dot.on { transform: scale(1.6); opacity: 1 !important; z-index: 2; }
 .dot.on { box-shadow: 0 0 0 1.5px #fff; }
 .dot.h { background: var(--hist); opacity: .55; }
-.dot.i { background: var(--issue); }
+.dot.i { background: var(--issue); width: 1px; margin: 0; border-radius: 0; } /* News: thin lines standing on the rail (drawTrack in news.js) */
+.dot.i::after { inset: 0 -5px; border-radius: 0; }
+.dot.i:hover { transform: none; }
+.dot.i.on { transform: scaleX(3); box-shadow: none; }
 .tick { position: absolute; top: 40px; font-size: 11px; color: var(--mute); transform: translateX(-50%); white-space: nowrap; }
 .tick.hide { display: none; }
 .mapt { position: absolute; top: 22px; width: 2px; height: 18px; margin-left: -1px; background: rgba(159,231,255,.75); border-radius: 1px; pointer-events: none; }

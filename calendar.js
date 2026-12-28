@@ -41,7 +41,7 @@ const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct
 const fmtD = s => { const d = new Date(s + 'T12:00:00'); return DOW[d.getDay()] + ', ' + MON[d.getMonth()] + ' ' + d.getDate() + ', ' + d.getFullYear(); };
 const fmtS = s => { const d = new Date(s + 'T12:00:00'); return MON[d.getMonth()] + ' ' + d.getDate(); };
 const today = () => { const t = new Date(); return t.getFullYear() + '-' + String(t.getMonth() + 1).padStart(2, '0') + '-' + String(t.getDate()).padStart(2, '0'); };
-const PHONE = matchMedia('(pointer: coarse)').matches && Math.min(screen.width, screen.height) < 900, LW = PHONE ? .6 : 1;
+const PHONE = matchMedia('(pointer: coarse)').matches && Math.min(screen.width, screen.height) < 900, LW = PHONE ? .4 : 1;
 const PAL = ['#4fc3f7', '#ffb74d', '#81c784', '#f06292', '#ba68c8', '#fff176', '#4db6ac', '#e57373'];
 const HALL = '#cfd8dc', ELEC = '#ffffff';
 
@@ -232,12 +232,12 @@ function draw() {
     const sp = paths.find(x => x[1] === selObj); if (sp) { g2.strokeStyle = 'rgba(0,0,0,.5)'; g2.lineWidth = LW * 5; g2.stroke(sp[0]); g2.strokeStyle = '#fff'; g2.lineWidth = LW * 2.6; g2.stroke(sp[0]); } }
   const pin = (xz, r, fill, ring, obj, alpha) => { const y = ground(xz[0], xz[1]) + 8; if (!proj(xz[0], y, xz[1], q) || q[0] < -20 || q[0] > w + 20 || q[1] < -20 || q[1] > h + 20) return;
     dots.push([q[0], q[1], obj]); if (obj.o === selObj) r *= 1.7; g2.globalAlpha = alpha;
-    g2.beginPath(); g2.arc(q[0], q[1], r + (PHONE ? 1 : 1.4), 0, 7); g2.fillStyle = 'rgba(8,10,14,.85)'; g2.fill();
+    g2.beginPath(); g2.arc(q[0], q[1], r + (PHONE ? .6 : 1.4), 0, 7); g2.fillStyle = 'rgba(8,10,14,.85)'; g2.fill();
     g2.beginPath(); g2.arc(q[0], q[1], r, 0, 7); g2.fillStyle = fill; g2.fill(); if (ring) { g2.lineWidth = 1; g2.strokeStyle = '#fff'; g2.stroke(); } g2.globalAlpha = 1; };
   if (e) for (const p of e.places) pin(p.xz, p.area ? (PHONE ? 2 : 3.6) : PHONE ? 2 : 3.6, p.area ? PAL[p.c % PAL.length] : ELEC, !!p.area, { t: 'poll', p, o: p }, 1);
-  if (day.meet) for (const p of day.meet.places) pin(p.xz, PHONE ? 2.6 : 3.6, HALL, false, { t: 'hall', p, o: p }, .9);
-  for (const it of day.runs) if (it.xz) pin(it.xz, PHONE ? 3.2 : 4.4, col(it), true, { t: 'item', it, o: it }, .7);
-  for (const it of day.ev) if (it.xz) pin(it.xz, PHONE ? 4 : 5.6, col(it), true, { t: 'item', it, o: it }, 1);
+  if (day.meet) for (const p of day.meet.places) pin(p.xz, PHONE ? 2 : 3.6, HALL, false, { t: 'hall', p, o: p }, .9);
+  for (const it of day.runs) if (it.xz) pin(it.xz, PHONE ? 2.4 : 4.4, col(it), true, { t: 'item', it, o: it }, .7);
+  for (const it of day.ev) if (it.xz) pin(it.xz, PHONE ? 3 : 5.6, col(it), true, { t: 'item', it, o: it }, 1);
   // the picked pin carries its short name
   if (selObj) { const d = dots.find(x => x[2].o === selObj); if (d) { const n = selObj.name || selObj.n; g2.font = (PHONE ? '600 10px' : '600 12px') + ' system-ui, -apple-system, Segoe UI, sans-serif'; g2.textAlign = 'center';
     g2.lineWidth = 3; g2.strokeStyle = 'rgba(0,0,0,.7)'; g2.strokeText(n, d[0], d[1] - 16); g2.fillStyle = '#fff'; g2.fillText(n, d[0], d[1] - 16); } }
@@ -262,4 +262,4 @@ const tab = { id: 'calendar', label: 'Calendar',
   leave() { active = false; cv.style.display = 'none'; cv.width = cv.height = 1; /* a full-screen canvas holds tens of MB */ card.classList.remove('show'); closeMenu(); slotEl = null; anim = null; } };
 if (window.ccTabs) window.ccTabs.add(tab); else addEventListener('cctabs-ready', () => window.ccTabs.add(tab), { once: true });
 addEventListener('resize', () => { drawTrack(); lastKey = ''; });
-import('./bounds.js?v=5');
+import('./bounds.js?v=6');

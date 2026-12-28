@@ -1,7 +1,7 @@
 import { ground } from './terrain.js';
 // City limits and census-designated places follow the History dial.
 // Before the first survey, incorporated cities show only a name.
-const PHONE = matchMedia('(pointer: coarse)').matches && Math.min(screen.width, screen.height) < 900, LW = PHONE ? .6 : 1;
+const PHONE = matchMedia('(pointer: coarse)').matches && Math.min(screen.width, screen.height) < 900, LW = PHONE ? .4 : 1;
 const F = 'system-ui, -apple-system, Segoe UI, sans-serif';
 let cc = null, pc = null, lastKey = '';
 const PL = (await window.cc.loadJSON('bounds/places.json')).places;
@@ -61,7 +61,7 @@ function draw(force) {
       g2.textAlign = 'center'; g2.lineWidth = 3; g2.strokeStyle = 'rgba(0,0,0,.65)'; g2.strokeText(p.n, x, y); g2.fillStyle = city ? (early ? 'rgba(255,236,190,.85)' : '#ffecbe') : 'rgba(255,255,255,.75)'; g2.fillText(p.n, x, y);
       if (tp) { const cx2 = x + tw / 2 + 4 + R, cy2 = y - fs * .35; g2.beginPath(); g2.arc(cx2, cy2, R, 0, 7); g2.fillStyle = tp.col; g2.fill(); g2.lineWidth = 1.2; g2.strokeStyle = 'rgba(0,0,0,.55)'; g2.stroke();
         g2.font = '700 ' + Math.round(R * .95) + 'px ' + F; g2.textBaseline = 'middle'; g2.fillStyle = '#111'; g2.fillText(tp.f + '°', cx2 + R * .06, cy2 + .5); g2.textBaseline = 'alphabetic'; }
-      if (early && !dy) { g2.beginPath(); g2.arc(x, y + 5, 2.2 * LW + .6, 0, 7); g2.fillStyle = '#ffecbe'; g2.fill(); }
+      if (early && !dy) { g2.beginPath(); g2.arc(x, y + 5, PHONE ? 1.4 : 2.8, 0, 7); g2.fillStyle = '#ffecbe'; g2.fill(); }
     }
     window.ccTownBoxes = boxes.slice(nb); // drawRegions keeps rancho names off the town names
   }

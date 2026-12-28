@@ -265,10 +265,10 @@ function draw() { const { camera, THREE } = window.cc, dpr = Math.min(devicePixe
   pc = pc || camera.clone(); pc.copy(camera); pc.far = 1e7; pc.updateProjectionMatrix(); pc.updateMatrixWorld();
   const m = new THREE.Matrix4().multiplyMatrices(pc.projectionMatrix, pc.matrixWorldInverse).elements, q = [0, 0];
   const proj = (x, y, z) => { const cw_ = m[3] * x + m[7] * y + m[11] * z + m[15]; if (cw_ <= 0) return false; q[0] = ((m[0] * x + m[4] * y + m[8] * z + m[12]) / cw_ + 1) / 2 * w; q[1] = (1 - (m[1] * x + m[5] * y + m[9] * z + m[13]) / cw_) / 2 * h; return true; };
-  const r0 = PHONE ? 2.6 : 4, named = new Set();
+  const r0 = PHONE ? 2 : 4, named = new Set();
   for (const [x, y, z, e] of spots()) { const far = y !== null; if (!proj(x, far ? y : ground(x, z) + 8, z) || q[0] < -20 || q[0] > w + 20 || q[1] < -20 || q[1] > h + 20) continue; dots.push([q[0], q[1], e]);
     const on = e.id === onId, dim = town && where(e) !== town;
-    g2.globalAlpha = (dim ? .35 : 1) * (e.id === onId ? 1 : life(e)); g2.beginPath(); g2.arc(q[0], q[1], (on ? r0 * 1.7 : r0) + (PHONE ? 1 : 1.4), 0, 7); g2.fillStyle = 'rgba(8,10,14,.85)'; g2.fill();
+    g2.globalAlpha = (dim ? .35 : 1) * (e.id === onId ? 1 : life(e)); g2.beginPath(); g2.arc(q[0], q[1], (on ? r0 * 1.7 : r0) + (PHONE ? .6 : 1.4), 0, 7); g2.fillStyle = 'rgba(8,10,14,.85)'; g2.fill();
     g2.beginPath(); g2.arc(q[0], q[1], on ? r0 * 1.7 : r0, 0, 7); g2.fillStyle = e.checked ? '#7fd6a4' : '#f2c46b'; g2.fill(); if (on) { g2.lineWidth = 1.5; g2.strokeStyle = '#fff'; g2.stroke(); }
     if (far && !named.has(where(e))) { named.add(where(e)); g2.font = `italic ${PHONE ? 10 : 11.5}px 'Public Sans', system-ui, sans-serif`; g2.textBaseline = 'middle'; g2.lineWidth = 3; g2.strokeStyle = 'rgba(8,10,14,.7)';
       const tx = where(e).replace(/, .*/, ''); g2.strokeText(tx, q[0] + r0 + 6, q[1]); g2.fillStyle = 'rgba(238,240,242,.85)'; g2.fillText(tx, q[0] + r0 + 6, q[1]); }

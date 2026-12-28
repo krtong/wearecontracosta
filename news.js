@@ -70,10 +70,14 @@ function drawTrack() {
   dotsEl.innerHTML = '';
   for (const [y, t, c] of SC[mode].ticks) { const e = document.createElement('div'); e.className = 'tick ' + (c || ''); e.style.left = pos(y) * 100 + '%'; e.textContent = t; dotsEl.append(e); }
   { let end = -1e9; for (const e of dotsEl.querySelectorAll('.tick')) { if (getComputedStyle(e).display === 'none') continue; const r = e.getBoundingClientRect(); if (r.left < end + 6) e.classList.add('hide'); else end = r.right; } } // a label that would run into the one before it is left out
-  // every dot is its own tap target; dots that would overlap fan out upward into lanes
+  // History: every dot is its own tap target; dots that would overlap fan out upward into lanes.
+  // News: a thin vertical line per date standing on the rail, on whole screen pixels so it stays sharp; stories of the same date share its height
   const tw = track.clientWidth || 800, small = innerWidth < 700, gap = small ? 8 : 10, step = small ? 5 : 7, top0 = small ? 19 : 31, ends = [-99, -99, -99, -99];
   dotEls = new Map();
-  for (const d of list) { const x = pos(d.y) * tw; let lane = ends.findIndex(v => x - v >= gap); if (lane < 0) lane = ends.indexOf(Math.min(...ends)); ends[lane] = x;
+  const H = small ? 14 : 20, same = new Map(), px = v => Math.round(v * devicePixelRatio) / devicePixelRatio; if (mode === 'now') for (const d of list) same.set(d.date, [...(same.get(d.date) || []), d]);
+  for (const g of same.values()) g.forEach((d, i) => { const e = document.createElement('div'), h = H / g.length; e.className = 'dot i' + (d === sel ? ' on' : ''); e.style.left = px(pos(d.y) * tw - .5) + 'px'; e.style.top = top0 - H + i * h + 'px'; e.style.height = h + 'px'; if (colOf(d)) e.style.background = colOf(d);
+    e._d = d; dotsEl.append(e); dotEls.set(d, e); });
+  if (mode !== 'now') for (const d of list) { const x = pos(d.y) * tw; let lane = ends.findIndex(v => x - v >= gap); if (lane < 0) lane = ends.indexOf(Math.min(...ends)); ends[lane] = x;
     const e = document.createElement('div'); e.className = 'dot ' + (d.kind === 'issue' ? 'i' : 'h') + (d.who ? ' who' : '') + (d === sel ? ' on' : ''); e.style.left = x + 'px'; e.style.top = top0 - lane * step + 'px'; if (colOf(d)) e.style.background = colOf(d);
     e._d = d; dotsEl.append(e); dotEls.set(d, e); }
   if (mode === 'hist') for (const q of window.ccHistEras || []) { const e = document.createElement('div'); e.className = 'mapt'; e.style.left = pos(q.y) * 100 + '%'; e.title = q.label + ' (' + (q.y < 0 ? fmtY(q.y) : q.y) + ')'; dotsEl.append(e); } // base map changes
@@ -88,8 +92,11 @@ function eraTitle(y) { const el = document.getElementById('era'); if (!el) retur
 function setNow(y) { const nw = $('#now'); nw.style.display = mode === 'now' || mode === 'hist' ? '' : 'none'; nw.style.left = pos(y) * 100 + '%';
   if (mode === 'hist') { histYear(y); nw.firstChild.textContent = y < -200000 ? 'Deep time' : y < -9700 ? 'Ice Age' : y < 1769 ? 'Native homelands' : String(Math.round(y)); eraTitle(y); }
   else { eraTitle(null); TNOW = y; const t = new Date(Math.floor(y), 0, 1 + Math.round((y % 1) * 365)); nw.firstChild.textContent = MON[t.getMonth()] + ' ' + t.getDate() + ', ' + t.getFullYear(); }
-  for (const [d, e] of dotEls) e.style.opacity = d === sel ? 1 : Math.max(mode === 'hist' ? .42 : .15, life(d)); lastKey = ''; if (mode === 'hist') updatePins(true); }
+  for (const [d, e] of dotEls) e.style.opacity = d === sel ? 1 : Math.max(mode === 'hist' ? .42 : .35, life(d)); lastKey = ''; if (mode === 'hist') updatePins(true); }
 let dotEls = new Map();
+// the mark under the pointer: the News lines stand closer together than a fingertip, so the nearest one counts, not the topmost
+function dotAt(e) { const t = e.target.closest?.('.dot'); if (!t || !t._d || mode !== 'now') return t; let best = t, bd = Infinity;
+  for (const o of dotEls.values()) { const r = o.getBoundingClientRect(), dy = Math.max(r.top - e.clientY, e.clientY - r.bottom, 0), d = Math.abs(r.left + r.width / 2 - e.clientX) + dy * .1; if (d < bd) { bd = d; best = o; } } return best; }
 function clearSel() { sel = null; $('#card').classList.remove('show'); regionTerrain(false); $('#head').style.display = 'none'; for (const e of dotEls.values()) e.classList.remove('on'); }
 function setHead(d) { $('#head').style.display = ''; for (const [k, e] of dotEls) e.classList.toggle('on', k === d); const x = pos(d.y) * 100; $('#head').style.left = x + '%'; $('#yr').textContent = d.kind === 'issue' ? MON[+d.date.slice(5, 7) - 1] + ' ' + +d.date.slice(8, 10) + ', ' + d.date.slice(0, 4) : fmtY(d.y);
   const tw = track.clientWidth, px = pos(d.y) * tw, hw = $('#yr').offsetWidth / 2; $('#yr').style.transform = `translateX(calc(-50% + ${Math.min(0, tw - px - hw) + Math.max(0, hw - px)}px))`; } // date label kept on the track
@@ -103,7 +110,7 @@ track.addEventListener('pointerdown', e => {
   // overlap the year labels. Keep the bottom of the scale for scrubbing.
   const scale = mode === 'hist' && e.pointerType === 'touch' &&
     e.clientY >= track.getBoundingClientRect().bottom - 10;
-  const dot = !scale && e.target.closest('.dot');
+  const dot = !scale && dotAt(e);
   if (dot) { e.stopPropagation(); select(dot._d); fly(dot._d); return; } dragging = true; track.classList.add('scrub'); track.setPointerCapture(e.pointerId); pick(e); });
 track.addEventListener('pointermove', e => dragging && pick(e));
 track.addEventListener('pointerup', () => { if (dragging && mode === 'hist' && window.ccHistEras && window.ccHistYear != null) { const tw = track.clientWidth, px = pos(window.ccHistYear) * tw; let b = null; for (const q of window.ccHistEras) { const d = Math.abs(pos(q.y) * tw - px); if (d <= (PHONE ? 10 : 7) && (!b || d < b[0])) b = [d, q.y]; } if (b) setNow(b[1]); } /* released next to a map tick: the dial lands on it */ dragging = false; track.classList.remove('scrub'); if (picked) fly(picked); picked = null; });
@@ -172,8 +179,8 @@ catVis();
   for (const [id, k, t] of [['stl', 'ArrowLeft', '‹'], ['str', 'ArrowRight', '›']]) { const b = document.createElement('button'); b.id = id; b.className = 'stp'; b.textContent = t; b.setAttribute('aria-label', k === 'ArrowLeft' ? 'Previous event' : 'Next event');
     b.onclick = e => { e.stopPropagation(); dispatchEvent(new KeyboardEvent('keydown', { key: k })); }; k === 'ArrowLeft' ? track.before(b) : track.after(b); }
   for (const e of document.querySelectorAll('#dots .dot')) e.removeAttribute('title');
-  addEventListener('pointerover', e => { const dt = e.target.closest && e.target.closest('.dot'); if (!dt || !dt._d || e.pointerType === 'touch') { tip.style.display = 'none'; return; }
-    const r = dt.getBoundingClientRect(), d = dt._d; tip.textContent = (d.kind === 'issue' ? fmtDate(d) + ' · ' : '') + d.title; tip.style.left = Math.min(innerWidth - 150, Math.max(150, r.left + r.width / 2)) + 'px'; tip.style.top = (r.top - 40) + 'px'; tip.style.display = 'block'; }); }
+  const over = e => { const dt = dotAt(e); if (!dt || !dt._d || e.pointerType === 'touch') { tip.style.display = 'none'; return; }
+    const r = dt.getBoundingClientRect(), d = dt._d; tip.textContent = (d.kind === 'issue' ? fmtDate(d) + ' · ' : '') + d.title; tip.style.left = Math.min(innerWidth - 150, Math.max(150, r.left + r.width / 2)) + 'px'; tip.style.top = (r.top - 40) + 'px'; tip.style.display = 'block'; }; addEventListener('pointerover', over); dotsEl.addEventListener('pointermove', over); }
 window.dispatchEvent(new Event('cctabs-ready'));
 
 // ---- card
@@ -333,7 +340,7 @@ function fly(d) {
 }
 // ---- outlines of the affected areas, drawn on a 2D canvas over the model
 // phones: use the screen's real pixels for the outline canvas and thinner lines, since iPhones draw 1 CSS px as 3 pixels
-const PHONE = matchMedia('(pointer: coarse)').matches && Math.min(screen.width, screen.height) < 900, LW = PHONE ? .6 : 1;
+const PHONE = matchMedia('(pointer: coarse)').matches && Math.min(screen.width, screen.height) < 900, LW = PHONE ? .4 : 1, HALO = PHONE ? 1.8 : 3; // LW: every map line, thinner on a phone, whose screen draws finer lines; HALO: the dark edge round names
 let pc = null; // projection camera with a far plane that never clips the outlines (the page fits its own far plane to the block)
 const U = window.ccOver || (window.ccOver = (() => { const cv = document.createElement('canvas'); cv.id = 'bounds'; Object.assign(cv.style, { position: 'fixed', inset: '0', width: '100%', height: '100%', pointerEvents: 'none', zIndex: 18 });
   document.body.append(cv); return { cv, g2: cv.getContext('2d') }; })());
@@ -560,7 +567,7 @@ function drawRegions(cam, v, w, h) {
     g2.strokeStyle = 'rgba(0,0,0,.35)'; g2.lineWidth = LW * 3.5; g2.stroke(); g2.strokeStyle = on ? 'rgba(255,214,150,1)' : 'rgba(232,188,120,.8)'; g2.lineWidth = LW * (on ? 2.4 : 1.3); g2.stroke(); g2.setLineDash([]); }
     for (const p of r.p3) { const pts = []; for (const [x, y, z] of p) { v.set(x, y, z).project(cam); if (v.z > 1 || v.z < -1) continue; pts.push([(v.x + 1) / 2 * w, (1 - v.y) / 2 * h]); } if (pts.length > 2) dimHits.push({ pts, d: r }); }
     g2.globalAlpha = 1; v.set(r.xz[0], ground(r.xz[0], r.xz[1]) + 20, r.xz[1]).project(cam); if (v.z > 1 || v.z < -1) continue; labs.push([r, (v.x + 1) / 2 * w, (1 - v.y) / 2 * h]); }
-  g2.font = '500 ' + (PHONE ? 10.5 : 11.5) + 'px ' + F; g2.textAlign = 'center'; g2.lineWidth = LW * 3; g2.strokeStyle = 'rgba(0,0,0,.7)'; g2.fillStyle = '#ecc98f';
+  g2.font = '500 ' + (PHONE ? 10.5 : 11.5) + 'px ' + F; g2.textAlign = 'center'; g2.lineWidth = HALO; g2.strokeStyle = 'rgba(0,0,0,.7)'; g2.fillStyle = '#ecc98f';
   // no two names on top of each other, and none under a pin or a town name:
   // each name tries its spot, then just above, then just below; if all are taken it is left out at this view
   const fs = PHONE ? 10.5 : 11.5, pins = window.ccPinBoxes || [], taken = [...(window.ccTownBoxes || [])], ov = (L, b) => L.some(o => b[0] < o[2] && b[2] > o[0] && b[1] < o[3] && b[3] > o[1]), hit = b => ov(pins, b) || ov(taken, b);
@@ -572,7 +579,7 @@ function drawRegions(cam, v, w, h) {
 window.ccTribeLines = LAY.tribes ? LAY.tribes.lines : null; dispatchEvent(new Event("cclayers"));
 function drawTribes(cam, v, w, h) {
   const T = LAY.tribes; // the borders themselves are painted into the History ground (hist_ground.js tribeMask), so they lie on the terrain
-  g2.font = 'italic 600 ' + (PHONE ? 11 : 14) + 'px system-ui, -apple-system, Segoe UI, sans-serif'; g2.textAlign = 'center'; g2.lineWidth = LW * 3; g2.strokeStyle = 'rgba(0,0,0,.7)'; g2.fillStyle = '#f3ead6';
+  g2.font = 'italic 600 ' + (PHONE ? 11 : 14) + 'px system-ui, -apple-system, Segoe UI, sans-serif'; g2.textAlign = 'center'; g2.lineWidth = HALO; g2.strokeStyle = 'rgba(0,0,0,.7)'; g2.fillStyle = '#f3ead6';
   const GC = { miwok: '#f3d98a', ohlone: '#9fd6ff', karkin: '#b8f0c0', yokuts: '#f5b3a0' }; // one colour per language group, so each tribe's side of the line is clear
   for (const n of T.names) { g2.fillStyle = GC[n.group] || '#f3ead6'; v.set(n.xz[0], ground(n.xz[0], n.xz[1]) + 30, n.xz[1]).project(cam); if (v.z > 1 || v.z < -1) continue;
     const x = (v.x + 1) / 2 * w, y = (1 - v.y) / 2 * h; if (x < 0 || x > w || y < 0 || y > h) continue;
@@ -615,7 +622,7 @@ function drawShapes() {
     if (st.f) { g2.fillStyle = st.f === 'hatch' ? hatch : st.f; g2.fill('evenodd'); }
     if (!onModel) { g2.setLineDash(st.dash || []); g2.lineWidth = LW * (st.w); g2.strokeStyle = 'rgba(0,0,0,.45)'; g2.lineWidth = LW * (st.w + 2); g2.stroke(); g2.lineWidth = LW * (st.w); g2.strokeStyle = st.s; g2.stroke(); g2.setLineDash([]); }
     if (!dim && top && sh.kind !== 'toll' && (sh.kind !== 'county' || (sh.label && sh.label !== 'Contra Costa County'))) labels.push(() => { // labels go on after every outline, so no line crosses them
-      g2.font = (PHONE ? '600 10px' : '600 12px') + ' system-ui, -apple-system, Segoe UI, sans-serif'; g2.textAlign = 'center'; g2.lineWidth = LW * (3); g2.strokeStyle = 'rgba(0,0,0,.65)';
+      g2.font = (PHONE ? '600 10px' : '600 12px') + ' system-ui, -apple-system, Segoe UI, sans-serif'; g2.textAlign = 'center'; g2.lineWidth = HALO; g2.strokeStyle = 'rgba(0,0,0,.65)';
       const maxW = Math.min(w - 16, PHONE ? 260 : 380), lines = [];
       for (const part of sh.label.replace(/: /, ':\n').replace(/, /g, ',\n').split('\n')) { let cur = ''; // long labels wrap at the colon, then at the width
         for (const wd of part.split(' ')) { const t = cur ? cur + ' ' + wd : wd; if (cur && g2.measureText(t).width > maxW) { lines.push(cur); cur = wd; } else cur = t; } lines.push(cur); }
@@ -632,10 +639,10 @@ function drawShapes() {
 // license plate reader cameras on the plate reader stories: OpenStreetMap's ALPR points, Flock pink, other makers grey
 let alpr3 = null;
 function drawAlpr(cam, v, w, h) {
-  alpr3 = alpr3 || LAY.alpr.pts.map(([x, z, f]) => [x, ground(x, z) + 10, z, f]); const r = PHONE ? 2.2 : 2.8;
+  alpr3 = alpr3 || LAY.alpr.pts.map(([x, z, f]) => [x, ground(x, z) + 10, z, f]); const r = PHONE ? 1.6 : 2.8;
   for (const f of [0, 1]) { g2.beginPath();
     for (const [x, y, z, ff] of alpr3) { if (ff !== f) continue; v.set(x, y, z).project(cam); if (v.z > 1 || v.z < -1) continue; const sx = (v.x + 1) / 2 * w, sy = (1 - v.y) / 2 * h; if (sx < -5 || sx > w + 5 || sy < -5 || sy > h + 5) continue; g2.moveTo(sx + r, sy); g2.arc(sx, sy, r, 0, Math.PI * 2); }
-    g2.fillStyle = f ? '#ff9ec4' : '#c9ced4'; g2.fill(); g2.lineWidth = 1; g2.strokeStyle = 'rgba(0,0,0,.6)'; g2.stroke(); }
+    g2.fillStyle = f ? '#ff9ec4' : '#c9ced4'; g2.fill(); g2.lineWidth = PHONE ? .5 : 1; g2.strokeStyle = 'rgba(0,0,0,.6)'; g2.stroke(); }
 }
 // people counted per community: a circle on the ground, area proportional to the count, at the middle of each community
 function drawCounts(C, cam, v, w, h, labels, placed, d) {
@@ -643,27 +650,29 @@ function drawCounts(C, cam, v, w, h, labels, placed, d) {
     g2.beginPath(); let ok = true, top = null; const scr = [];
     for (const [x, y, z] of c.ring) { v.set(x, y, z).project(cam); if (v.z > 1 || v.z < -1) { ok = false; break; } const sx = (v.x + 1) / 2 * w, sy = (1 - v.y) / 2 * h; g2.lineTo(sx, sy); scr.push([sx, sy]); if (!top || sy < top[1]) top = [sx, sy]; }
     if (!ok) continue; if (d) dimHits.push({ line: false, pts: scr, d, sh: { label: '' } }); g2.closePath(); g2.fillStyle = 'rgba(182,255,46,.42)'; g2.fill(); g2.lineWidth = LW * 3.5; g2.strokeStyle = 'rgba(0,0,0,.45)'; g2.stroke(); g2.lineWidth = LW * 1.6; g2.strokeStyle = '#d6ff85'; g2.stroke();
-    if (labels) labels.push(() => { g2.font = (PHONE ? '600 10px' : '600 12px') + ' system-ui, -apple-system, Segoe UI, sans-serif'; g2.textAlign = 'center'; g2.lineWidth = LW * 3; g2.strokeStyle = 'rgba(0,0,0,.7)';
+    if (labels) labels.push(() => { g2.font = (PHONE ? '600 10px' : '600 12px') + ' system-ui, -apple-system, Segoe UI, sans-serif'; g2.textAlign = 'center'; g2.lineWidth = HALO; g2.strokeStyle = 'rgba(0,0,0,.7)';
       const t = c.label + ' ' + c.txt, tw = g2.measureText(t).width / 2 + 4, lx = Math.min(Math.max(top[0], tw), w - tw); let ly = Math.max(top[1] - 6, 14);
       for (let k = 0; k < 8 && placed.some(b => ly - 12 < b[1] + b[3] && b[1] < ly + 2 && Math.abs(b[0] - lx) < b[2] + tw); k++) ly -= 13; placed.push([lx, ly - 12, tw, 14]);
       if (lx < 0 || lx > w || ly < 0 || ly > h) return; g2.fillStyle = '#eaffc4'; g2.strokeText(t, lx, ly); g2.fillText(t, lx, ly); }); }
 }
 const pinsEl = $('#pins'); let pinEls = new Map();
 function below(c) { const p = c.position; return p.y < Math.max(ground(p.x, p.z), 0) + 5; }
+// pins are smaller than their tap areas, which overlap: the pin nearest to the finger is the one meant
+function pinAt(ev) { let best = null, bd = Infinity; for (const [d, e] of pinEls) { if (e.style.display === 'none') continue; const q = Math.hypot(parseFloat(e.style.left) - ev.clientX, parseFloat(e.style.top) - ev.clientY); if (q < bd) { bd = q; best = d; } } return best; }
 function updatePins(rebuild) {
   if (!cc) return;
   const LY = window.ccLayers, show = (mode === 'now' ? (LY.dots ? NOW : []) : (LY.dots ? HISTF.filter(d => hlife(d) > .02) : []).concat(LMS.filter(d => LY.sites && /Mount Diablo$|CA-CCO/.test(d.title) || (d.y0 != null && window.ccHistYear >= d.y0)))).filter(d => d.xz); // sites built after contact are hidden on the pre-colonial map
   if (sel && sel.xz && !show.includes(sel)) show.push(sel);
   if (rebuild) { pinsEl.innerHTML = ''; pinEls = new Map();
     for (const d of show) { const e = document.createElement('div'); e.className = 'pin ' + (d.kind === 'issue' ? 'i' : d.kind === 'landmark' ? 'lm' : 'h') + (d.where === 'area' ? ' area' : '') + (d === sel && $('#card').classList.contains('show') ? ' sel' : '');
-      if (colOf(d)) e.style.background = colOf(d); e.title = d.title; e.onclick = () => { select(d); fly(d); }; pinsEl.append(e); pinEls.set(d, e); } }
+      if (colOf(d)) e.style.background = colOf(d); e.title = d.title; e.onclick = ev => { const n = ev.isTrusted && ev.detail ? pinAt(ev) || d : d; select(n); fly(n); }; pinsEl.append(e); pinEls.set(d, e); } }
   const { camera, THREE } = cc, v = new THREE.Vector3(), w = innerWidth, h = innerHeight;
   const hide = below(camera);
   const pb = [];
   for (const [d, e] of pinEls) { v.set(d.xz[0], ground(d.xz[0], d.xz[1]) + 30, d.xz[1]).project(camera);
     const own = d === sel && $('#card').classList.contains('show') && (d.shapes || []).some(s => s.kind === 'site' || s.kind === 'venue'); // the outline marks it
     const lf = d === sel ? 1 : life(d), on = !hide && !own && lf > .02 && v.z < 1 && v.z > -1 && Math.abs(v.x) < 1.05 && Math.abs(v.y) < 1.05; e.style.display = on ? '' : 'none'; e.style.opacity = lf;
-    if (on) { const px = (v.x + 1) / 2 * w, py = (1 - v.y) / 2 * h; e.style.left = px + 'px'; e.style.top = py + 'px'; if (lf > .3) pb.push([px - 8, py - 8, px + 8, py + 8]); } }
+    if (on) { const px = (v.x + 1) / 2 * w, py = (1 - v.y) / 2 * h; e.style.left = px + 'px'; e.style.top = py + 'px'; if (lf > .3) pb.push([px - 6, py - 6, px + 6, py + 6]); } }
   window.ccPinBoxes = pb; const sig = pb.map(b => b[0] | 0).join(); if (sig !== window.ccPinSig) { window.ccPinSig = sig; lastKey = ''; } // map names keep clear of the pins (bounds.js, drawRegions)
 }
 (function loop() { requestAnimationFrame(loop);

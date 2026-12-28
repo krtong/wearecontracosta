@@ -17,7 +17,7 @@ const read = async url => {
 };
 export function make3d(cc) {
   const { THREE, scene } = cc, K = Number(cc.curveK).toExponential(8), root = new THREE.Group(), U = { t: { value: 0 }, res: { value: new THREE.Vector2(1, 1) }, dpr: { value: 1 } }, held = new Set(), picks = [], every = [], tints = [], ball = new THREE.Sphere();
-  root.name = 'systems3d'; scene.add(root); let dead = false, moving = false, last = 0; const PHONE = matchMedia('(pointer: coarse)').matches; const once = a => { a.onUpload(function () { this.array = null; }); return a; }; // the graphics card has its copy: let the page's go
+  root.name = 'systems3d'; scene.add(root); let dead = false, moving = false, last = 0; const PHONE = matchMedia('(pointer: coarse)').matches, SMALL = PHONE && Math.min(screen.width, screen.height) < 900; const once = a => { a.onUpload(function () { this.array = null; }); return a; }; // the graphics card has its copy: let the page's go
   const keep = o => { held.add(o); return o; }, col = c => new THREE.Color(c);
   const drop = `float drop(vec3 p) { return (p.x * p.x + p.z * p.z) * ${K}; }`;
 
@@ -98,6 +98,6 @@ export function make3d(cc) {
     // which building is under the finger (x, y in page pixels)
     pick(x, y) { v2.set(x / innerWidth * 2 - 1, 1 - y / innerHeight * 2); ray.setFromCamera(v2, cc.camera); let best = null, bd = 1e12;
       for (const m of picks) { box.copy(m.geometry.boundingBox); const s = box.getSize(hit).multiplyScalar(-.32); box.expandByVector(new THREE.Vector3(s.x, 0, s.z)); if (ray.ray.intersectBox(box, hit)) { const d = hit.distanceTo(ray.ray.origin); if (d < bd) { bd = d; best = m.userData.id; } } } return best; },
-    frame(t) { if (dead) return; const c = cc.renderer.domElement; U.t.value = t; U.res.value.set(c.width, c.height); U.dpr.value = cc.renderer.getPixelRatio(); if (moving && t - last > .03) { last = t; cc.kick(1); } for (const f of every) f(); },
+    frame(t) { if (dead) return; const c = cc.renderer.domElement; U.t.value = t; U.res.value.set(c.width, c.height); U.dpr.value = cc.renderer.getPixelRatio() * (SMALL ? .55 : 1); /* the least width of far lines and dots: thinner on a phone's fine screen */ if (moving && t - last > .03) { last = t; cc.kick(1); } for (const f of every) f(); },
     dispose() { dead = true; scene.remove(root); for (const o of held) o.dispose(); held.clear(); picks.length = every.length = tints.length = 0; root.clear(); cc.kick(3); } };
 }

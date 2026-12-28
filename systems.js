@@ -15,6 +15,9 @@ import { make3d } from './sys3d.js';
 const SYS = [['water', 'Water'], ['power', 'Power'], ['fire', 'Fire'], ['police', 'Police']];
 // Systems built in 3D: open(id, g) puts them on the map and returns { labels, pick, select, key } (see safety.js). Their stations become feats with no dot.
 const IN3D = { power: () => import('./power3d.js'), water: () => import('./water.js'), fire: () => import('./safety.js'), police: () => import('./safety.js') };
+// Systems that change by year: load() returns what sys/<id>.json would hold, plus years: [label, ...] and setYear(i), which rewrites its feats
+// for that year (hide: 1 = not there that year; series: [{ title, pts: [[label, value or null], ...], at: i }] = a small chart on the card).
+const BYYEAR = {};
 const css = document.createElement('style'); css.textContent = `
 #syscard { position: fixed; right: 12px; top: 12px; width: 310px; box-sizing: border-box; max-height: calc(100% - 24px); overflow: auto; z-index: 20; display: none;
   font: 13px/1.45 system-ui, -apple-system, Segoe UI, sans-serif; color: #eef0f2; background: rgba(14,16,20,.78); backdrop-filter: blur(10px);
@@ -34,7 +37,11 @@ body.ccsys #bar { display: none; } @media (min-width: 701px) { #syscard.all { le
 #syskey .kr[hidden] { display: none; } #syskey .kr { color: #eef0f2; display: flex; align-items: center; gap: 9px; padding: 2.5px 5px; white-space: nowrap; } #syskey button { display: flex; align-items: center; gap: 9px; width: 100%; background: none; border: 0; color: #eef0f2; font: inherit; padding: 6px 8px; border-radius: 7px; cursor: pointer; text-align: left; }
 #syskey button:hover { background: rgba(255,255,255,.07); } #syskey button[aria-checked=false] { opacity: .4; } #syskey em { margin-left: auto; font-style: normal; color: #9aa3ad; font-size: 11px; }
 #syskey i { flex: none; width: 14px; height: 10px; border-radius: 50%; } #syskey i.kdot { width: 10px; margin: 0 2px; } #syskey i.kline { width: 20px; height: 4px; border-radius: 2px; } #syskey i.karea { border-radius: 3px; opacity: .75; }
+#syscard svg { display: block; width: 100%; height: 54px; margin: 2px 0 1px; } #syscard .ax { display: flex; justify-content: space-between; font-size: 10.5px; color: #9aa3ad; margin-bottom: 6px; }
+#sysyear { position: fixed; left: 50%; bottom: calc(14px + env(safe-area-inset-bottom)); transform: translateX(-50%); z-index: 19; display: flex; align-items: center; gap: 10px; width: min(520px, calc(100% - 40px)); box-sizing: border-box; padding: 7px 14px; color: #eef0f2; font: 600 13px 'Public Sans', system-ui, -apple-system, Segoe UI, sans-serif; background: rgba(16,14,11,.86); border: 1.5px solid #b8924e; border-radius: 11px; }
+#sysyear input { flex: 1; min-width: 0; accent-color: #f2b65a; } #sysyear output { min-width: 58px; text-align: right; font-variant-numeric: tabular-nums; }
 @media (max-width: 700px) {
+  #sysyear { bottom: calc(6px + env(safe-area-inset-bottom)); width: calc(100% - 12px); } body.sysyears #syscard { bottom: calc(54px + env(safe-area-inset-bottom)); }
   #syscard { left: 6px; right: 6px; width: auto; top: auto; bottom: calc(6px + env(safe-area-inset-bottom)); max-height: 34%; padding: 8px 11px 7px; border-radius: 11px; font-size: 12.5px; line-height: 1.38; }
   #syscard h2 { font-size: 15px; margin: 1px 24px 2px 0; }
   #syskey { left: 9px; top: calc(30px + env(safe-area-inset-top)); font-size: 11px; padding: 13px 5px 4px; } #syskey .kr { padding: 2.5px 4px; gap: 7px; }
@@ -62,9 +69,14 @@ const drop3 = () => { if (G) G.dispose(); G = L3 = null; };
 async function open3(id) { const g = G = make3d(cc), l = await (await IN3D[id]()).open(id, g); if (G !== g) return null; L3 = l;
   const Q = l.kinds, K = { id: 'st', label: SYS.find(s => s[0] === id)[1], one: id === 'fire' ? 'Fire station' : 'Police station', color: id === 'fire' ? '#d8402f' : '#2f6fd8', draw: 'dot', ...l.kind };
   return { kinds: [], rows: l.key, K: Q || { st: K }, feats: l.labels.map(({ at, t, f }) => ({ ...f, k: Q ? f.k : 'st', grp: null, id: null, sid: f.id, t, p: [at[0], at[2]], y: at[1], col: Q ? Q[f.k].color : K.color, bare: 1, lab: 1, f3: f })) }; }
-async function choose(id) { if (cur === id) return; drop3(); cur = id; D = null; sel = null; off.clear(); const w = ++wants; paintKey(); show(); lastKey = ''; clear();
+// ---- the year bar, for systems that have years
+let yb = null; const dropYear = () => { if (yb) yb.remove(); yb = null; document.body.classList.remove('sysyears'); };
+function yearBar(i) { yb = document.createElement('div'); yb.id = 'sysyear'; yb.innerHTML = `<input type="range" min="0" max="${D.years.length - 1}" value="${i}" aria-label="Year"><output></output>`; document.body.append(yb); document.body.classList.add('sysyears');
+  const inp = yb.firstChild, set = () => { D.setYear(+inp.value); yb.lastChild.textContent = D.years[inp.value]; inp.setAttribute('aria-valuetext', D.years[inp.value]); if (sel && sel.hide) sel = null; paintKey(); show(); lastKey = ''; }; inp.oninput = set; set(); }
+async function choose(id) { if (cur === id) return; drop3(); dropYear(); cur = id; D = null; sel = null; off.clear(); const w = ++wants; paintKey(); show(); lastKey = ''; clear();
   try { if (IN3D[id]) { const d = await open3(id); if (!d || w !== wants || !active) return; D = d; paintKey(); show(); lastKey = ''; return; }
-    const r = await fetch('sys/' + id + '.json'); if (!r.ok) throw Error('sys/' + id + '.json returned ' + r.status); const d = prep(await r.json()); if (w !== wants || !active) return; D = d; for (const k of d.kinds) if (k.off) off.add(k.id); } catch (e) { console.error(e); if (w === wants) { cur = null; drop3(); } }
+    const get = async () => { const r = await fetch('sys/' + id + '.json'); if (!r.ok) throw Error('sys/' + id + '.json returned ' + r.status); return r.json(); };
+    const d = prep(BYYEAR[id] ? await (await BYYEAR[id]()).load() : await get()); if (w !== wants || !active) return; D = d; for (const k of d.kinds) if (k.off) off.add(k.id); if (d.years) yearBar(d.years.length - 1); } catch (e) { console.error(e); if (w === wants) { cur = null; drop3(); } }
   paintKey(); show(); lastKey = ''; }
 
 // ---- which features light up with the chosen one
@@ -74,10 +86,12 @@ const alone = () => !sel || !(sel.id || sel.on || sel.grp); // nothing goes with
 // ---- card
 const card = document.createElement('div'); card.id = 'syscard'; document.body.append(card);
 const shareH = s => `<div class="sh"><b>${esc(s.title)}</b><div class="bar">${s.rows.map(r => `<i style="width:${+r[1]}%;background:${esc(r[2])}"></i>`).join('')}</div>${s.rows.map(r => `<div class="rw"><i style="background:${esc(r[2])}"></i>${esc(r[0])}<em>${esc(r[1])}%</em></div>`).join('')}${s.src ? `<a href="${url(s.src)}" target="_blank" rel="noopener">${esc(s.srcn || 'Source')}</a>` : ''}</div>`;
+// one bar per year; a year with no figure is left empty, and the year shown is lit
+const chartH = s => { const n = s.pts.length, top = Math.max(...s.pts.map(p => p[1] || 0)) || 1; return `<div class="sh"><b>${esc(s.title)}</b><svg viewBox="0 0 ${n * 6} 54" preserveAspectRatio="none" role="img" aria-label="${esc(s.title)}">${s.pts.map(([l, v], i) => v == null ? '' : `<rect x="${i * 6}" y="${54 - v / top * 54}" width="5" height="${v / top * 54}" fill="${i === s.at ? '#fff' : '#7fa8c4'}"><title>${esc(l)}: ${v.toLocaleString('en-US')}</title></rect>`).join('')}</svg><div class="ax"><span>${esc(s.pts[0][0])}</span><span>Most: ${top.toLocaleString('en-US')}</span><span>${esc(s.pts[n - 1][0])}</span></div></div>`; };
 let shut = false; // the system's own card (its shares) was closed
 function show() {
   const f = sel; if (!D || (!f && (shut || !(D.shares || []).length))) { card.classList.remove('show'); return; }
-  card.innerHTML = '<button class="x" aria-label="Close">×</button>' + (f ? `<div class="k"><i style="background:${esc(f.col)}"></i>${esc(D.K[f.k].one || D.K[f.k].label)}</div><h2>${esc(f.n)}</h2>${f.m ? `<div class="m">${esc(f.m)}</div>` : ''}${f.s ? `<p>${esc(f.s)}</p>` : ''}${(f.shares || []).map(shareH).join('')}` +
+  card.innerHTML = '<button class="x" aria-label="Close">×</button>' + (f ? `<div class="k"><i style="background:${esc(f.col)}"></i>${esc(D.K[f.k].one || D.K[f.k].label)}</div><h2>${esc(f.n)}</h2>${f.m ? `<div class="m">${esc(f.m)}</div>` : ''}${f.s ? `<p>${esc(f.s)}</p>` : ''}${(f.series || []).map(chartH).join('')}${(f.shares || []).map(shareH).join('')}` +
     (f.src ? `<a href="${url(f.src)}" target="_blank" rel="noopener">${esc(f.srcn || 'Source')}</a>` : '') + (f.links || []).map(([l, u]) => `<a href="${url(u)}" target="_blank" rel="noopener">${esc(l)}</a>`).join('') : D.shares.map(shareH).join(''));
   card.scrollTop = 0; card.classList.toggle('all', !f); card.classList.add('show'); card.firstChild.onclick = () => { if (sel) pick(null); else { shut = true; show(); } };
 }
@@ -88,7 +102,7 @@ let key = null;
 function paintKey() {
   if (key) key.remove(); key = null; if (!D) return;
   key = document.createElement('div'); key.id = 'syskey';
-  key.innerHTML = D.kinds.map(k => `<button role="menuitemcheckbox" aria-checked="${!off.has(k.id)}" data-k="${esc(k.id)}"><i class="k${k.draw}" style="background:${esc(k.color)}"></i>${esc(k.label)}<em>${k.draw === 'line' ? '' : D.feats.filter(f => f.k === k.id).length}</em></button>`).join('') + (D.rows || []).map(([l, c, when]) => `<div class="kr"${when ? ' hidden' : ''}><i class="kline" style="background:${esc(c)}"></i>${esc(l)}</div>`).join('');
+  key.innerHTML = D.kinds.map(k => `<button role="menuitemcheckbox" aria-checked="${!off.has(k.id)}" data-k="${esc(k.id)}"><i class="k${k.draw}" style="background:${esc(k.color)}"></i>${esc(k.label)}<em>${k.draw === 'line' ? '' : D.feats.filter(f => f.k === k.id && !f.hide).length}</em></button>`).join('') + (D.rows || []).map(([l, c, when]) => `<div class="kr"${when ? ' hidden' : ''}><i class="kline" style="background:${esc(c)}"></i>${esc(l)}</div>`).join('');
   key.onclick = e => { const b = e.target.closest('button'); if (!b) return; const k = b.dataset.k; const on = off.has(k), alt = D.K[k].alt; if (on) { if (alt) for (const j of D.kinds) if (j.alt === alt) off.add(j.id); off.delete(k); } else off.add(k); for (const c of key.querySelectorAll('[data-k]')) c.setAttribute('aria-checked', !off.has(c.dataset.k)); if (sel && off.has(sel.k)) { sel = null; show(); } lastKey = ''; };
   document.body.append(key); seeKey();
 }
@@ -115,7 +129,7 @@ function layout(w, h) {
     for (let i = 0; i < n; i += 3) { if (!proj(a[i], a[i + 1], a[i + 2])) { pen = false; cut = true; continue; } const [x, y] = q;
       if (x < B[0]) B[0] = x; if (y < B[1]) B[1] = y; if (x > B[2]) B[2] = x; if (y > B[3]) B[3] = y;
       if (pen && i < n - 3 && Math.abs(x - lx) + Math.abs(y - ly) < 1.5) continue; pen ? path.lineTo(x, y) : path.moveTo(x, y); pen = true; lx = x; ly = y; } if (close && !cut) path.closePath(); };
-  for (const f of D.feats) { if (off.has(f.k)) continue;
+  for (const f of D.feats) { if (off.has(f.k) || f.hide) continue;
     if (f.p) { if (!proj(f.p[0], f.y, f.p[1]) || q[0] < -20 || q[0] > w + 20 || q[1] < -20 || q[1] > h + 20) continue; dots.push([q[0], q[1], f]); }
     else { const path = new Path2D(), B = [1e9, 1e9, -1e9, -1e9]; for (const a of f.a || f.l) trace(a, path, !!f.a, B); if (B[2] < 0 || B[3] < 0 || B[0] > w || B[1] > h) continue; items.push([path, f, B]);
       if (f.a && f.lp && proj(f.lp[0], ground(f.lp[0], f.lp[1]) + 8, f.lp[1])) labs.push([q[0], q[1], f.t || f.n, f, B[2] - B[0] > 90 ? 1 : 0]); }
@@ -158,7 +172,7 @@ function names(w, h) {
 function frame(t) {
   const dpr = Math.min(devicePixelRatio, 2), w = innerWidth, h = innerHeight, cw = Math.round(w * dpr), ch = Math.round(h * dpr);
   if (!cv) { cv = newCanvas(); g2 = cv.getContext('2d'); cv.style.display = ''; } if (cv.width !== cw || cv.height !== ch) { cv.width = cw; cv.height = ch; lastKey = ''; }
-  if (!D) return; const { camera } = cc, k = cur + D.feats.indexOf(sel) + [...off] + camera.matrixWorld.elements.join() + camera.projectionMatrix.elements[0] + w + h + towns().map(b => (b[0] | 0) + ',' + (b[1] | 0));
+  if (!D) return; const { camera } = cc, k = cur + (yb ? yb.firstChild.value : '') + '/' + D.feats.indexOf(sel) + [...off] + camera.matrixWorld.elements.join() + camera.projectionMatrix.elements[0] + w + h + towns().map(b => (b[0] | 0) + ',' + (b[1] | 0));
   if (window.ccPinBoxes !== mine) { window.ccPinBoxes = mine; window.ccPinSig = 'sys' + mine.map(b => (b[0] | 0) + ',' + (b[1] | 0)).join(); } // town names step aside for the dots (bounds.js)
   if (k !== lastKey) { lastKey = k; layout(w, h); names(w, h); } else if (!D.flow || t - lastT < 66) return; lastT = t; paint(w, h, dpr, t / 1000);
 }
@@ -182,7 +196,7 @@ const pickSystem = id => { shut = false; if (active) choose(id); else cur = id; 
 const tab = { id: 'systems', label: 'Systems', needs: true, choose: pickSystem, menu: () => SYS.map(([id, l]) => [id, l, null, '', active && id === cur]),
   enter() { cc = window.cc; active = true; shut = false; document.body.classList.add('ccsys');
     const last = cur; cur = null; if (cv) cv.style.display = ''; choose(last || SYS[0][0]); requestAnimationFrame(loop); },
-  leave() { active = false; drop3(); document.body.classList.remove('ccsys'); window.ccPinBoxes = []; window.ccPinSig = ''; wants++; light(false); D = null; sel = null; clear(); lastKey = ''; card.classList.remove('show'); if (key) key.remove(); key = null;
+  leave() { active = false; drop3(); dropYear(); document.body.classList.remove('ccsys'); window.ccPinBoxes = []; window.ccPinSig = ''; wants++; light(false); D = null; sel = null; clear(); lastKey = ''; card.classList.remove('show'); if (key) key.remove(); key = null;
     if (cv) { cv.width = cv.height = 1; cv.style.display = 'none'; } /* a full-screen canvas holds tens of MB */ } };
 if (window.ccTabs) window.ccTabs.add(tab); else addEventListener('cctabs-ready', () => window.ccTabs.add(tab), { once: true });
 // deep links: /#y=power opens a system

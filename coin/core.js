@@ -24,11 +24,14 @@ const TOD = (() => { const K = SUN.am ? [[-12, 'night'], [-9, 'dawn'], [-4, 'daw
 const two = TOD[2] > 0;
 const LOAD = { pic: img('tod/pic_' + TOD[0] + '.webp'), bg: img('tod/bg_' + TOD[0] + '.webp'),
   pic2: two ? img('tod/pic_' + TOD[1] + '.webp') : null, bg2: two ? img('tod/bg_' + TOD[1] + '.webp') : null, dz: img('dz.webp', true), mr: img('mr.webp', true), ao: img('ao.webp', true), nm: img('nm.webp', true),
-  gl: import('./glyphs.js' + V).then(m => [m.IDX, Uint8Array.from(atob(m.DATA), c => c.charCodeAt(0)).buffer]) };
+  gl: import((PHONE ? './glyphs_lite.js' : './glyphs.js') + V).then(m => [m.IDX, Uint8Array.from(atob(m.DATA), c => c.charCodeAt(0)).buffer]) };
 const R = 1, T = 0.11, AR = 0.022, DEP = 0.9; // radius, coin thickness, raised lettering and lips, how deep the scene reaches behind the face
-const SEG = 720, REEDS = 150;
+// Phones get a lighter model of the same coin: about 60,000 triangles a frame in place of 1.2 million. The gold ring has points only
+// where its lips curve, the letters come from glyphs_lite.js, the tiny beads and rope strands are half-domes, and only the
+// side facing the viewer is drawn (side(), below).
+const SEG = 720, REEDS = 150, RSEG = PHONE ? 288 : SEG;
 const renderer = new THREE.WebGLRenderer({ canvas: cv, antialias: true, alpha: true, stencil: true });
-renderer.setPixelRatio(Math.min(E.dpr, PHONE ? 1.5 : 2)); renderer.setClearColor(0x000000, 0);
+let sharp = Math.min(E.dpr, PHONE ? 3 : 2); renderer.setPixelRatio(sharp); renderer.setClearColor(0x000000, 0);
 renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.05;
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(28, 1, 0.1, 50);
@@ -73,10 +76,13 @@ const geom = (pos, uv, idx) => { const g = new THREE.BufferGeometry(); g.setAttr
 const LIPE = Math.sqrt(.4); // the outer lip's height at the very edge, as a share of its peak
 const prof = q => { const b = (c, w, h) => { const t = (q - c) / w; return Math.abs(t) < 1 ? h * Math.sqrt(1 - t * t) : 0; };
   const t = (q - .979) / .021; return b(.785, .019, AR) + (t < 0 ? b(.979, .021, AR * 1.25) : AR * 1.25 * Math.sqrt(Math.max(0, 1 - .6 * t * t))); };
-const ring = s => { const RN = 110, pos = [], uv = [], idx = [];
-  for (let r = 0; r <= RN; r++) for (let k = 0; k < SEG; k++) { const a = k / SEG * Math.PI * 2, q = QI + (1 - QI) * r / RN, x = q * Math.cos(a), y = q * Math.sin(a);
+const RQ = (() => { if (!PHONE) return Array.from({ length: 111 }, (_, r) => QI + (1 - QI) * r / 110);
+  const lip = (c, w, n, to) => Array.from({ length: n + 1 }, (_, i) => c - w * Math.cos(Math.PI * i / n * to)); // closer together where the lip is steep
+  return [...lip(.785, .019, 10, 1), ...lip(.979, .021, 10, .5).map(q => Math.min(q, .979)), .985, .991, .996, 1]; })(); // the ring's points from the opening to the edge
+const ring = s => { const RN = RQ.length - 1, pos = [], uv = [], idx = [];
+  for (let r = 0; r <= RN; r++) for (let k = 0; k < RSEG; k++) { const a = k / RSEG * Math.PI * 2, q = RQ[r], x = q * Math.cos(a), y = q * Math.sin(a);
     pos.push(x * R, y * R, s * (T / 2 + prof(q))); uv.push(.5 + .5 * x * s, .5 + .5 * y); }
-  for (let r = 0; r < RN; r++) for (let k = 0; k < SEG; k++) { const a = r * SEG + k, b = r * SEG + (k + 1) % SEG, c = a + SEG, d = b + SEG;
+  for (let r = 0; r < RN; r++) for (let k = 0; k < RSEG; k++) { const a = r * RSEG + k, b = r * RSEG + (k + 1) % RSEG, c = a + RSEG, d = b + RSEG;
     if (s > 0) idx.push(a, d, b, a, c, d); else idx.push(a, b, d, a, d, c); }
   return geom(pos, uv, idx); };
 // lettering and stars: real 3D shapes (glyphs.py: Cinzel outlines, a ridge down the middle of every stroke), set where the seal has them
@@ -97,6 +103,7 @@ const lettering = () => { const pos = [], idx = [];
   for (const d of STARS) put('*', d, .855, .066, false);
   const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(pos), 3)); g.setIndex(idx); return g; };
 const coin = new THREE.Group(); scene.add(coin);
+const sides = [[], []]; // what is drawn on the front and on the back
 // surface of the gold, made once by surf.py over the whole face (no repeating tiles): roughness (satin field, polished letters,
 // lips and ropes, soft wear, hairline scratches), shade where the field meets the raised parts, and fine grain
 const SURF = await (async () => { const [a, b, c] = await Promise.all([LOAD.mr, LOAD.ao, LOAD.nm]);
@@ -105,16 +112,17 @@ const GOLD = 0xf2c167; // gold's own reflectance colour
 const gold = new THREE.MeshPhysicalMaterial({ color: GOLD, metalness: 1, roughness: 1, roughnessMap: SURF.mr, aoMap: SURF.ao, aoMapIntensity: .75, normalMap: SURF.nm, normalScale: new THREE.Vector2(.6, .6), envMapIntensity: 1.15 });
 { const lg = lettering(); lg.computeVertexNormals(); const lm = new THREE.MeshPhysicalMaterial({ color: 0xf7cd74, metalness: 1, roughness: .27, side: THREE.DoubleSide, envMapIntensity: 1.25 });
   const bm = new THREE.MeshPhysicalMaterial({ color: GOLD, metalness: 1, roughness: .2, envMapIntensity: 1.2 });
-  const beads = new THREE.InstancedMesh(new THREE.SphereGeometry(.0065, 14, 8), bm, 220), M = new THREE.Matrix4();
+  const ball = r => PHONE ? new THREE.SphereGeometry(r, 6, 2, 0, Math.PI * 2, 0, Math.PI / 2).rotateX(Math.PI / 2) : new THREE.SphereGeometry(r, 14, 8);
+  const beads = new THREE.InstancedMesh(ball(.0065), bm, 220), M = new THREE.Matrix4();
   for (let i = 0; i < 220; i++) { const a = i / 220 * Math.PI * 2; M.makeTranslation(.826 * Math.cos(a), .826 * Math.sin(a), T / 2); beads.setMatrixAt(i, M); }
   // twisted rope borders, as on the reference: one just outside the opening, one inside the outer rim; each strand a slanted oval
-  const rope = (r, n) => { const im = new THREE.InstancedMesh(new THREE.SphereGeometry(1, 14, 8), bm, n), o = new THREE.Object3D();
+  const rope = (r, n) => { const im = new THREE.InstancedMesh(ball(1), bm, n), o = new THREE.Object3D();
     for (let i = 0; i < n; i++) { const a = i / n * Math.PI * 2; o.position.set(r * Math.cos(a), r * Math.sin(a), T / 2 + .0012); o.rotation.set(0, 0, a + Math.PI / 2 + .85); o.scale.set(.0062, .0026, .0034); o.updateMatrix(); im.setMatrixAt(i, o.matrix); }
     return im; };
   const ropes = [rope(.806, 560), rope(.956, 660)];
-  for (const s of [1, -1]) { const g = new THREE.Group(); g.add(new THREE.Mesh(lg, lm), s > 0 ? beads : beads.clone(), ...ropes.map(r => s > 0 ? r : r.clone())); if (s < 0) g.rotation.y = Math.PI; coin.add(g); } }
+  for (const s of [1, -1]) { const g = new THREE.Group(); g.add(new THREE.Mesh(lg, lm), s > 0 ? beads : beads.clone(), ...ropes.map(r => s > 0 ? r : r.clone())); if (s < 0) g.rotation.y = Math.PI; coin.add(g); sides[s > 0 ? 0 : 1].push(g); } }
 for (const s of [1, -1]) {
-  coin.add(new THREE.Mesh(ring(s), gold)); }
+  const m = new THREE.Mesh(ring(s), gold); coin.add(m); sides[s > 0 ? 0 : 1].push(m); }
 // reeded edge: a band joining the front and back outlines, with ridges cut across it
 const ep = new Float32Array(SEG * 2 * 3);
 for (let k = 0; k < SEG; k++) { const a = k / SEG * Math.PI * 2, rr = R * (1 - 0.006 * (0.5 - 0.5 * Math.cos(a * REEDS)));
@@ -138,7 +146,7 @@ const T2 = (i, mip) => { const t = new THREE.Texture(i); t.flipY = false; t.colo
   t.minFilter = mip ? THREE.LinearMipmapLinearFilter : THREE.LinearFilter; t.anisotropy = 8; t.needsUpdate = true; return t; };
 const TX = { pic: T2(pi, true), bg: T2(bi, true), dz: T2(zi, false) }; TX.pic2 = two ? T2(pi2, true) : TX.pic; TX.bg2 = two ? T2(bi2, true) : TX.bg; TX.dz.minFilter = TX.dz.magFilter = THREE.NearestFilter; // crisp steps at depth edges, so thin things (stacks, truss) keep straight sides
 const FADE = { value: 1 }; // 1 = the landscape shows, 0 = the window is clear (see-through to the county behind)
-const NMAX = PHONE ? 110 : 160, STEPS = { value: NMAX }; // march steps: fewer while the landscape fades during the fly-through, when the
+const NMAX = PHONE ? 64 : 160, STEPS = { value: NMAX }; // march steps: fewer while the landscape fades during the fly-through, when the
 // opening grows to fill the screen (all 160 steps over the whole screen made the hand-off drop to 20-30 frames a second)
 const glass = () => new THREE.ShaderMaterial({ glslVersion: THREE.GLSL3, toneMapped: false, transparent: true,
   uniforms: { uPic: { value: TX.pic }, uBg: { value: TX.bg }, uPic2: { value: TX.pic2 }, uBg2: { value: TX.bg2 }, uMix: { value: TOD[2] }, uDz: { value: TX.dz }, uCam: { value: new THREE.Vector3() }, uFade: FADE, uN: STEPS },
@@ -165,6 +173,8 @@ const glass = () => new THREE.ShaderMaterial({ glslVersion: THREE.GLSL3, toneMap
 const panes = [];
 for (const s of [1, -1]) { const m = new THREE.Mesh(new THREE.CircleGeometry(r0 + .004, 180), glass()); m.position.z = s * T / 2; if (s < 0) m.rotation.y = Math.PI;
   m.onBeforeRender = () => { m.material.uniforms.uCam.value.copy(camera.position); m.worldToLocal(m.material.uniforms.uCam.value); }; coin.add(m); panes.push(m); }
+// the far side is hidden by the coin itself; both show for the moment it stands edge-on
+const seen = new THREE.Vector3(), side = () => { coin.updateMatrixWorld(); coin.worldToLocal(seen.copy(camera.position)); return [seen.z > -.35, seen.z < .35]; };
 coin.rotation.x = -0.12;
 // turning speed depends on how far the face is turned away: slow up to about 30 degrees, where the depth reads best,
 // then faster through 45-90 degrees, past edge-on, and slowing again as the other face comes round (about 24 s a turn)
@@ -188,11 +198,15 @@ const drawBar = now => { if (!BAR || barOff) return;   // once faded out after l
   if (!BAR.roundRect) BAR.roundRect = function (x, y, rw, rh) { this.rect(x, y, rw, rh); };
   BAR.globalAlpha = barA; BAR.fillStyle = 'rgba(255,255,255,.13)'; BAR.beginPath(); BAR.roundRect(0, 0, w, h, h / 2); BAR.fill();
   BAR.fillStyle = '#cfd8df'; BAR.beginPath(); BAR.roundRect(0, 0, Math.max(h, w * barP / 100), h, h / 2); BAR.fill(); };
+// a phone draws the coin at its screen's own sharpness, and at 2 pixels per point if that is too slow: the middle one of 30 frame
+// times is over 25 ms. Single late frames, while the page is busy loading, don't count, nor do frames that waited for the page
+const times = []; let drewLast = false;
+const keepPace = (dt, drew) => { if (drew && drewLast) times.push(dt); drewLast = drew; if (times.length < 30) return;
+  if (times.sort((a, b) => a - b)[15] > .025) { sharp = 2; renderer.setPixelRatio(sharp); renderer.setSize(E.w, E.h, false); } times.length = 0; };
 renderer.setAnimationLoop(() => {
   const now = performance.now(), dt = Math.min(.25, (now - last) / 1000); last = now;   // keeps its true pace even when the busy page makes frames late
-  if (fly && fly.wait) { fly.u = Math.min(1, fly.u + dt / fly.turn);   // swing smoothly from the speed it has to rest, facing the viewer (either face: both are the same)
-    const u = fly.u, D = fly.face - fly.th0, m = fly.v0 * fly.turn; th = fly.th0 + D * u * u * (3 - 2 * u) + m * u * (1 - u) * (1 - u);
-    if (u >= 1) { th = fly.face; fly.wait = false; fly.t0 = now; E.emit('flystart'); } }
+  if (fly && fly.wait) { th += speed(th) * dt * Math.PI / 180;   // keep the natural spin, always the same way round, until a face (either: both are the same) turns to the viewer
+    if (th >= fly.face) { th = fly.face; fly.wait = false; fly.t0 = now; E.emit('flystart'); } }
   else if (fly) { const k = Math.min(1, (now - fly.t0) / fly.ms);
     // once the ring starts to grow toward the viewer it is drawn at one pixel per screen point: it soon covers the whole screen, and at
     // full sharpness the glass's depth march over every pixel made the coin itself stutter (20-40 ms frames on a Mac)
@@ -203,8 +217,9 @@ renderer.setAnimationLoop(() => {
     const e = sm(.2, 1, k); camera.position.z = fly.z0 * Math.pow(.25 / fly.z0, e);
     if (k >= 1) { fly = null; FADE.value = 0; E.emit('flown'); } }
   else if (fixed === fixed) th = fixed * Math.PI / 180; else th += speed(th) * dt * Math.PI / 180;
-  coin.rotation.y = th; for (const m of panes) m.visible = FADE.value > .003;   // a clear window costs nothing: skip its ray march
-  const draw = !E.wait || !E.wait(); if (draw) { renderer.render(scene, camera); E.drew && E.drew(); }
+  coin.rotation.y = th; const show = PHONE ? side() : [true, true]; panes.forEach((m, i) => { m.visible = FADE.value > .003 && show[i]; });   // a clear window costs nothing: skip its ray march
+  sides.forEach((L, i) => { for (const m of L) m.visible = show[i]; });
+  const draw = !E.wait || !E.wait(); if (draw) { renderer.render(scene, camera); E.drew && E.drew(); } if (PHONE && !fly && sharp > 2) keepPace(dt, draw);
   // during the hand-off, tell the page how big the opening is on screen (radius in CSS pixels), so the county never outgrows it
   if (fly) E.emit({ open: R / (camera.position.z - T / 2) * (E.h / 2) / Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) }); // the coin's outer edge
   if (th >= Math.PI * 2 && !isTurned) { isTurned = true; E.emit('turned'); }
@@ -216,8 +231,7 @@ return {
   bar(p, fin) { barTo = Math.max(barTo, p); if (fin && !barDone) { barTo = 100; barDone = performance.now(); } },
   // hand-off to the site: the coin turns to face the viewer, its landscape fades to clear glass (the county shows through),
   // then the camera flies through the opening
-  // (a face that passed less than 35 degrees ago is the nearest: the coin eases back to it instead of going half way round)
-  fly(ms = 2400) { const back = th % Math.PI < .61, face = (Math.floor(th / Math.PI) + (back ? 0 : 1)) * Math.PI, far = Math.abs(face - th);
-    fly = { wait: true, face, th0: th, u: 0, v0: speed(th) * Math.PI / 180, turn: .7 + 1.1 * far / Math.PI, ms, z0: camera.position.z }; },
+  // (it finishes the turn it is on: it never swings back to a face that has already passed)
+  fly(ms = 2400) { fly = { wait: true, face: Math.ceil(th / Math.PI + 1e-4) * Math.PI, ms, z0: camera.position.z }; },
   stop() { if (done) return; done = true; renderer.setAnimationLoop(null); renderer.dispose(); renderer.forceContextLoss(); } }; // the site is ready: free the GPU
 }

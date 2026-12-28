@@ -38,8 +38,6 @@
 .tick { position: absolute; top: 40px; font-size: 11px; color: var(--mute); transform: translateX(-50%); white-space: nowrap; }
 .tick.hide { display: none; }
 .mapt { position: absolute; top: 22px; width: 2px; height: 18px; margin-left: -1px; background: rgba(159,231,255,.75); border-radius: 1px; pointer-events: none; }
-@media (max-width: 700px) { .mapt { top: 12px; height: 13px; }
-}
 .tick::before { content: ''; position: absolute; left: 50%; top: -9px; width: 1px; height: 5px; background: var(--line); }
 #now { position: absolute; top: 4px; width: 2px; height: 46px; margin-left: -1px; background: #9fe7ff; border-radius: 1px; pointer-events: none; z-index: 3; box-shadow: 0 0 6px rgba(159,231,255,.6); }
 #now b { position: absolute; top: -9px; left: 50%; transform: translateX(-50%); font-size: 10px; font-weight: 600; color: #9fe7ff; white-space: nowrap; display: none; }
@@ -64,48 +62,6 @@
 #card .gp a { color: #8fe3b4; font-size: 11.5px; }
 #card .nav button, #x { background: none; border: 1px solid var(--line); color: var(--fg); border-radius: 8px; padding: 3px 10px; cursor: pointer; font: inherit; }
 #x { position: absolute; right: 10px; top: 10px; padding: 0 8px; border: 0; color: var(--mute); font-size: 18px; }
-@media (max-width: 700px) {
-  #pins, #bar, #card { font-size: 11px; line-height: 1.38; }
-.pin { width: 9px; height: 9px; margin: -4.5px 0 0 -4.5px; border-width: 1.5px; }
-#card { left: 6px; right: 6px; width: auto; top: auto; bottom: calc(52px + env(safe-area-inset-bottom)); max-height: 34%; padding: 8px 11px 7px; border-radius: 11px; cursor: pointer; }
-#card .k { font-size: 8.5px; gap: 5px; }
-#card h2 { font-size: 12px; margin: 1px 24px 1px 0; }
-#card .m { font-size: 9.5px; margin-bottom: 4px; }
-#card p { margin-bottom: 6px; }
-#card a { font-size: 10px; }
-#card .gp a { font-size: 9.5px; }
-#card .gk { font-size: 8.5px; }
-#x { right: 4px; top: 4px; font-size: 17px; }
-#card .nav { margin-top: 5px; }
-#card .nav button { padding: 1px 7px; font-size: 10px; }
-#card.mini .more { display: none; }
-#card.mini .m { margin-bottom: 0; }
-#card.mini h2 { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-#card.mini .nav { position: absolute; right: 30px; top: 4px; margin: 0; gap: 4px; }
-#card.mini .nav button { font-size: 0; padding: 0 7px; }
-#card.mini .nav button::before { font-size: 15px; }
-#card.mini #prev::before { content: '‹'; }
-#card.mini #next::before { content: '›'; }
-#card.mini h2 { margin-right: 0; }
-#card.mini .k { padding-right: 90px; }
-#bar { left: 6px; right: 6px; bottom: calc(6px + env(safe-area-inset-bottom)); height: 40px; gap: 8px; padding: 0 9px; border-radius: 11px; }
-#mode button { padding: 4px clamp(2px, 5vw - 14px, 8px); font-size: clamp(11px, 5vw - 5px, 12.5px); }
-#cat { font-family: system-ui, -apple-system, Segoe UI, sans-serif; position: fixed; top: calc(42px + env(safe-area-inset-top)); right: 8px; z-index: 21; }
-:is(#keyb, #layb) { max-width: min(30vw, 145px); padding: 4px 8px; font-size: 12.5px; border-radius: 7px; background: var(--bg); }
-:is(#keym, #laym) { left: auto; right: 0; bottom: auto; top: calc(100% + 6px); min-width: 200px; max-height: 50vh; }
-:is(#keym, #laym) button { font-size: 11px; padding: 5px 7px; }
-.sw { width: 9px; height: 9px; }
-#rail { top: 18px; }
-.dot { top: 19px; }
-.tick { top: 25px; font-size: 8.5px; }
-.tick::before { top: -7px; height: 4px; }
-#head { top: 6px; height: 26px; }
-#now { top: 2px; height: 32px; }
-#now b { font-size: 8.5px; top: -10px; }
-.dot::after { inset: -7px; }
-#yr { top: -8px; font-size: 8.5px; }
-.tick.minor { display: none; }
-}
 #cat { display: flex; gap: 6px; }
 #laym { max-width: calc(100vw - 24px); z-index: 40; }
 
@@ -141,32 +97,15 @@
 #now b { color: #9fe7ff; }
 #yr { transform: translateX(-50%); z-index: 4; }
 #tip { position: fixed; z-index: 40; pointer-events: none; max-width: 280px; padding: 4px 9px; border-radius: 7px; background: rgba(14,16,20,.95); border: 1px solid var(--line); color: #eef0f2; font-size: 12px; line-height: 1.35; transform: translate(-50%, -100%); display: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-@media (max-width: 700px) { #card { width: auto; }
-#card h2 { font-size: 13.5px; }
-#card p { font-size: 11.5px; }
-#cpy { top: 4px; right: 30px; font-size: 11px; padding: 1px 6px; }
-#mode { left: 46px; top: calc(8px + env(safe-area-inset-top)); max-width: calc(100vw - 52px); box-sizing: border-box; overflow: auto hidden; scrollbar-width: none; } /* more tabs than fit: the row slides */
-#mode::-webkit-scrollbar { display: none; } #mode button { flex: none; white-space: nowrap; }
-#now b, #yr { top: -24px !important; font-size: 9.5px !important; }
-#card a.srcb { font-size: 11px; padding: 6px 9px; }
-#card .chip { font-size: 10.5px; }
-}
 
 #era { position: fixed; left: 66px; top: calc(14px + env(safe-area-inset-top)); z-index: 19; -webkit-mask: linear-gradient(90deg, transparent 34%, #000 66%) 100% 0 / 300% 100%; mask: linear-gradient(90deg, transparent 34%, #000 66%) 100% 0 / 300% 100%; transition: -webkit-mask-position .32s ease-out, mask-position .32s ease-out, transform .32s ease-out; pointer-events: none; color: #eef0f2; text-shadow: 0 1px 3px rgba(0,0,0,.8); font-family: 'Public Sans', system-ui, sans-serif; }
 #era b { display: block; font-size: 12px; letter-spacing: .08em; text-transform: uppercase; font-weight: 600; }
 #era span { display: block; font-family: 'IBM Plex Mono', ui-monospace, monospace; font-size: 11px; color: #c9d1d9; margin-top: 2px; }
 .stp { flex: none; width: 26px; height: 26px; border-radius: 8px; border: 1px solid var(--line); background: rgba(255,255,255,.06); color: var(--fg); font-size: 16px; line-height: 1; cursor: pointer; padding: 0; }
 .stp:hover { background: rgba(255,255,255,.14); }
-@media (max-width: 700px) { #era { left: 48px; top: calc(9px + env(safe-area-inset-top)); max-width: calc(100vw - 56px); }
-#era b { font-size: 9.5px; }
-#era span { font-size: 9px; }
-.stp { width: 20px; height: 20px; font-size: 13px; }
-}
 
-#seal{position:fixed;left:10px;top:calc(8px + env(safe-area-inset-top));width:46px;height:46px;border:0;padding:0;border-radius:50%;background:url(seal.webp) center/cover;cursor:pointer;z-index:22;opacity:.75;transition:opacity .3s,transform .2s;filter:drop-shadow(0 1px 3px rgba(0,0,0,.6))}
+#seal{position:fixed;left:10px;top:calc(8px + env(safe-area-inset-top));width:46px;height:46px;border:0;padding:0;border-radius:50%;background:url(seal.webp) center/cover;cursor:pointer;z-index:22;transition:transform .2s;filter:drop-shadow(0 1px 3px rgba(0,0,0,.6))}
 #seal:hover{transform:scale(1.06)}
-#seal.moved{opacity:1}
-@media (max-width:700px){#seal{width:34px;height:34px;left:6px;top:calc(6px + env(safe-area-inset-top))}}
 
 #cbody ul.zn{list-style:none;margin:8px 0 4px;padding:0;font-size:13px;line-height:1.45}
 #cbody ul.zn li{margin:0 0 5px}
@@ -179,7 +118,6 @@
 box-shadow:inset 0 1.5px 0 rgba(255,238,190,.65),inset 0 -1.5px 0 rgba(94,62,22,.45),0 2px 7px rgba(0,0,0,.5);
 clip-path:inset(-4px 100% -12px 0);visibility:hidden;transition:clip-path .26s ease-out,visibility 0s .26s}
 body.ccnav #mode{clip-path:inset(-4px -10px -12px 0);visibility:visible;transition-delay:0s}
-body.ccnav #seal{opacity:1}
 body.ccnav #era{-webkit-mask-position:0 0;mask-position:0 0;transform:translateX(20px)} /* the era's name sits beside the seal; as the band slides out it is wiped away left to right, and comes back when the band goes in */
 #mode button{padding:0 10px;color:var(--engrave);font:600 13.5px/1 'Source Serif 4',Georgia,serif;letter-spacing:.035em;text-shadow:0 1px 0 rgba(255,240,200,.55)}
 #mode button:is(:hover,:focus-visible,.at){background:rgba(255,244,210,.38);outline:none}
@@ -192,8 +130,4 @@ body.ccnav #era{-webkit-mask-position:0 0;mask-position:0 0;transform:translateX
 #navm i{flex:none;width:9px;height:9px;border-radius:50%}
 #navm em:empty{display:none}
 #navm em{margin-left:auto;padding-left:14px;font-style:normal;color:#b9a985;font-size:11.5px}
-@media (max-width:700px){#mode{left:23px;top:calc(9px + env(safe-area-inset-top));height:28px;max-width:calc(100vw - 29px);padding:0 16px 0 21px;scroll-padding:0 12px 0 25px;border-radius:0 14px 14px 0}
-#mode button{padding:0 7px;font-size:12.5px;letter-spacing:.01em}
-body.ccnav #cat{visibility:hidden}
-#navm button{padding:10px 12px}}
 @media (prefers-reduced-motion:reduce){#mode,#era{transition:none}}

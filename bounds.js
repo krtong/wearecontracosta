@@ -18,6 +18,7 @@ const NOW = (() => { const t = new Date(); return t.getFullYear() + (t.getMonth(
 const rwY = () => typeof window.ccRwYear === 'number'; // History rewind (weather.js): no town lines or names while it runs
 const year = () => { const y = window.ccHistYear; return typeof y === 'number' && isFinite(y) ? y : NOW; };
 const dy = s => { const [y, m, d] = s.split('-').map(Number); return y + (m - 1 + (d - 1) / 31) / 12; };
+window.ccTownsFrom = Math.min(...PL.flatMap(p => [...(p.inc ? [dy(p.inc)] : []), ...p.v.map(v => v.y)])); // the first year with a town name or line, for the Layers list (news.js)
 const version = (p, Y) => { if (p.end && Y >= p.end) return null; let v = null; for (const k of p.v) if (k.y <= Y) v = k; return v; };
 function draw(force) {
   const dpr = Math.min(devicePixelRatio, PHONE ? 3 : 2), w = innerWidth, h = innerHeight, cw = Math.round(w * dpr), ch = Math.round(h * dpr);

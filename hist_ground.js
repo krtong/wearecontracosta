@@ -1,5 +1,6 @@
 import { historyURL } from './hist_water.js?v=3';
 import { meldEdges } from './seams.js';
+import { sheetStore } from './sheets.js';
 import { franksStage, intersectsFranks, paintFranks, tractYears } from './hist_franks.js';
 // The catalog supplies dated county maps. Earlier years use the reconstructed
 // ground with land grants and language areas selected by the History dial.
@@ -30,41 +31,36 @@ async function build() {
   const sharp = (x, y) => AT.has(`a_8_${x >> 3}_${y >> 3}_${PRE.i}`);
   let Y = -1e5, paintYear = Y;
   // tiles come in atlases, one webp per layer per block of tiles (levels 0-3: the whole level; deeper: 8x8 tiles), empty slots
-  // transparent; a few decoded atlases are kept (phones: 4)
-  const atlases = new Map(), KEEP = phone ? 4 : 6, N = z => z <= 3 ? 2 ** z : 8;
+  // transparent; a few stay unpacked (sheets.js)
+  const N = z => z <= 3 ? 2 ** z : 8;
   const resolveAtlas = key => cat.aliases?.[key] || key, fileOf = id => 'hist/' + id + (id.startsWith('a_8') ? '.avif' : '.webp');
-  let used = 0; // a sheet not asked for in 6 s: all are let go (the files stay on the device)
-  setInterval(() => { if (!atlases.size || performance.now() - used < 6000) return; for (const q of atlases.values()) q.then(im => im && im.close && setTimeout(() => im.close(), 4000)); atlases.clear(); }, 3000);
-  const atlas = (z, x, y, li) => { used = performance.now();
-    const n = N(z), key = `a_${z}_${Math.floor(x/n)}_${Math.floor(y/n)}_${li}`;
-    const id = resolveAtlas(key);
-    if (!AT.has(id)) return null;
-    let p = atlases.get(id); if (p) atlases.delete(id); else p = fetch(historyURL(fileOf(id), cat)).then(r => r.ok ? r.blob() : null)
-      .then(b => b && createImageBitmap(b, { premultiplyAlpha: 'none', colorSpaceConversion: 'none' })).catch(() => null)
-      .then(im => { if (!im) { fails++; if (atlases.get(id) === p) atlases.delete(id); } return im; }); // a failed download is counted (so no tile drawn without it is saved for later visits) and asked for again next time
-    atlases.set(id, p); while (atlases.size > KEEP) { const [k, q] = atlases.entries().next().value; atlases.delete(k); q.then(im => im && im.close && setTimeout(() => im.close(), 4000)); }
-    return p.then(im => im && { im, sx: (x % n) * 256, sy: (y % n) * 256 }); };
+  const atlases = sheetStore({ max: phone ? 4 : 16, idle: phone ? 3000 : 6000, load: id => fetch(historyURL(fileOf(id), cat)).then(r => r.ok ? r.blob() : null)
+    .then(b => b && createImageBitmap(b, { premultiplyAlpha: 'none', colorSpaceConversion: 'none' })).catch(() => null)
+    .then(im => { if (!im) fails++; return im; }) }); // a failed download is counted, so no tile drawn without it is saved for later visits
+  // the sheet that holds one layer's tile z/x/y, or null where there is none; and that tile's place in it
+  const sheetOf = (z, x, y, li) => { const n = N(z), id = resolveAtlas(`a_${z}_${Math.floor(x / n)}_${Math.floor(y / n)}_${li}`); return AT.has(id) ? id : null; };
+  const spot = (z, x, y) => [(x % N(z)) * 256, (y % N(z)) * 256];
   const cv = document.createElement('canvas'); cv.width = cv.height = 256; const g2 = cv.getContext('2d', { willReadFrequently: true });
   // one layer's 256x256 pixels for tile z/x/y; deeper than level 5 a layer with no tile there is read from its level-5 tile, cropped and enlarged
   const tile = async (l, z, x, y) => { if (!l) return null;
-    if (z < 3 && !AT.has(resolveAtlas(`a_${z}_0_0_${l.i}`))) { const n = 256 << (3 - z), a = await atlas(3, 0, 0, l.i); if (!a) return null; // far views: read from the level-3 sheet
-      g2.clearRect(0, 0, 256, 256); g2.imageSmoothingEnabled = true; g2.drawImage(a.im, x * n, y * n, n, n, 0, 0, 256, 256); return g2.getImageData(0, 0, 256, 256).data; }
-    let a = z <= L5 || D5.has(`5/${x >> (z - L5)}/${y >> (z - L5)}`) ? await atlas(z, x, y, l.i) : null, sub = null;
-    if (z > L5 && !a) { const s = z - L5, x5 = x >> s, y5 = y >> s, n = 256 >> s; sub = [(x - (x5 << s)) * n, (y - (y5 << s)) * n, n]; a = await atlas(L5, x5, y5, l.i); }
-    if (!a) return null; g2.clearRect(0, 0, 256, 256); g2.imageSmoothingEnabled = true;
-    if (sub) g2.drawImage(a.im, a.sx + sub[0], a.sy + sub[1], sub[2], sub[2], 0, 0, 256, 256); else {
+    // draws from the sheets named, once they are all open, and reads the 256 x 256 dots; null if the main one is missing
+    const read = async (main, more, draw) => { const got = await atlases.take([main, ...more]);
+      try { const im = got.get(main); if (!im) return null; g2.clearRect(0, 0, 256, 256); g2.imageSmoothingEnabled = true; draw(im, got); return g2.getImageData(0, 0, 256, 256).data; } finally { got.done(); } };
+    const some = d => { if (d) for (let k = 3; k < d.length; k += 4) if (d[k]) return d; return null; };
+    if (z < 3 && !sheetOf(z, 0, 0, l.i)) { const n = 256 << (3 - z), far = sheetOf(3, 0, 0, l.i); // far views: read from the level-3 sheet
+      return far && read(far, [], im => g2.drawImage(im, x * n, y * n, n, n, 0, 0, 256, 256)); }
+    const own = z <= L5 || D5.has(`5/${x >> (z - L5)}/${y >> (z - L5)}`) ? sheetOf(z, x, y, l.i) : null;
+    if (own) {
       // the tiles around it, so the edges meet: from the same sheet, and at the closest level from the next sheet too
-      const n = N(z), id = (i, j) => `${Math.floor(i / n)}_${Math.floor(j / n)}`, me = id(x, y), near = new Map(), over = z < 8 ? [] : [-1, 0, 1].flatMap(dy => [-1, 0, 1].map(dx => [x + dx, y + dy])).filter(([i, j]) => id(i, j) !== me);
-      await Promise.all(over.map(async ([i, j]) => { const k = id(i, j); if (near.has(k)) return; near.set(k, null); near.set(k, await atlas(z, i, j, l.i)); }));
-      if (over.length && !(a = await atlas(z, x, y, l.i))) return null; // asked for again: it may have been let go while the others loaded
-      near.set(me, a); g2.clearRect(0, 0, 256, 256); g2.drawImage(a.im, a.sx, a.sy, 256, 256, 0, 0, 256, 256);
-      if (z >= L5) meldEdges(g2, 256, (dx, dy) => { const i = x + dx, j = y + dy, t = i < 0 || j < 0 || i >= 2 ** z || j >= 2 ** z ? null : near.get(id(i, j)); return t ? { im: t.im, sx: (i % n) * 256, sy: (j % n) * 256 } : null; }); }
-    const d = g2.getImageData(0, 0, 256, 256).data; for (let k = 3; k < d.length; k += 4) if (d[k]) return d;
-    // a fine tile this layer leaves empty in an atlas other layers fill: its level-5 tile, enlarged (else the ground showed through)
-    if (z > L5 && !sub) { const s = z - L5, x5 = x >> s, y5 = y >> s, n = 256 >> s, b5 = await atlas(L5, x5, y5, l.i); if (b5) { g2.clearRect(0, 0, 256, 256);
-      g2.drawImage(b5.im, b5.sx + (x - (x5 << s)) * n, b5.sy + (y - (y5 << s)) * n, n, n, 0, 0, 256, 256); const e = g2.getImageData(0, 0, 256, 256).data; for (let k = 3; k < e.length; k += 4) if (e[k]) return e; } }
-    return null; };
-  // lines and areas painted into the ground picture itself, so they lie on the terrain like ink on the map
+      const next = z < 8 ? [] : [-1, 0, 1].flatMap(dy => [-1, 0, 1].map(dx => x + dx < 0 || y + dy < 0 ? null : sheetOf(z, x + dx, y + dy, l.i))).filter(id => id && id !== own);
+      const d = some(await read(own, next, (im, got) => { g2.drawImage(im, ...spot(z, x, y), 256, 256, 0, 0, 256, 256);
+        if (z >= L5) meldEdges(g2, 256, (dx, dy) => { const i = x + dx, j = y + dy; if (i < 0 || j < 0 || i >= 2 ** z || j >= 2 ** z) return null;
+          const t = got.get(sheetOf(z, i, j, l.i)); if (!t) return null; const [sx, sy] = spot(z, i, j); return { im: t, sx, sy }; }); }));
+      if (d || z <= L5) return d; }
+    // past level 5, a tile this layer has no picture for (or leaves empty in a sheet other layers fill): its level-5 tile, enlarged
+    if (z <= L5) return null; const s = z - L5, x5 = x >> s, y5 = y >> s, n = 256 >> s, up = sheetOf(L5, x5, y5, l.i); if (!up) return null;
+    const [sx, sy] = spot(L5, x5, y5); return some(await read(up, [], im => g2.drawImage(im, sx + (x - (x5 << s)) * n, sy + (y - (y5 << s)) * n, n, n, 0, 0, 256, 256))); };
+  // lines and areas in a picture of their own that lies over the ground (tiles.js ink), so the ground picture keeps its colors
   const mc = document.createElement('canvas'); mc.width = mc.height = 256; const mg = mc.getContext('2d', { willReadFrequently: true });
   const frame = (z, x, y) => { const S = S0 / 2 ** z; return { e0: X0 + x * S - meta.x0 - W / 2, n0: meta.y1 - (Y1 - y * S) - H / 2, S, k: 256 / S }; }; // tile corner in scene x/z
   const near = (pts, f, pad) => { let a = 1e9, b = -1e9, c = 1e9, d = -1e9; for (const [p, q] of pts) { if (p < a) a = p; if (p > b) b = p; if (q < c) c = q; if (q > d) d = q; }
@@ -89,6 +85,17 @@ async function build() {
       // color washed in from the border and fading out inside, as the 1894 county map colors its ranchos
       mg.clip('evenodd'); mg.globalAlpha = .1; mg.fill('evenodd'); mg.globalAlpha = .13; for (let w = 1; w <= 9; w++) { mg.lineWidth = 2 * WASH * w / 9 * f.k; mg.stroke(); } mg.restore(); }
     return any ? mg.getImageData(0, 0, 256, 256).data : null; };
+  // the tribe borders or the rancho colors over one tile, or null where there are none. Colors are multiplied by their alpha (in
+  // linear light, as the shader mixes them). The soft rancho color needs half the dots, which keeps its memory small
+  const LIN = Float32Array.from({ length: 256 }, (_, i) => { const v = i / 255; return v <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4; });
+  const srgb = v => Math.round(255 * (v <= .0031308 ? v * 12.92 : 1.055 * v ** (1 / 2.4) - .055));
+  const inkOf = (z, x, y, y0) => { const lines = tribeMask(z, x, y, y0), wash = lines || eraAt(y0) ? null : ranchoTint(z, x, y, y0), d = lines || wash; if (!d) return null;
+    const n = lines ? 256 : 128, s = 256 / n, out = new Uint8Array(n * n * 4); let any = false;
+    for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) { const q = ((n - 1 - r) * n + c) * 4; let R = 0, G = 0, B = 0, A = 0;
+      for (let j = 0; j < s; j++) for (let i = 0; i < s; i++) { const k = ((r * s + j) * 256 + c * s + i) * 4; if (!d[k + 3]) continue;
+        const a = d[k + 3] / 255 * (lines ? .9 : .62) / (s * s); A += a; R += a * LIN[lines ? 245 : d[k]]; G += a * LIN[lines ? 236 : d[k + 1]]; B += a * LIN[lines ? 214 : d[k + 2]]; }
+      if (A) { any = true; out[q] = srgb(R); out[q + 1] = srgb(G); out[q + 2] = srgb(B); out[q + 3] = Math.round(A * 255); } }
+    return any ? tex0(out) : null; };
   const eraAt = y0 => { let e = null; for (const l of BASE) if (l.y <= y0) e = l; return e; };
   // painted tiles are kept per era (computers: up to ~150 MB), so moving the dial back to an era already drawn only re-sends the
   // picture; the loading screen draws every era for the opening view this way
@@ -97,19 +104,19 @@ async function build() {
   // over again"): drawing every era for the opening view took ~12 s of the intro on each visit, most of it reading the era
   // atlases and mixing their layers pixel by pixel. A tile is stored compressed in Cache Storage under a fingerprint of
   // everything its picture comes from (the catalog, height and 1900-sheet data, the code of this file and its
-  // helper, and the tribe and rancho lines when they are drawn), so any change to those paints afresh and old copies go.
+  // helper), so any change to those paints afresh and old copies go.
   const fnv = (h, a) => { for (let i = 0; i < a.length; i++) { h ^= a[i]; h = Math.imul(h, 16777619); } return h >>> 0; };
   const fnvS = (h, t) => { for (let i = 0; i < t.length; i++) { h ^= t.charCodeAt(i); h = Math.imul(h, 16777619); } return h >>> 0; };
   const PSV = (async () => { let h = 2166136261; h = fnvS(h, JSON.stringify(cat)); h = fnv(h, DZ); h = fnv(h, CD);
-    for (const f of ['./hist_ground.js', './hist_franks.js', './seams.js']) h = fnvS(h, await fetch(new URL(f, import.meta.url)).then(r => r.text()));
+    for (const f of ['./hist_ground.js', './hist_franks.js', './seams.js', './sheets.js']) h = fnvS(h, await fetch(new URL(f, import.meta.url)).then(r => r.text()));
     return h.toString(36); })().catch(() => null);
-  const hashed = new WeakMap(), hashOf = o => { if (!o) return 0; let h = hashed.get(o); if (h === undefined) { h = fnvS(2166136261, JSON.stringify(o)).toString(36); hashed.set(o, h); } return h; };
   const PCAP = phone ? 400 : 2000, PBYTES = 256 * 256 * 4;
   let pstore = null; const popen = () => pstore || (pstore = (async () => { const v = await PSV; if (!v || !window.caches) return null;
     const c = await caches.open('cc-histpaint-v1'), ks = await c.keys(); let n = 0; for (const k of ks) { if (k.url.includes('/__histpaint/' + v + '/')) n++; else c.delete(k); } // copies from older data or code are let go
     return { c, v, n }; })().catch(() => null));
   const purl = (ps, k) => new URL('__histpaint/' + ps.v + '/' + encodeURIComponent(k), location.href).href;
-  const Z = typeof CompressionStream === 'function'; let pq = Promise.resolve(), fails = 0;
+  const Z = typeof CompressionStream === 'function'; let pq = Promise.resolve(), saving = 0, fails = 0;
+  const SAVEQ = phone ? 6 : 24; // tiles waiting to be stored, each holding 280 KB: when the map moves faster than they can be stored, the rest are not kept (before, thousands waited, over 1 GB)
   const pget = async k => { const ps = await popen(); if (!ps) return null; const r = await ps.c.match(purl(ps, k)); if (!r) return null;
     const buf = await (r.headers.get('x-z') ? new Response(r.body.pipeThrough(new DecompressionStream('deflate-raw'))) : r).arrayBuffer();
     return buf.byteLength === PBYTES + NV * NV * 4 ? { out: new Uint8Array(buf, 0, PBYTES), dz: new Float32Array(buf, PBYTES, NV * NV) } : null; };
@@ -178,11 +185,19 @@ async function build() {
     return { height: h, normal };
   }
 
+  // meters the ground stood higher in this year than today at point (i, j) of a tile's heights; also just past its edges (-1, NV)
+  const oldGround = (z, x, y, y0) => { if (y0 >= 1940) return null; const S = S0 / 2 ** z;
+    return (i, j) => {
+      const e = X0 + x * S + i * S / (NV - 1) - meta.x0, n = meta.y1 - (Y1 - y * S - j * S / (NV - 1));
+      if (y0 >= FIRSTMAP) { const cc2 = Math.min(cdW - 1, Math.max(0, Math.floor(e / W * cdW))), rr = Math.min(cdH - 1, Math.max(0, Math.floor(n / H * cdH))); if (CD[rr * cdW + cc2]) return 0; }
+      const c = Math.min(dzW - 1, Math.max(0, Math.round(e / meta.grid))), r = Math.min(dzH - 1, Math.max(0, Math.round(n / meta.grid))); return DZ[r * dzW + c]; }; };
+  // the same for the neighbours' first points past the left, right, top and bottom edge (tiles.js lights both sides of an edge alike)
+  const oldPast = (z, x, y, y0) => { const at = oldGround(z, x, y, y0); return at && [k => at(-1, k), k => at(NV, k), k => at(k, -1), k => at(k, NV)].map(f => Float32Array.from({ length: NV }, (_, k) => f(k))); };
   const paint = async (key, z, x, y) => {
     const y0 = paintYear; if (y0 >= 2024) return null; // NAIP 2024: today's tile as it is
     // Only the affected tiles need separate copies for the levee changes.
     const stage = franksStage(y0);
-    const mk = key + '|' + state(y0, stage && intersectsFranks(frame(z, x, y)) ? stage : null);
+    const mk = key + '|' + groundState(y0, stage && intersectsFranks(frame(z, x, y)) ? stage : null);
     const hit = memo.get(mk);
     const terrain = y0 < FIRSTMAP && cat.relief ? earlyRelief(z, x, y) : null;
     // Keep the large relief arrays out of the era cache. A cached colour tile
@@ -192,17 +207,16 @@ async function build() {
       memo.delete(mk);
       memo.set(mk, hit);
     } else {
-      const pk = mk + '|' + (tribesOn(y0) ? hashOf(window.ccTribeLines) : 0) + '|' + (ranchosAt(y0).length ? hashOf(window.ccRanchoAreas) : 0);
-      r = await pget(pk).catch(() => null);
+      r = await pget(mk).catch(() => null);
       if (!r) { const f0 = fails; r = await paint1(key, z, x, y, y0);
-        if (r && r.dz && r.out.length === PBYTES && fails === f0) { const keep = { out: r.out.slice(), dz: r.dz.slice() }; pq = pq.then(() => pput(pk, keep)).catch(() => { }); } } // stored for the next visit, one at a time, while this one goes on
+        if (r && r.dz && r.out.length === PBYTES && fails === f0 && saving < SAVEQ) { const keep = { out: r.out, dz: r.dz }; /* nothing changes these afterwards, so no copies */ saving++; pq = pq.then(() => pput(mk, keep)).catch(() => { }).then(() => { saving--; }); } } // stored for the next visit, one at a time, while this one goes on
       if (r && MEMO && r.out.length === 256 * 256 * 4) {
         memo.set(mk, { out: r.out.slice(), dz: r.dz });
         while (memo.size > MEMO) memo.delete(memo.keys().next().value);
       }
     }
     const surface = await terrain;
-    return r && { tex: tex0(hit ? r.out.slice() : r.out), dz: r.dz, look: y0 < FIRSTMAP, ...surface };
+    return r && { tex: tex0(hit ? r.out.slice() : r.out), dz: r.dz, dzPast: surface ? null : oldPast(z, x, y, y0), look: y0 < FIRSTMAP, ownShade: y0 < FIRSTMAP && !!PRE.ownShade, paper: eraAt(y0)?.kind === 'era', ink: inkOf(z, x, y, y0), ...surface };
   };
   const paint1 = async (key, z, x, y, y0) => {
     const era = eraAt(y0), E = await tile(era, z, x, y), P = await tile(PRE, z, x, y);
@@ -211,8 +225,10 @@ async function build() {
     // the era map over the pre-colonial ground (its alpha = water code); the old printed sheets leave the bay as blank paper:
     // there the pre-colonial bay water shows
     const side = 256;
-    const out = new Uint8Array(side * side * 4), lm = tribeMask(z, x, y, y0), rt = E ? null : ranchoTint(z, x, y, y0), sheet = era && era.kind === 'era' && era.y < 1950;
-    for (let r=0; r<side; r++) {
+    // before the first map there is nothing to mix: the picture just read is turned over where it lies, with no second 256 KB beside it
+    const plain = P && !E && !U, out = plain ? new Uint8Array(P.buffer) : new Uint8Array(side * side * 4), sheet = era && era.kind === 'era' && era.y < 1950;
+    if (plain) for (let r = 0, n = side * 4, row = new Uint8Array(n); r < side / 2; r++) { const a = r * n, b = (side - 1 - r) * n; row.set(out.subarray(a, a + n)); out.copyWithin(a, b, b + n); out.set(row, b); }
+    else for (let r=0; r<side; r++) {
       const o=(side-1-r)*side;
       for (let c=0; c<side; c++) {
         const k=(r*side+c)*4, q=(o+c)*4;
@@ -221,8 +237,6 @@ async function build() {
         if (U) { const a = U[k + 3] / 255; R = R * (1 - a) + U[k] * a; G = G * (1 - a) + U[k + 1] * a; B = B * (1 - a) + U[k + 2] * a; A = A * (1 - a) + 255 * a; }
         if (E) { let a = E[k + 3] / 255; if (sheet && P) a *= Math.min(1, Math.max(0, (P[k + 3] - 150) / 41));
           R = R * (1 - a) + E[k] * a; G = G * (1 - a) + E[k + 1] * a; B = B * (1 - a) + E[k + 2] * a; A = A * (1 - a) + 255 * a; }
-        if (rt && rt[k + 3]) { const t = rt[k + 3] / 255 * .62; R = R * (1 - t) + rt[k] * t; G = G * (1 - t) + rt[k + 1] * t; B = B * (1 - t) + rt[k + 2] * t; }
-        if (lm) { const m = lm[k + 3] / 255 * .9; R = R * (1 - m) + 245 * m; G = G * (1 - m) + 236 * m; B = B * (1 - m) + 214 * m; }
         out[q] = R; out[q + 1] = G; out[q + 2] = B; out[q + 3] = A; } }
     // Only the Franks Tract levees change between the period surveys.
     const stage = franksStage(y0);
@@ -234,11 +248,8 @@ async function build() {
       last = -1; for (let i = n - 1; i >= 0; i--) { const q = (i0 + i * st) * 4; if (out[q + 3] > 100) last = q; else if (last >= 0) { out[q] = out[last]; out[q + 1] = out[last + 1]; out[q + 2] = out[last + 2]; out[q + 3] = out[last + 3]; } } };
     for (let r = 0; r < side; r++) fill(r * side, 1, side); for (let c = 0; c < side; c++) fill(c, side, side);
     // pre-colonial heights where the ground is pre-colonial at this year
-    const S = S0 / 2 ** z, dz = new Float32Array(NV * NV);
-    if (y0 < 1940) for (let j = 0; j < NV; j++) for (let i = 0; i < NV; i++) {
-      const e = X0 + x * S + i * S / (NV - 1) - meta.x0, n = meta.y1 - (Y1 - y * S - j * S / (NV - 1));
-      if (y0 >= FIRSTMAP) { const cc2 = Math.min(cdW - 1, Math.max(0, Math.floor(e / W * cdW))), rr = Math.min(cdH - 1, Math.max(0, Math.floor(n / H * cdH))); if (CD[rr * cdW + cc2]) continue; }
-      const c = Math.min(dzW - 1, Math.max(0, Math.round(e / meta.grid))), r = Math.min(dzH - 1, Math.max(0, Math.round(n / meta.grid))); dz[j * NV + i] = DZ[r * dzW + c]; }
+    const dz = new Float32Array(NV * NV), at = oldGround(z, x, y, y0);
+    if (at) for (let j = 0; j < NV; j++) for (let i = 0; i < NV; i++) dz[j * NV + i] = at(i, j);
     return { out, dz };
   };
   // the files a tile of the year on the dial is drawn from (stream.js fetches them ahead of the view)
@@ -247,12 +258,17 @@ async function build() {
     if (Y >= 2024) return out; for (const l of [eraAt(Y), PRE]) if (l) { if (z <= L5 || D5.has(`5/${x >> (z - L5)}/${y >> (z - L5)}`)) add(l, z, x, y); if (z > L5) add(l, L5, x >> (z - L5), y >> (z - L5)); }
     if (Y < FIRSTMAP && cat.relief && sideOf(z) < cat.relief.overviewStep * (NV - 1)) { const k = sideOf(z) / cat.relief.step / cat.relief.samples; out.push(historyURL(`hist/relief_${Math.floor(x * k)}_${Math.floor(y * k)}.webp`, cat)); }
     return out; };
-  const set = await cc.makeTiles({ filesOf, base: cc.topSet.base, manP: Promise.resolve(man.fine ? { ...man, fine: { ...man.fine, levels: Math.max(man.fine.levels, DEEP) } } : man), fine: true, maxLevel: DEEP, bounds: cat.relief?.bounds, allow, paint, water: true });
+  // the maps' light on 20 m ground (make_hist_light.py), for the far views; without it the coarse 3D ground alone is lit
+  const lightT = await fetch('hist_light.jpg').then(r => { if (!r.ok) throw Error('hist_light.jpg returned ' + r.status); return r.blob(); })
+    .then(b => createImageBitmap(b, { imageOrientation: 'flipY', colorSpaceConversion: 'none', ...(phone && { resizeWidth: 2000, resizeHeight: 1075, resizeQuality: 'high' }) }))
+    .then(im => { const t = new THREE.Texture(im); t.format = THREE.RedFormat; t.flipY = false; t.anisotropy = 4; t.onUpdate = () => { im.close(); t.onUpdate = null; }; t.needsUpdate = true; return t; }).catch(e => { console.warn(e); return null; });
+  const set = await cc.makeTiles({ lightT, filesOf, base: cc.topSet.base, manP: Promise.resolve(man.fine ? { ...man, fine: { ...man.fine, levels: Math.max(man.fine.levels, DEEP) } } : man), fine: true, maxLevel: DEEP, bounds: cat.relief?.bounds, allow, paint, water: true });
   if (!set) return null;
   set.closest = () => Y < FIRSTMAP ? 50 : 0; // meters: about as near as the photo map lets you go
   // Repaint when an era or a visible overlay changes.
   // At most one repaint round per 120 ms while the dial is dragged, and always one for where it stops
-  const state = (y0, stage = franksStage(y0)) => [y0 >= 2024 ? 'now' : (eraAt(y0) || {}).id, ranchosAt(y0).length, tribesOn(y0), y0 < 1940, stage].join('|');
+  const groundState = (y0, stage) => [(eraAt(y0) || {}).id, y0 < 1940, stage].join('|'); // the ground picture alone
+  const state = (y0, stage = franksStage(y0)) => [y0 >= 2024 ? 'now' : groundState(y0, stage), ranchosAt(y0).length, tribesOn(y0)].join('|');
   let rt = 0, rq = false, shown = null;
   const kick = ms => {
     rt = performance.now();
@@ -277,13 +293,18 @@ async function build() {
   // for the loading screen: one year at a time, at once (no dial throttle), and the years at which the ground changes
   set.yearNow = y => { Y = y; kick(); };
   set.stops = () => { const out = [], seen = new Set(); for (const y of [1700, grant0(), ...tractYears.map(t => t.y), ...BASE.map(l => l.y), 1940, ...BASE.map(l => Math.max(l.y, 1940))]) { const k = state(y); if (!seen.has(k)) { seen.add(k); out.push(y); } } return out; };
-  // today's bay water hidden for each History frame (the History pictures carry their own water), put back after
+  // today's see-through bay water: hidden for each History frame that draws an old map (those pictures carry their own water), kept
+  // over today's photo, as on every other tab, and faded with the ground between the two. Put back after the frame
   const today = o => o.isMesh && o.material && o.material.transparent && o.material.opacity < 0.5;
-  let hidden = [];
+  const photoShare = () => { // how much of the ground on screen is today's photo, 0 to 1 (painted years are DataTextures)
+    let under = 0, over = 0, gone = 0; // the fading tiles all share one opacity
+    for (const { visible, material: m } of set.group.children) { if (!visible || !m.map) continue; const photo = m.map.isDataTexture ? 0 : 1; if (m.transparent) { gone = m.opacity; over = photo; } else under = photo; }
+    return under * (1 - gone) + over * gone; };
+  let water = [];
   const b0 = scene.onBeforeRender, a0 = scene.onAfterRender;
   scene.onBeforeRender = function (...a) { if (b0) b0.apply(this, a);
-    if (live) { hidden = model.children.filter(o => today(o) && o.visible); for (const o of hidden) o.visible = false; } };
-  scene.onAfterRender = function (...a) { for (const o of hidden) o.visible = true; hidden = []; if (a0) a0.apply(this, a); };
+    if (live) { const k = photoShare(); water = model.children.filter(o => today(o) && o.visible).map(o => [o, o.material.opacity]); for (const [o, full] of water) { o.visible = k > 0; o.material.opacity = full * k; } } };
+  scene.onAfterRender = function (...a) { for (const [o, full] of water) { o.visible = true; o.material.opacity = full; } water = []; if (a0) a0.apply(this, a); };
   return set;
 }
 // no blank hole when History opens. Today's map stays on screen while the History tiles for this view are

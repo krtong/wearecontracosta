@@ -17,8 +17,7 @@ const ALL = data.items, HIST = ALL.filter(d => d.kind === 'history'), NOWALL = A
 let NOW = NOWALL, cat = ''; // interest category filter; categories.json
 const CATS = await window.cc.loadJSON('categories.json').catch(() => null);
 const catsOf = d => !CATS ? [] : CATS.tags[d.id] || d.cats || CATS.topics[d.topic] || [];
-const groupOf = c => (CATS && (CATS.pairs || []).find(p => p[0] === c) || [])[2] || [c]; // a pair shows two topics at once, each in its own colour
-const inCat = (d, c) => !c || groupOf(c).some(g => catsOf(d).includes(g));
+const inCat = (d, c) => !c || catsOf(d).includes(c);
 const CCOL = Object.fromEntries((CATS ? CATS.categories : []).map(c => [c[0], c[2]]));
 // History colours: events grouped by their dataset category
 const HGROUPS = [['native', 'Native peoples', '#e8a75a', ['indigenous']], ['colonial', 'Spanish and Mexican era', '#d0644a', ['mission', 'rancho', 'exploration']],
@@ -29,7 +28,7 @@ const HGROUPS = [['native', 'Native peoples', '#e8a75a', ['indigenous']], ['colo
 const HG_OF = Object.fromEntries(HGROUPS.flatMap(([g, , , cs]) => cs.map(c => [c, g]))), HG_COL = Object.fromEntries(HGROUPS.map(g => [g[0], g[2]]));
 const hgOf = d => HG_OF[d.cat] || 'towns';
 let hcat = '', HISTF = HIST;
-const colOf = d => { if (d.kind === 'history') return HG_COL[hgOf(d)] || ''; if (d.kind !== 'issue') return ''; const cs = catsOf(d); return CCOL[cat && groupOf(cat).find(c => cs.includes(c)) || cs[0]] || ''; }; // dot colour by topic
+const colOf = d => { if (d.kind === 'history') return HG_COL[hgOf(d)] || ''; if (d.kind !== 'issue') return ''; const cs = catsOf(d); return CCOL[cat && cs.includes(cat) ? cat : cs[0]] || ''; }; // dot colour by topic
 let mode = 'now', list = NOW, sel = null;
 
 // ---- time scales: News = months, History = piecewise so recent centuries get room
@@ -53,6 +52,8 @@ const yOfDate = t => { const y0 = new Date(t.getFullYear(), 0, 1); return t.getF
 let TNOW = yOfDate(new Date());
 // History: scrubbing moves the "|" freely, never snaps to an event; each event appears at its date and fades over 6% of the track
 const RANY = 1823, RANEND = 1899; // first grant, and the first map sheet that prints the ranchos itself
+// the History years in which each overlay is drawn; the Layers list shows a row only in those years
+const HAS = { tribes: Y => Y >= -5000 && Y <= 1811, towns: Y => Y >= window.ccTownsFrom, ranchos: Y => Y >= RANY && Y < 1947, sheets: Y => Y >= 1895 && Y < 1947, oldmaps: Y => Y >= 1868 && Y < 1947 }; // ccTownsFrom: bounds.js
 const hlife = d => { const H = window.ccHistYear; if (H == null || d.kind !== 'history') return 1; const p = pos(H), a = pos(d.y), b = pos(d.y2 && d.y2 > d.y ? d.y2 : d.y);
   if (H >= RANY && (d.y2 || d.y) < RANY) return 0; // the rancho years show their own events, not the missions' (tapping one of those would turn the ranchos off)
   return p < a - .001 ? 0 : p <= b ? 1 : Math.max(0, 1 - (p - b) / .06); };
@@ -131,7 +132,6 @@ let topicRows, setTopic; // the same list, for the drop-down under News
 // colour key: a Key button opens the list of topic colours; pick one to show only that topic, or All
 { const kb = $('#keyb'), km = $('#keym'), esc2 = t => String(t).replace(/[&<>"]/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[m]);
   const rowsNow = () => { const on = NOWALL.filter(d => life(d) > .02), n = c => on.filter(d => inCat(d, c)).length, R = (CATS ? CATS.categories : []).filter(([c]) => n(c)).map(([c, l, col]) => [c, l, col, n(c)]);
-    for (const [c, l, two] of CATS && CATS.pairs || []) { const i = R.findIndex(r => r[0] === two[1]), a = R.some(r => r[0] === two[0]); if (i >= 0 && a) R.splice(i + 1, 0, [c, l, `linear-gradient(90deg, ${CCOL[two[0]]} 50%, ${CCOL[two[1]]} 50%)`, n(c)]); }
     return [['', 'All topics', null, on.length], ...R]; };
   const rowsHist = () => { const n = g => HIST.filter(d => hgOf(d) === g).length; return [['', 'All history', null, HIST.length]].concat(HGROUPS.filter(([g]) => n(g)).map(([g, l, col]) => [g, l, col, n(g)])); };
   topicRows = rowsNow; const cur = () => mode === 'hist' ? hcat : cat;
@@ -147,15 +147,22 @@ let topicRows, setTopic; // the same list, for the drop-down under News
   addEventListener('pointerdown', e => { if (!e.target.closest('#cat')) shut(); }, true); addEventListener('keydown', e => { if (e.key === 'Escape') shut(); });
   window.ccKeyPaint = paint; paint(); }
 catVis();
-// Layers button beside Key: turn labels, town boundaries and the rail / creek / freeway lines that stories add on and off
+// Layers button beside Key: turns dots and overlays on and off. News and History each have their own list, and History lists only what the dial's year can show
 {
 
-  const lb = $('#layb'), lm = $('#laym'), ROWS = [['dots', 'Story and event dots'], ['areas', 'Story outlines'], ['towns', 'Town and tribe names and boundaries'], ['rail', 'BART, train and bus lines'], ['creeks', 'Creeks and shoreline'], ['freeways', 'Freeways'], ['sites', 'Historic sites (History)'], ['ranchos', 'Ranchos (History)'], ['oldmaps', 'Old map lines (History)']]; // dots and every overlay can be turned off
-  const paint = () => { lm.innerHTML = ROWS.map(([k, l]) => `<button role="menuitemcheckbox" aria-checked="${window.ccLayers[k]}" data-k="${k}" class="${window.ccLayers[k] ? 'on' : ''}">${l}<em>${window.ccLayers[k] ? 'on' : 'off'}</em></button>`).join(''); };
-  lb.onclick = e => { e.stopPropagation(); catSel.classList.remove('open'); const o = catSel.classList.toggle('lopen'); lb.setAttribute('aria-expanded', o); };
+  const lb = $('#layb'), lm = $('#laym');
+  const NEWS_ROWS = [['dots', 'Story dots'], ['areas', 'Story outlines'], ['towns', 'Town names and boundaries'], ['rail', 'BART, train and bus lines'], ['creeks', 'Creeks and shoreline'], ['freeways', 'Freeways']];
+  const histRows = Y => [HIST.some(d => d.xz && hlife(d) > .02) && ['dots', 'Event dots'], HAS.tribes(Y) && ['towns', 'Tribe names and boundaries'], HAS.towns(Y) && ['towns', 'Town names and boundaries'],
+    ['sites', 'Historic sites'], HAS.ranchos(Y) && ['ranchos', 'Ranchos'], HAS.oldmaps(Y) && ['oldmaps', 'Old map lines']].filter(Boolean);
+  let shown = '';
+  const paint = () => { const rows = mode === 'hist' ? histRows(window.ccHistYear ?? 1700) : NEWS_ROWS;
+    const html = rows.map(([k, l]) => `<button role="menuitemcheckbox" aria-checked="${window.ccLayers[k]}" data-k="${k}" class="${window.ccLayers[k] ? 'on' : ''}">${l}<em>${window.ccLayers[k] ? 'on' : 'off'}</em></button>`).join('');
+    if (html !== shown) lm.innerHTML = shown = html; };
+  lb.onclick = e => { e.stopPropagation(); paint(); catSel.classList.remove('open'); const o = catSel.classList.toggle('lopen'); lb.setAttribute('aria-expanded', o); };
   lm.onclick = e => { const b = e.target.closest('button'); if (!b) return; e.stopPropagation(); const k = b.dataset.k; window.ccLayers[k] = !window.ccLayers[k]; window.ccLabels = window.ccLayers.towns; dispatchEvent(new Event('cclayers'));
     try { localStorage.setItem('cc-layers2', JSON.stringify(window.ccLayers)); } catch (e) { } paint(); lastKey = ''; try { updatePins(true); } catch (e) { } if (cc) cc.controls.dispatchEvent({ type: 'change' }); };
   addEventListener('pointerdown', e => { if (!e.target.closest('#cat')) { catSel.classList.remove('lopen'); lb.setAttribute('aria-expanded', 'false'); } }, true);
+  addEventListener('histyear', () => { if (catSel.classList.contains('lopen')) paint(); }); // the dial moved, or the tab changed, with the list open
   $('#keyb').addEventListener('click', () => catSel.classList.remove('lopen')); paint(); }
 {
   const md = $('#mode'); if (md) document.body.append(md);
@@ -539,8 +546,8 @@ function drawTowns(cam, v, w, h, Y) {
 }
 function drawRegions(cam, v, w, h) {
   const Y = window.ccHistYear, F = 'system-ui, -apple-system, Segoe UI, sans-serif';
-  if (Y >= 1895 && Y < 1947 && window.ccLayers.oldmaps) drawSheets(cam, v, w, h, Y); // from 1947 the dated city limits (bounds.js) take over
-  if (Y >= 1868 && Y < 1947 && window.ccLayers.oldmaps) drawTowns(cam, v, w, h, Y); // old map lines stop when the aerial photos and dated city limits take over
+  if (HAS.sheets(Y) && window.ccLayers.oldmaps) drawSheets(cam, v, w, h, Y); // from 1947 the dated city limits (bounds.js) take over
+  if (HAS.oldmaps(Y) && window.ccLayers.oldmaps) drawTowns(cam, v, w, h, Y); // old map lines stop when the aerial photos and dated city limits take over
   const labs = [];
   for (const r of RAN) { if (!window.ccLayers.ranchos) continue;
     if (Y < r.granted) { if (Y < RANY) continue; // not granted yet: a thin outline, so no rancho comes and goes while stepping through these years
@@ -583,7 +590,7 @@ function drawShapes() {
   pc = pc || camera.clone(); pc.copy(camera); pc.near = 1; pc.far = 1e7; pc.updateProjectionMatrix(); const cam = pc;
   if (below(camera)) return; // looking from under the block
   if (mode === 'hist' && LAY.regions && window.ccHistYear >= 1769) drawRegions(cam, v, w, h); // ranchos and period maps
-  if (mode === 'hist' && LAY.tribes && window.ccLayers.towns !== false && window.ccHistYear >= -5000 && window.ccHistYear <= 1811) drawTribes(cam, v, w, h); // local tribes at Spanish entry (Milliken et al. 2009, fig. 12): the top (and everything drawn on it) is hidden
+  if (mode === 'hist' && LAY.tribes && window.ccLayers.towns !== false && HAS.tribes(window.ccHistYear)) drawTribes(cam, v, w, h); // local tribes at Spanish entry (Milliken et al. 2009, fig. 12): the top (and everything drawn on it) is hidden
   const open = !!sel && $('#card').classList.contains('show');
   if (mode !== 'hist' && ((open && (sel.overlays || []).length) || window.ccLayers.rail || window.ccLayers.creeks || window.ccLayers.freeways)) drawTransit(cam, v, w, h); // today's train, bus, freeway and creek lines never lie over an old map
   // areas of interest stay on screen: every 2026 item's site/fire/road area, drawn dimmer when not selected
@@ -618,7 +625,7 @@ function drawShapes() {
       g2.fillStyle = sh.kind === 'city' ? '#fff' : st.s; lines.forEach((l, i) => { g2.strokeText(l, lx, ly + i * lh); g2.fillText(l, lx, ly + i * lh); }); });
   }
   if (open && sel.counts) drawCounts(sel.counts, cam, v, w, h, labels, placed);
-  else if (mode === 'now' && window.ccLayers.areas && !open && cat && groupOf(cat).includes('homeless')) for (const d of NOW) if (d.counts && life(d) > .02) drawCounts(d.counts, cam, v, w, h, null, placed, d); // the topic itself shows where people were counted; a tap opens the count
+  else if (mode === 'now' && window.ccLayers.areas && !open && cat === 'homeless') for (const d of NOW) if (d.counts && life(d) > .02) drawCounts(d.counts, cam, v, w, h, null, placed, d); // the topic itself shows where people were counted; a tap opens the count
   if (open && sel.alpr && LAY.alpr) drawAlpr(cam, v, w, h);
   g2.globalAlpha = 1; labels.forEach(f => f());
 }
@@ -667,10 +674,10 @@ function updatePins(rebuild) {
 drawTrack(); $('#head').style.display = 'none'; addEventListener('resize', drawTrack);
 // redraw the dots whenever the track's width changes (a tab button or the topic picker joining the bar), so none run off the bar
 { let tw0 = track.clientWidth; new ResizeObserver(() => { const tw = track.clientWidth; if (tw && tw !== tw0) { tw0 = tw; drawTrack(); if (sel && $('#head').style.display !== 'none') setHead(sel); } }).observe(track); }
-import('./hist_ground.js?v=10'); // History tab: historic creeks and marshes painted into the terrain, not an overlay
+import('./hist_ground.js?v=16'); // History tab: historic creeks and marshes painted into the terrain, not an overlay
 
 // The seal, top left: pointing at it slides the tabs out (end of this file); a click closes the card, eases the camera back to the overview and resumes the slow spin.
-// Quiet (75%) while the map turns on its own, brighter once the visitor has moved the map or opened a card.
+// Always solid. The class 'moved' says the visitor has moved the map or opened a card, so a tap flies back (see the menu below).
 (() => {
 
   const b = document.createElement('button'); b.id = 'seal'; b.setAttribute('aria-label', 'Menu, and back to the whole county'); document.body.append(b);
@@ -700,17 +707,18 @@ import('./hist_ground.js?v=10'); // History tab: historic creeks and marshes pai
     return { t, r: Math.max(c.controls.minDistance || 0, Math.min(c.controls.maxDistance || Infinity, d)), p: pol }; };
   b.onclick = e => { e.stopPropagation(); fly(true); };
   // turn: back to the landing direction and the slow spin. Without it (a tab was picked) the map only steps back when it was zoomed in, and never turns
-  window.ccWhole = () => fly(false);
+  window.ccWhole = () => fly(false); window.ccGoHome = () => fly(true);
   const fly = turn => {
     const x = document.getElementById('x'); const card = document.getElementById('card'); if (x && card && card.classList.contains('show')) x.click();
     const c = cc(); if (!c) return; const { camera: cam, controls: ct } = c;
     const t0 = ct.target.clone(), o0 = cam.position.clone().sub(t0), r0 = o0.length(), p0 = Math.acos(Math.max(-1, Math.min(1, o0.y / r0))), az = Math.atan2(o0.x, o0.z), s0 = performance.now(), D = 1600;
-    const H = window.ccHome, home = H ? { t: H.t.clone(), r: H.r, p: H.p, az: H.az } : fitView(c, az), da = !turn || home.az === undefined ? 0 : Math.atan2(Math.sin(home.az - az), Math.cos(home.az - az)); // turns back to the landing direction the short way round; the intro's landing view, fitted only if there is none
+    const H = window.ccHome, home = H ? { t: H.t.clone(), r: H.r, p: H.p, az: H.az, ...(!turn && H.at && H.at(az)) } // an upright screen (frame.js) seen from another side needs its own distance
+       : fitView(c, az), da = !turn || home.az === undefined ? 0 : Math.atan2(Math.sin(home.az - az), Math.cos(home.az - az)); // turns back to the landing direction the short way round; the intro's landing view, fitted only if there is none
     cancelAnimationFrame(anim); anim = 0; ct.autoRotate = false; if (!turn && r0 > home.r * .7) return;
     const step = () => { const k = Math.min(1, (performance.now() - s0) / D), q = k < .5 ? 2 * k * k : 1 - Math.pow(-2 * k + 2, 2) / 2;
       const r = r0 + (home.r - r0) * q, p = p0 + (home.p - p0) * q; ct.target.lerpVectors(t0, home.t, q);
       const a = az + da * q; cam.position.set(ct.target.x + r * Math.sin(p) * Math.sin(a), ct.target.y + r * Math.cos(p), ct.target.z + r * Math.sin(p) * Math.cos(a)); cam.lookAt(ct.target); ct.update();
-      if (k < 1) anim = requestAnimationFrame(step); else { anim = 0; if (turn && window.ccTier !== 'light') { ct.autoRotate = true; ct.autoRotateSpeed = .45; } b.classList.remove('moved'); } };
+      if (k < 1) anim = requestAnimationFrame(step); else { anim = 0; if (turn && window.ccTier !== 'light') { window.ccSpin(); } b.classList.remove('moved'); } };
     anim = requestAnimationFrame(step); };
 })();
 
@@ -730,17 +738,19 @@ import('./hist_ground.js?v=10'); // History tab: historic creeks and marshes pai
   open(); addEventListener('hashchange', open); })();
 // the menu: the tabs slide out of the seal, and most of them have a drop-down (News: topics, History: eras, the others: whatever their menu() lists).
 // With a mouse it opens on pointing and folds away again; on a touch screen a tap on the seal opens it and a tap on a tab opens its drop-down.
+// When the map first appears it is already open, for GREET ms, so visitors know it exists; using it in that time leaves it to them.
 (() => {
+  const GREET = 5000;
   const seal = $('#seal'), row = $('#mode'), drop = document.createElement('div'); drop.id = 'navm'; drop.setAttribute('role', 'menu'); document.body.append(drop);
   const esc = t => String(t).replace(/[&<>"]/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[m]);
   const keyOf = b => b.dataset.tab || b.dataset.m, btnOf = k => row.querySelector(`[data-tab="${k}"], [data-m="${k}"]`);
   const eraRows = () => ERAS.map(([e, y], i) => [String(i), e.split(/\s*[(:]\s*/)[0], null, y > 1700 ? Math.round(y) : '', mode === 'hist' && !extTab && ERAS.filter(q => q[1] <= (window.ccHistYear ?? 1700)).length - 1 === i]);
   const MENU = { now: () => topicRows().map(r => [...r, mode === 'now' && !extTab && r[0] === cat]), hist: eraRows }, rowsOf = k => MENU[k] || tabs.get(k)?.menu;
-  let at = null, timer = 0, touch = false; // at: the tab whose drop-down is open
+  let at = null, timer = 0, touch = false, greet = 0; // at: the tab whose drop-down is open; greet: when the opening showing ends
   const isOpen = () => document.body.classList.contains('ccnav');
   const mark = () => { for (const b of row.children) b.classList.toggle('at', keyOf(b) === at); }; // the tab whose drop-down hangs below it
   const shutDrop = () => { at = null; mark(); drop.classList.remove('open'); };
-  const shut = () => { clearTimeout(timer); shutDrop(); document.body.classList.remove('ccnav'); };
+  const shut = () => { clearTimeout(timer); greet = 0; shutDrop(); document.body.classList.remove('ccnav'); };
   const open = () => { clearTimeout(timer); document.body.classList.add('ccnav'); };
   const place = b => { const r = b.getBoundingClientRect(), R = row.getBoundingClientRect(); drop.style.minWidth = Math.round(r.width) + 'px'; drop.style.top = Math.round(R.bottom - 1) + 'px'; drop.style.left = Math.round(Math.max(6, Math.min(R.right - 17 - drop.offsetWidth, r.left))) + 'px'; };
   async function openDrop(k) {
@@ -757,9 +767,10 @@ import('./hist_ground.js?v=10'); // History tab: historic creeks and marshes pai
   addEventListener('click', e => { const b = e.isTrusted && e.target.closest?.('#mode button'); if (!b) return; const k = keyOf(b); e.stopImmediatePropagation();
     if (rowsOf(k) && (touch || tabs.get(k)?.needs)) { if (touch && at === k) shutDrop(); else openDrop(k); return; }
     if (touch) shut(); else shutDrop(); go(k, ''); }, true);
-  addEventListener('pointerdown', e => { touch = e.pointerType !== 'mouse'; if (isOpen() && !e.target.closest('#seal, #mode, #navm')) shut(); }, true);
+  addEventListener('pointerdown', e => { touch = e.pointerType !== 'mouse'; if (!isOpen()) return;
+    if (e.target.closest('#seal, #mode, #navm')) { clearTimeout(timer); greet = 0; } else if (performance.now() >= greet) shut(); else shutDrop(); }, true); // dragging the map right away does not cut the opening showing short
   seal.addEventListener('click', e => { if (!touch || !e.isTrusted) return; const was = isOpen(); was ? shut() : open(); if (!was || !seal.classList.contains('moved')) e.stopImmediatePropagation(); }, true);
-  const later = () => { clearTimeout(timer); timer = setTimeout(() => { if (!row.contains(document.activeElement) || !document.activeElement.matches(':focus-visible')) shut(); }, 450); };
+  const later = () => { clearTimeout(timer); timer = setTimeout(() => { if (!row.contains(document.activeElement) || !document.activeElement.matches(':focus-visible')) shut(); }, Math.max(450, greet - performance.now())); };
   for (const el of [seal, row, drop]) { el.addEventListener('pointerenter', e => { if (e.pointerType === 'mouse' && !e.buttons) open(); }); el.addEventListener('pointerleave', e => { if (e.pointerType === 'mouse') later(); }); }
   row.addEventListener('pointerover', e => { const b = e.pointerType === 'mouse' && e.target.closest('button'); if (b) openDrop(keyOf(b)); });
   // keyboard: the seal takes the focus and opens the row; down goes into the drop-down
@@ -767,5 +778,7 @@ import('./hist_ground.js?v=10'); // History tab: historic creeks and marshes pai
   addEventListener('keydown', e => { if (!isOpen()) return; const B = [...drop.children], i = B.indexOf(document.activeElement);
     if (e.key === 'Escape') { shut(); seal.focus(); } else if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && drop.classList.contains('open')) B[(i + (e.key === 'ArrowDown' ? 1 : i < 0 ? 0 : -1) + B.length) % B.length].focus(); else return;
     e.preventDefault(); e.stopPropagation(); }, true);
-  addEventListener('resize', shut);
+  addEventListener('resize', () => { if (performance.now() < greet) shutDrop(); else shut(); });
+  const hello = () => { if (document.body.classList.contains('intro')) return false; greet = performance.now() + GREET; open(); later(); return true; };
+  if (!hello()) { const w = new MutationObserver(() => { if (hello()) w.disconnect(); }); w.observe(document.body, { attributes: true, attributeFilter: ['class'] }); }
 })();

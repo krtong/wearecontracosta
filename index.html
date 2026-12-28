@@ -13,7 +13,7 @@
 <meta property="og:url" content="https://wearecontracosta.com/"><meta property="og:image" content="https://wearecontracosta.com/og.jpg">
 <meta property="og:image:width" content="1200"><meta property="og:image:height" content="630"><meta name="twitter:card" content="summary_large_image">
 <script type="application/ld+json">{"@context":"https://schema.org","@type":"WebSite","name":"We Are Contra Costa","url":"https://wearecontracosta.com/","description":"Contra Costa County, California history, culture and news on a 3D map.","about":{"@type":"AdministrativeArea","name":"Contra Costa County, California","containedInPlace":{"@type":"State","name":"California"}},"hasPart":[{"@type":"CollectionPage","name":"Contra Costa County history","url":"https://wearecontracosta.com/history/"},{"@type":"CollectionPage","name":"Contra Costa culture and heritage","url":"https://wearecontracosta.com/culture/"},{"@type":"CollectionPage","name":"Contra Costa County news","url":"https://wearecontracosta.com/news/"}]}</script>
-<link rel="modulepreload" href="coin/coin.js?v=19">
+<link rel="modulepreload" href="coin/coin.js?v=22">
 <style>
 html{background:#101418}
 html,body{margin:0;height:100%;height:100dvh;overflow:hidden}
@@ -21,30 +21,21 @@ body{background:radial-gradient(ellipse at 50% 35%,#3a4550 0%,#1b2127 60%,#10141
 canvas{display:block;width:100%;height:100%;touch-action:none}
 #load{position:fixed;inset:0;z-index:2147483000;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2vmin;pointer-events:none}
 #loadbg{position:fixed;inset:0;background:radial-gradient(ellipse at 50% 35%,#3a4550 0%,#1b2127 60%,#101418 100%)}
+#no3d{position:fixed;inset:0;z-index:2147483001;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;padding:24px;text-align:center;background:#101418;color:#e8edf2;font:16px/1.5 system-ui,sans-serif}#no3d h2,#no3d p{margin:0;max-width:34em}#no3d a{color:#8fd3f0}#no3d button{font:inherit;padding:10px 20px;border-radius:8px;border:1px solid #ffffff44;background:#26303a;color:inherit;cursor:pointer}
 #coinbox{position:relative;width:min(74vmin,860px);aspect-ratio:1}
+/* an upright phone: the seal takes nearly the whole width */
+@media (max-aspect-ratio:4/5){#coinbox{width:min(94vmin,860px)}}
 #coinbox>*{position:absolute;inset:0;width:100%;height:100%}
 #coinbox>#coin{position:fixed;inset:0;width:100vw;height:100vh;opacity:0;transition:opacity .35s}#coinbox>#coin.on{opacity:1}
 #loadbarcv{position:relative;z-index:1;width:160px;height:3px;display:block}
 #loadtrack{display:none;width:160px;height:3px;background:#ffffff22;border-radius:2px;overflow:hidden}#loadtrack.on{display:block}
-/* the map's buttons and panels stay hidden until the camera has flown through the coin, then fade in */
-body.intro>*:not(#load):not(#map){opacity:0!important;pointer-events:none!important}body.uiin>*:not(#load):not(#map){transition:opacity .7s}
+/* the map's buttons and panels stay hidden until the camera has flown through the coin, then fade in; the seal is never see-through, so it appears at once */
+body.intro>*:not(#load):not(#map):not(#no3d){opacity:0!important;pointer-events:none!important}body.uiin>*:not(#load):not(#map):not(#seal){transition:opacity .7s}
 #load i{display:block;height:100%;width:0;background:#cfd8df;transition:width .2s}
 #sitenav{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}#sitenav:focus-within{position:fixed;width:auto;height:auto;clip:auto;left:8px;top:8px;z-index:2147483001;background:#101418;padding:8px 12px;border-radius:8px}#sitenav a{color:#f2b65a;margin-right:12px;font:14px system-ui,sans-serif}
-/* phones: readable text and pins big enough to tap (the tab scripts' own phone sizes were 8.5-10 px); 'html body' outranks their later style blocks */
-@media (max-width: 700px) {
-html body #pins, html body #bar, html body #card { font-size: 12.5px }
-html body .pin { width: 12px; height: 12px; margin: -6px 0 0 -6px; border-width: 2px }
-html body .pin::after { content: ''; position: absolute; inset: -11px; border-radius: 50% }
-html body #keyb { font-size: 12.5px } html body #keym button { font-size: 13px; padding: 7px 8px } html body #keym em { font-size: 11.5px }
-html body .tick { font-size: 10.5px } html body #now b, html body #yr { font-size: 11px }
-html body #card .k, html body #card .gk, html body #calcard .k { font-size: 10.5px } html body #card h2 { font-size: 15px }
-html body #card .m, html body #calcard .m { font-size: 11.5px } html body #card p { font-size: 12.5px }
-html body #card a, html body #card .gp a, html body #card a.srcb, html body #calcard a, html body #calcard button { font-size: 12px }
-html body #card .nav button { font-size: 12px; padding: 3px 9px } html body #card .chip, html body #card .rk, html body #card .facts span { font-size: 11px }
-html body #era b { font-size: 10.5px } html body #era span { font-size: 11px } html body #caltrack, html body #calcard { font-size: 11px }
-}
 </style>
 <link rel="stylesheet" href="map.css">
+<link rel="stylesheet" href="phone.css" media="(max-width: 700px)">
 <script>
 // a file whose connection drops is asked for again (after .3, 1 and 3 s): one lost file used to leave the loading screen up for good
 { const get = window.fetch.bind(window), wait = [300, 1000, 3000];
@@ -57,13 +48,26 @@ html body #era b { font-size: 10.5px } html body #era span { font-size: 11px } h
 // 'full' = everything. Signals: phone-sized touch screen, memory and CPU cores the browser reports, the GPU's largest texture and
 // whether it is a software renderer, the visitor's data-saver / slow-connection setting, and how fast this device drew the map on
 // its last visits (cc-fms2, saved below). ?q=light|reduced|full overrides it for testing.
+// When the browser cannot draw in 3D the page says so instead of staying blank. Browsers refuse or take away 3D drawing when their graphics
+// process crashes or runs out of memory. A loss while the page is open (webglcontextlost, below) reloads it once at the 'reduced' level;
+// a second loss within two minutes, or no 3D at all, shows this message, so the page never reloads over and over.
+window.ccNo3D = () => { if (document.getElementById('no3d')) return; const show = () => { const l = document.getElementById('load'); if (l) l.style.display = 'none';
+  const d = document.createElement('div'); d.id = 'no3d'; d.setAttribute('role', 'alert');
+  d.innerHTML = '<h2>The 3D map can\u2019t be drawn right now</h2><p>Your browser has stopped 3D graphics, often because it ran out of graphics memory. Close other heavy tabs, quit the browser completely and open it again.</p><button type="button">Try again</button><p>You can still read the <a href="/news/">news</a>, <a href="/history/">history</a> and <a href="/culture/">culture</a> pages.</p>';
+  d.querySelector('button').addEventListener('click', () => { try { sessionStorage.removeItem('cc-lost'); } catch (e) { } location.reload(); }); document.body.append(d); };
+  document.body ? show() : addEventListener('DOMContentLoaded', show, { once: true }); };
+const ccLostAt = () => { try { const t = +sessionStorage.getItem('cc-lost'); return t > 0 ? Date.now() - t : Infinity; } catch (e) { return Infinity; } }; // ms since 3D drawing was last lost in this tab
+window.ccLost = () => { const again = ccLostAt() < 120000; let kept = false; try { sessionStorage.setItem('cc-lost', Date.now()); kept = true; } catch (e) { }
+  if (again || !kept) return window.ccNo3D();
+  const go = () => location.reload(); document.hidden ? document.addEventListener('visibilitychange', go, { once: true }) : setTimeout(go, 1000); };
 window.ccTier = (() => { const N = navigator, C = N.connection || {}, mem = N.deviceMemory || 0, cores = N.hardwareConcurrency || 0;
   const small = matchMedia('(pointer: coarse)').matches && Math.min(screen.width, screen.height) < 900;
   let gpu = '', maxt = 16384; try { const g = document.createElement('canvas').getContext('webgl2') || document.createElement('canvas').getContext('webgl');
-    if (!g) return 'light'; maxt = g.getParameter(g.MAX_TEXTURE_SIZE); const d = g.getExtension('WEBGL_debug_renderer_info'); gpu = String(g.getParameter(d ? d.UNMASKED_RENDERER_WEBGL : g.RENDERER) || '');
+    if (!g) { window.ccNo3D(); return 'light'; } maxt = g.getParameter(g.MAX_TEXTURE_SIZE); const d = g.getExtension('WEBGL_debug_renderer_info'); gpu = String(g.getParameter(d ? d.UNMASKED_RENDERER_WEBGL : g.RENDERER) || '');
     const l = g.getExtension('WEBGL_lose_context'); if (l) l.loseContext(); } catch (e) { }
   const soft = /swiftshader|llvmpipe|software|basic render/i.test(gpu), fms = (() => { try { const L = JSON.parse(localStorage.getItem('cc-fms2') || '[]').filter(x => x > 0); return L.length < 2 ? 0 : L.slice().sort((a, b) => a - b)[L.length >> 1]; } catch (e) { return 0; } })(), slowNet = C.saveData || /(^|-)2g|3g/.test(C.effectiveType || '');
   const forced = new URLSearchParams(location.search).get('q') || (location.hash.match(/[#&]q=(\w+)/) || [])[1]; if (/^(light|reduced|full)$/.test(forced || '')) return forced;
+  if (ccLostAt() < 1800000) return 'reduced'; // 3D drawing was lost in this tab in the last half hour: ask for less memory
   // frame time counts only once at least two visits measured it (median of the last three), and a capable computer
   // (8+ cores or 8+ GB, not a phone) is never put on the flat map by it: at most the reduced level
   const strong = !small && (cores >= 8 || mem >= 8);
@@ -76,13 +80,15 @@ document.documentElement.dataset.tier = window.ccTier;
 <body class="intro">
 <nav id="sitenav"><h1>We Are Contra Costa: history, culture and news of Contra Costa County on a 3D map</h1><a href="/history/">Contra Costa history</a><a href="/culture/">Culture and heritage</a><a href="/news/">Contra Costa news</a><a href="/about/">About</a></nav>
 <div id="load"><div id="loadbg"></div><div id="coinbox"><canvas id="coin" aria-hidden="true"></canvas></div><canvas id="loadbarcv" aria-hidden="true"></canvas><div id="loadtrack"><i id="loadbar"></i></div></div>
-<script type="module" src="coin/coin.js?v=19"></script>
+<script type="module" src="coin/coin.js?v=22"></script>
 <script type="module">
 import * as THREE from './three.module.js';
 import { OrbitControls } from './OrbitControls.js';
-import { makeWall } from './walls.js';
-import { setupTiles } from './tiles.js?v=9';
+import { makeWall } from './walls.js?v=2';
+import { createFrame, isTall } from './frame.js?v=1';
+import { setupTiles } from './tiles.js?v=15';
 import { createStream } from './stream.js';
+import { createNav } from './nav.js';
 import { historyURL } from './hist_water.js?v=3';
 {
 // Earth's curve, at true size like everything else: the ground falls away from the county's middle by
@@ -222,7 +228,7 @@ function loadJSON(path) {
   return sharedData.get(path);
 }
 const historyCatalog = () => loadJSON('hist/catalog.json');
-const NEWS_MODULE = 'news.js?v=14';
+const NEWS_MODULE = 'news.js?v=23';
 const WARM = ['news.json', 'categories.json', 'bridge3d.json', 'bridges3d.json', 'news.js', 'calendar.js', 'bounds.js', 'hist_ground.js', 'hist_water.js', 'hist_franks.js', 'seams.js', 'terrain.js', 'region_tin.json.gz', 'calendar.json', 'culture.json', 'culture.js', 'bounds/towns.json', 'bounds/places.json', 'weather.js', 'guestbook.js', 'systems.js', 'fb.js', 'gb_towns.json',
   ...Object.keys(SIZES).filter(k => /^hist\/a_[0-4]_\d+_\d+_0\.webp$/.test(k)), ...Object.keys(SIZES).filter(k => /^tpk_naip\/(h_3_\d+_\d+_[45]\.webp|f_[45]_\d+_\d+\.avif)$/.test(k))]; /* and today's photo map at the two next sharper levels and the opening History ground down to level 4 */ // History's map atlases for the opening view are fetched by hist_ground.js (ccHistReady) behind the coin
 // the plan: everything the loading screen fetches, listed at the start so the bar's total is known from the first byte
@@ -245,7 +251,7 @@ const warm = (async () => { await mapIn; const q = WARM.slice(); await Promise.a
       // Module preload and import share the browser's module map.
       const link = document.createElement('link');
       link.rel = 'modulepreload';
-      link.href = u === 'hist_ground.js' ? 'hist_ground.js?v=10' : u === 'hist_water.js' ? 'hist_water.js?v=3' : u === 'news.js' ? NEWS_MODULE : u === 'calendar.js' ? 'calendar.js?v=5' : u === 'bounds.js' ? 'bounds.js?v=4' : u === 'fb.js' ? 'fb.js?v=1' : u;
+      link.href = u === 'hist_ground.js' ? 'hist_ground.js?v=16' : u === 'hist_water.js' ? 'hist_water.js?v=3' : u === 'news.js' ? NEWS_MODULE : u === 'calendar.js' ? 'calendar.js?v=6' : u === 'bounds.js' ? 'bounds.js?v=5' : u === 'fb.js' ? 'fb.js?v=1' : u;
       link.onload = link.onerror = () => fin(want(u));
       document.head.append(link);
     } else if (u.endsWith('.json')) {
@@ -337,7 +343,8 @@ const baseG = new THREE.ShapeGeometry(shape); baseG.rotateX(-Math.PI / 2); baseG
 const baseM = new THREE.MeshLambertMaterial({ color: 0x2b2624, side: THREE.DoubleSide });
 
 // scene
-const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, logarithmicDepthBuffer: false });
+let renderer; try { renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, logarithmicDepthBuffer: false }); } catch (e) { window.ccNo3D(); throw e; }
+renderer.domElement.addEventListener('webglcontextlost', () => window.ccLost());
 renderer.setPixelRatio(Math.min(devicePixelRatio, 3));
 renderer.domElement.id = 'map'; document.body.appendChild(renderer.domElement);
 const scene = new THREE.Scene();
@@ -408,6 +415,11 @@ if (LIGHT) { model.traverse(o => { if (o.isMesh && (o === wallMesh || o.material
 // the site always opens on the centred county; the view is no longer remembered between visits
 try { localStorage.removeItem('cc-cutout-view'); } catch (e) { }
 { const asp = innerWidth / innerHeight; if (asp < 1.6 && !LIGHT) camera.position.sub(controls.target).multiplyScalar(Math.min(3, 1.6 / asp)).add(controls.target); } // narrow screens: step back so the whole county fits across
+// upright screens open on their own view (frame.js), with the county's long side running up the screen
+const homeView = (() => { let f; return () => { if (!f) { const p = wallG.attributes.position, pts = []; model.updateMatrixWorld(true); for (let i = 0; i < p.count; i += 3) pts.push(new THREE.Vector3().fromBufferAttribute(p, i).applyMatrix4(wallMesh.matrixWorld)); f = createFrame({ THREE, camera, pts, flat: LIGHT }); } return f(); }; })();
+const standAt = H => { controls.target.copy(H.t); camera.position.setFromSphericalCoords(H.r, H.p, H.az).add(H.t); camera.lookAt(H.t); };
+let tallHome = isTall() ? homeView() : null;
+if (tallHome && LIGHT) { standAt(tallHome); window.ccHome = tallHome; controls.maxDistance = Math.max(controls.maxDistance, tallHome.r * 1.5); }
 controls.update();
 
 const size = () => { const w = innerWidth, h = innerHeight; renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix(); };
@@ -439,7 +451,7 @@ let covered = !!document.getElementById('load'), lastCov = 0;
 let underWas = false; const underView = () => { const u = camera.position.y < 0; if (u !== underWas) { underWas = u; document.body.classList.toggle('under', u); } };
 camera.near = 100; camera.updateProjectionMatrix(); renderer.setAnimationLoop(t => { if (covered && t - lastCov < 1000) return; lastCov = t; controls.update(); if (zoom) zoom.update(); renderer.render(scene, camera); });
 // the News, History and Calendar tabs come right after the first frame, before the zoom photo sets are set up
-requestAnimationFrame(() => setTimeout(() => import('./' + NEWS_MODULE).then(() => import('./calendar.js?v=5')).then(() => import('./culture.js')).then(() => import('./weather.js')).then(() => import('./guestbook.js')).then(() => import('./systems.js')).catch(e => console.error(e)), 50));
+requestAnimationFrame(() => setTimeout(() => import('./' + NEWS_MODULE).then(() => import('./calendar.js?v=6')).then(() => import('./culture.js')).then(() => import('./weather.js')).then(() => import('./guestbook.js')).then(() => import('./systems.js')).catch(e => console.error(e)), 50));
 // after the model shows: the news and calendar tabs, then the full photo, terrain shading and relief pictures
 const freeIm = t => { t.onUpdate = () => { t.image && t.image.close && t.image.close(); }; return t; }; // once on the graphics chip the picture itself is let go
 const swapIm = (t, im) => { t.dispose(); t.image = im; freeIm(t); t.needsUpdate = true; dirty = Math.max(dirty, 3); };
@@ -480,47 +492,37 @@ const NEAREST = 50, closest = () => { if (aerMeta && aerMeta.fine) return NEARES
 const keepAbove = () => { const p = camera.position, g = ground(p.x, p.z), cl = closest(); controls.minDistance = cl; if (g !== null && p.y < g + cl && p.y > g - 10500) p.y = g + cl;
   // close in, the point the camera turns around and zooms toward sits on the ground, not inside the block under it
   const t = controls.target; if (p.distanceTo(t) < 3000) { const tg = ground(t.x, t.z); if (tg !== null && t.y < tg - 1) t.y = tg; } };
-// Every drag or zoom starts from the ground in the middle of the screen. Zooming at a spot off center used to leave the point the
-// camera turns around hanging in the air close in front of it; a drag is measured by that distance, so the map barely moved.
-const lookD = new THREE.Vector3(), lookF = new THREE.Vector3();
-const reach = (nx, ny) => { const p = camera.position; lookD.set(nx, ny, .5).unproject(camera).sub(p).normalize(); if (lookD.y > -.03) return 0;
-  for (let t = 0, i = 0; i < 400 && t < 3e5; i++) { const x = p.x + lookD.x * t, z = p.z + lookD.z * t, h = p.y + lookD.y * t - (ground(x, z) ?? -window.ccDrop(x, z)); if (h < .5) return i ? t : 0; t += Math.max(.5, h * .6); } return 0; };
-const aim = e => { if (e.target !== renderer.domElement || !controls.enabled || covered) return; camera.updateMatrixWorld(); const p = camera.position, h = p.y - (ground(p.x, p.z) ?? 0); let t = reach(0, 0); controls.panSpeed = 1; controls.flatPan = 0;
-  const c = reach(e.clientX / innerWidth * 2 - 1, 1 - e.clientY / innerHeight * 2), cd = c && c * lookD.dot(camera.getWorldDirection(lookF)); if (h < 0 || !t && !c) return; camera.getWorldDirection(lookF);
-  // looking far across the land, the turning point stays within a few heights of the camera, so a turn or a zoom never flings it away
-  t = Math.min(t || 1e9, Math.max(4 * h, 60)); if (e.type === 'wheel' && cd) t = Math.min(t, cd); t = Math.max(t, controls.minDistance);
-  // a tilt stops just above level, so the camera never swings down into the ground
-  if (controls.enableRotate) controls.maxPolarAngle = Math.max(1.5, Math.acos(Math.max(-1, Math.min(1, -lookF.y))));
-  controls.target.copy(p).addScaledVector(lookF, t); if (e.type === 'pointerdown') { controls.flatPan = -lookF.y > .25 ? -lookF.y : 0; if (cd) controls.panSpeed = Math.min(12, Math.max(.1, cd / t)); } };
-for (const ev of ['pointerdown', 'wheel']) addEventListener(ev, aim, { capture: true, passive: true });
-// up and down drags slide along the ground instead of lifting the camera
-{ const up = controls._panUp; controls._panUp = function (d, m) { const f = this.flatPan; if (!f) return up.call(this, d, m); this.screenSpacePanning = false; up.call(this, d / f, m); this.screenSpacePanning = true; }; }
+// limits that keep the view on the map and above the ground, whatever the visitor drags or zooms
+window.cc.nav = createNav({ THREE, camera, controls, ground, grid: () => gF, cx, cy, flat: LIGHT, ready: () => !covered });
 // draw only when something changed: the camera moved, tiles are loading or arrived, or the viewer touched the page;
 // otherwise a frame every half second. While moving, the drawing resolution follows the frame time (down to 1 pixel per
-// screen point when frames take over 25 ms, back up to the screen's own when under 14 ms).
-const PRMAX = Math.min(devicePixelRatio, 3), PRMIN = PHONE ? Math.min(PRMAX, 1.5) : 1, PRMOVE = PHONE ? Math.min(PRMAX, 1.5) : PRMAX; let lastIn = 0; let pr = PRMAX, dirty = 30, lastDraw = 0, lastT = 0, acc = 0, cnt = 0;
+// screen point when frames take over 25 ms, back up to the screen's own when under 14 ms). A phone has one step down, to 2,
+// used only while moving and only where it makes frames faster: in Low Power Mode Safari itself holds every page at 30 frames
+// a second, and a softer picture would gain nothing.
+const PRMAX = Math.min(devicePixelRatio, 3), PRMIN = PHONE ? Math.min(PRMAX, 2) : 1; let prMove = PRMAX, slowMs = 0, held = false, late = 0; let lastIn = 0; let pr = PRMAX, dirty = 30, lastDraw = 0, lastT = 0, acc = 0, cnt = 0;
 const lastCam = new THREE.Matrix4(); let lastMove = 0, wasMoving = false, hold = false; // hold: the intro's zoom draws the tiles it has, unchanged
-for (const ev of ['pointerdown', 'pointermove', 'wheel', 'keydown', 'click', 'resize', 'touchmove']) addEventListener(ev, () => { dirty = Math.max(dirty, 60); lastIn = performance.now(); if (pr > PRMOVE) { pr = PRMOVE; renderer.setPixelRatio(pr); size(); } }, { passive: true });
+for (const ev of ['pointerdown', 'pointermove', 'wheel', 'keydown', 'click', 'resize', 'touchmove']) addEventListener(ev, () => { dirty = Math.max(dirty, 60); lastIn = performance.now(); }, { passive: true });
 // under the coin the county is drawn only every 2.5 s (each draw shares the phone's GPU with the turning coin)
 // frame-time samples: this visit keeps up to 9, and its median is stored as one visit in cc-fms2 (the last 3 visits)
 let gapMax = 0; const fmsVisit = []; const fmsNote = ms => { fmsVisit.push(ms); if (fmsVisit.length > 9) fmsVisit.shift(); const m = fmsVisit.slice().sort((a, b) => a - b)[fmsVisit.length >> 1];
   try { const L = JSON.parse(localStorage.getItem('cc-fms2') || '[]'); if (fmsVisit.length === 1) L.push(m); else L[L.length - 1] = m; localStorage.setItem('cc-fms2', JSON.stringify(L.slice(-3).map(x => +(+x).toFixed(1)))); localStorage.removeItem('cc-fms'); } catch (e) { } };
+// a phone's sharpness while moving, from its frame time: down when slow twice in a row, back up for good if that made no difference
+const pace = ms => { if (prMove > PRMIN) { if (ms <= (held ? 45 : 25)) late = 0; else if (++late === 2) { slowMs = ms; prMove = PRMIN; } } else if (slowMs && !held) { if (ms > slowMs * .85) { held = true; prMove = PRMAX; } slowMs = 0; } };
 document.addEventListener('visibilitychange', () => { lastT = 0; acc = cnt = 0; gapMax = 0; });
 renderer.setAnimationLoop(t => { if (covered && t - lastDraw < 2500) { lastT = 0; return; } controls.update(); keepAbove();
   camera.updateMatrixWorld(); if (!lastCam.equals(camera.matrixWorld)) { lastCam.copy(camera.matrixWorld); dirty = Math.max(dirty, 30); lastMove = t; }
   const zb = !hold && zoom && zoom.busy && zoom.busy(); if (zKick) { zKick = false; dirty = Math.max(dirty, 3); }
-  // phones draw at 1.5x while anything moves (the intro's fly-through and slow turn included) and sharpen only once the view
-  // is still; before, the turning county was drawn at the full 3x and the frame-time step-down was undone the next frame,
-  // so the drawing buffer was rebuilt over and over (stutter)
-  const moving = covered || controls.autoRotate || t - lastMove < 400 || t - lastIn < 400, top = PHONE && moving ? PRMOVE : PRMAX;
+  // phones draw at the screen's own sharpness, moving or still, unless this one is too slow for it while moving (below). A tap
+  // alone changes nothing: each change makes the drawing buffers again
+  const moving = covered || controls.autoRotate || t - lastMove < (PHONE ? 600 : 400) || (!PHONE && t - lastIn < 400), top = PHONE && moving ? prMove : PRMAX;
   if (pr > top || (PHONE && wasMoving && !moving && pr < PRMAX)) { pr = top; renderer.setPixelRatio(pr); size(); dirty = Math.max(dirty, 2); } wasMoving = moving;
   if (!(dirty > 0 || zb || t - lastDraw > 500)) { lastT = 0; return; }
   // Continue draining the History tile queue at animation-frame speed.
   // A stationary view needs no extra draw just because a request is pending.
   const waitingOnly = !dirty && zb && zoom.localFloor && !moving && t - lastDraw < 500;
   if (dirty > 0) dirty--;
-  if (lastT) { const dt = t - lastT; acc += dt; gapMax = Math.max(gapMax, dt); if (++cnt === 20) { const ms = acc / cnt; acc = cnt = 0; if (!covered && moving && gapMax < 250 && document.visibilityState === 'visible') fmsNote(ms); gapMax = 0; /* this device's frame time while moving and on screen (no stall or hidden-tab gap in the sample), for later visits' quality level */
-    const np = ms > 25 ? Math.max(PRMIN, pr - 0.25) : ms < 14 ? Math.min(top, pr + 0.25) : pr; if (np !== pr) { pr = np; renderer.setPixelRatio(pr); size(); } } }
+  if (lastT) { const dt = t - lastT; acc += dt; gapMax = Math.max(gapMax, dt); if (++cnt === 20) { const ms = acc / cnt; acc = cnt = 0; const even = !covered && moving && gapMax < 250 && document.visibilityState === 'visible'; if (even) { fmsNote(ms); if (PHONE) pace(ms); } gapMax = 0; /* this device's frame time while moving and on screen (no stall or hidden-tab gap in the sample), for later visits' quality level */
+    const np = PHONE ? (moving ? prMove : pr) : ms > 25 ? Math.max(PRMIN, pr - 0.25) : ms < 14 ? Math.min(top, pr + 0.25) : pr; if (np !== pr) { pr = np; renderer.setPixelRatio(pr); size(); } } }
   fitDepth();
   if (zoom && !hold) { zoom.update(); if (!covered) ahead.idle(t); }
   if (waitingOnly && !zoom.changed()) { lastT = 0; return; }
@@ -529,7 +531,7 @@ renderer.setAnimationLoop(t => { if (covered && t - lastDraw < 2500) { lastT = 0
 // (if the coin's own files never arrived, it does not hold the page up). Then the coin's landscape fades, the camera flies
 // through the coin into the county, and the county turns slowly until the visitor touches it.
 // the bar appears with the coin (or after 2 s if the coin has not come), and fades out once loading is complete;
-// once everything is ready the coin swings its nearest face to the viewer, then hands off
+// once everything is ready the coin keeps turning at its own pace only until the next face comes round, then hands off
 const barTimer = setTimeout(() => { if (!window.coinReady) document.getElementById('loadtrack').classList.add('on'); }, LIGHT ? 0 : 2000); // light: no coin, the plain bar at once
 // Bound startup waits so an unavailable asset cannot block the map.
 // A step that fails is skipped: one missing file used to leave the loading screen up for good.
@@ -547,6 +549,11 @@ const keepFirst = async () => { if (!FIRSTV || !navigator.serviceWorker.controll
 const barDone = () => { setTimeout(keepFirst, 9000); clearTimeout(barTimer); saveSteps(); LD.on = false; window.ccLoading = false; document.getElementById('loadbar').style.width = '100%'; window.coinBar && window.coinBar(100, true);
   setTimeout(() => { const t = document.getElementById('loadtrack'); if (t) t.classList.remove('on'); }, 1400);
   setTimeout(() => { const c = document.getElementById('loadbarcv'); if (c) c.style.visibility = 'hidden'; }, 2300); };
+// the slow turn of the opening view. Left alone, the county slows to a stop after a minute: drawing it nonstop kept the processor and
+// graphics chip busy for as long as the page was open. An upright screen turns more slowly, so the county's long side stays upright
+let spinEnd = 0;
+const slow = () => { const v = controls.autoRotateSpeed, t0 = performance.now(), ease = () => { if (!controls.autoRotate) return; const k = (performance.now() - t0) / 4000; if (k >= 1) { controls.autoRotate = false; controls.autoRotateSpeed = v; return; } controls.autoRotateSpeed = v * (1 - k * k * (3 - 2 * k)); requestAnimationFrame(ease); }; ease(); };
+window.ccSpin = () => { const s = window.ccHome?.spin; controls.autoRotate = true; controls.autoRotateSpeed = s || .45; clearTimeout(spinEnd); if (s) spinEnd = setTimeout(slow, 60000); };
 { const L = document.getElementById('load'), MS = 3400, end = camera.position.clone(), dir = end.clone().sub(controls.target), dEnd = dir.length(); dir.normalize();
   const sm = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); }, bg = document.getElementById('loadbg');
   // the coin is told to fly only once everything below is prepared: it flies at its next face-on after being told, so telling it
@@ -559,9 +566,10 @@ const barDone = () => { setTimeout(keepFirst, 9000); clearTimeout(barTimer); sav
     model.traverse(o => { if (!o.isMesh || !o.visible || !o.geometry.attributes.position) return; const p = o.geometry.attributes.position, st = Math.max(1, Math.floor(p.count / 4000));
       for (let i = 0; i < p.count; i += st) { v.fromBufferAttribute(p, i).applyMatrix4(o.matrixWorld).project(camera); if (v.z < 1) { X = Math.max(X, Math.abs(v.x) * innerWidth / 2); Y = Math.max(Y, Math.abs(v.y) * innerHeight / 2); } } });
     // where the fly-through ends: the county filling the screen (about 92% of its width, 80% of its height, clear of the bars)
-    const dFill = Math.max(controls.minDistance, dEnd * Math.max(X / (.46 * innerWidth), Y / (.40 * innerHeight)));
-    const Pf = Math.hypot(X, Y) * dEnd / dFill;   // its farthest point from the centre once there
-    { const o = camera.position.clone().sub(controls.target).normalize(); window.ccHome = { t: controls.target.clone(), r: dFill, p: Math.acos(Math.max(-1, Math.min(1, o.y))), az: Math.atan2(o.x, o.z) }; } // the seal button's view
+    let dFill = Math.max(controls.minDistance, dEnd * Math.max(X / (.46 * innerWidth), Y / (.40 * innerHeight)));
+    let Pf = Math.hypot(X, Y) * dEnd / dFill;   // its farthest point from the centre once there
+    if (tallHome) { tallHome.wide = dFill; dFill = tallHome.r; Pf = tallHome.far; standAt(tallHome); window.ccHome = tallHome; } // an upright screen's own view; nav.js keeps its limits at the distance above
+    else { const o = camera.position.clone().sub(controls.target).normalize(); window.ccHome = { t: controls.target.clone(), r: dFill, p: Math.acos(Math.max(-1, Math.min(1, o.y))), az: Math.atan2(o.x, o.z) }; } // the seal button's view
     // the county grows with the ring as the camera flies through it: kept inside the coin's outer edge on screen (the gold ring hides
     // what lies behind it) and easing smoothly into the full-screen view; it turns from the moment it shows, so there is no pause
     const place = () => { const ro = window.coinOpen || Math.min(innerWidth, innerHeight) * .3, q = Pf / (.97 * ro);
@@ -585,12 +593,12 @@ const barDone = () => { setTimeout(keepFirst, 9000); clearTimeout(barTimer); sav
       if (zoom) zoom.update(); renderer.render(scene, camera); hold = true; }
     place(); dirty = Math.max(dirty, 2); lastDraw = -1e9;   // one draw at the new view now, so it is ready behind the coin
     barDone(); fly = window.coinFly(MS); fly.start.then(() => { tFly = performance.now(); });   // the coin's fly-through clock starts here
-    // the coin turns its nearest face to the viewer in under two seconds; if it has not got there in 16 s it has
+    // the coin keeps its own pace until a face turns to the viewer (at most about 11 s); if it has not got there in 16 s it has
     // stalled, and the loading screen simply fades out instead
     if (!(await cap(fly.start.then(() => true), 16000))) { { const off = camera.position.clone().sub(controls.target).normalize(); camera.position.copy(controls.target).addScaledVector(off, dFill); } /* stalled coin: the map still shows at its landing view */ covered = false; dirty = 60; L.style.transition = 'opacity .6s'; L.style.opacity = 0; await new Promise(r => setTimeout(r, 650)); }
     else {
     covered = false;   // only now is the county drawn every frame (until then it stays hidden under the coin, sharing its GPU)
-    controls.autoRotate = true; controls.autoRotateSpeed = .45;
+    window.ccSpin();
     let landed = false; fly.done.then(() => { landed = true; });
     // the county zooms in on the page's own clock, over the same stretch as the coin's camera (k .2 to 1), evenly in distance
     // ratio with a soft start and end. Before, it followed the ring's size as the coin reported it: it did all its growing in
@@ -606,7 +614,8 @@ const barDone = () => { setTimeout(keepFirst, 9000); clearTimeout(barTimer); sav
       // (before, a missing 'flown' left the empty loading layer over the map, so it looked frozen and took no clicks)
       bg.style.opacity = 1 - sm(.08, .55, k); if (k < 1 || (!landed && performance.now() - t0 < MS + 600)) requestAnimationFrame(step); else res(); }; step(); });
     window.coinOpen = Infinity; }
-  } else { await cap(wallReady, 10000); { const t2 = performance.now(); while (!window.ccHistReady && performance.now() - t2 < 5000) await new Promise(r => setTimeout(r, 50)); // no coin: History's ground for this view is still made before the map shows
+  } else { if (tallHome && !LIGHT) { tallHome.wide = dEnd; standAt(tallHome); window.ccHome = tallHome; }
+    await cap(wallReady, 10000); { const t2 = performance.now(); while (!window.ccHistReady && performance.now() - t2 < 5000) await new Promise(r => setTimeout(r, 50)); // no coin: History's ground for this view is still made before the map shows
       if (window.ccHistReady) { camera.updateMatrixWorld(); await window.ccHistReady(15000).catch(() => null); }
       { const t3 = performance.now(); while (!window.ccWxReady && performance.now() - t3 < 5000) await new Promise(r => setTimeout(r, 50));
         if (window.ccWxReady) await cap(window.ccWxReady(), 12000); }
@@ -618,10 +627,12 @@ const barDone = () => { setTimeout(keepFirst, 9000); clearTimeout(barTimer); sav
   if (location.hash === '#history') document.querySelector('#mode [data-m="hist"]')?.click();
   L.remove(); window.coinStop && window.coinStop(); hold = false; dirty = Math.max(dirty, 3);
   document.body.classList.replace('intro', 'uiin'); setTimeout(() => document.body.classList.remove('uiin'), 800);
-  if (!LIGHT) { controls.autoRotate = true; controls.autoRotateSpeed = .45; }
+  if (!LIGHT) window.ccSpin();
   const stop = () => { controls.autoRotate = false; renderer.domElement.removeEventListener('pointerdown', stop); }; renderer.domElement.addEventListener('pointerdown', stop);
-  // left alone, the county slows to a stop after a minute: drawing it nonstop kept the processor and graphics chip busy for as long as the page was open
-  setTimeout(() => { const v = controls.autoRotateSpeed, t0 = performance.now(), ease = () => { if (!controls.autoRotate) return; const k = (performance.now() - t0) / 4000; if (k >= 1) { stop(); controls.autoRotateSpeed = v; return; } controls.autoRotateSpeed = v * (1 - k * k * (3 - 2 * k)); requestAnimationFrame(ease); }; ease(); }, 60000); }
+  if (!window.ccHome.spin) setTimeout(slow, 60000);
+  // a phone turned on its side, or back upright, gets the view for that shape; if the opening view was never left, the map flies to it
+  let tall = isTall(); addEventListener('resize', () => { if (isTall() === tall) return; tall = !tall; window.ccHome = homeView(); if (!document.getElementById('seal')?.classList.contains('moved')) window.ccGoHome?.(); });
+}
 }
 </script>
 </body>

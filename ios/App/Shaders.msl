@@ -1,0 +1,128 @@
+// Everything the app draws. Compiled when the app starts, so building it needs no Metal compiler on the Mac.
+#include <metal_stdlib>
+using namespace metal;
+
+constexpr constant float PI = 3.14159265;
+static float3 toLinear(float3 c) { return select(pow((c + 0.055) / 1.055, 2.4), c / 12.92, c <= 0.04045); }
+static float3 rgb(uint h) { return toLinear(float3((h >> 16) & 255, (h >> 8) & 255, h & 255) / 255.0); }
+
+struct Frame { float4x4 vp; float4 eye; float2 county; float curve; float aspect; }; // county: its width and depth in metres; curve: 1 / (2 x Earth's radius)
+
+// the dark page behind the map
+struct Back { float4 pos [[position]]; float2 uv; };
+vertex Back backV(uint i [[vertex_id]]) { float2 p = float2((i << 1) & 2, i & 2); Back o; o.pos = float4(p * 2 - 1, 0, 1); o.uv = float2(p.x, 1 - p.y); return o; }
+fragment float4 backF(Back in [[stage_in]], constant float& alpha [[buffer(0)]]) {
+  float t = length((in.uv - float2(0.5, 0.35)) / (float2(0.5, 0.65) * 1.41421));
+  float3 a = float3(58, 69, 80) / 255, b = float3(27, 33, 39) / 255, c = float3(16, 20, 24) / 255;
+  return float4(toLinear(t < 0.6 ? mix(a, b, t / 0.6) : mix(b, c, saturate((t - 0.6) / 0.4))), alpha);
+}
+
+// ---------- the ground: square tiles of 65 x 65 heights, each with its own 256-dot photo
+struct TileU { float2 origin; float size; float skirt; float4 quads; float come; float3 pad; };
+struct GroundV { float h; short2 n; };
+struct Ground { float4 pos [[position]]; float2 uv; float2 county; float3 n; };
+
+vertex Ground tileV(uint i [[vertex_id]], constant Frame& f [[buffer(0)]], constant TileU& t [[buffer(1)]], const device GroundV* v [[buffer(2)]], const device ushort2* grid [[buffer(3)]]) {
+  ushort2 g = grid[i]; uint c = g.x % 65, r = g.x / 65; GroundV q = v[g.x]; float2 k = float2(c, r) / 64;
+  float3 p = float3(t.origin.x + k.x * t.size, q.h - (g.y ? t.skirt : 0), t.origin.y + k.y * t.size);
+  Ground o; o.county = p.xz / f.county + 0.5; o.uv = (0.5 + 255 * k) / 256;
+  float2 n = float2(q.n) / 32767; o.n = float3(n.x, sqrt(max(0.0, 1 - dot(n, n))), n.y);
+  p.y -= dot(p.xz, p.xz) * f.curve; o.pos = f.vp * float4(p, 1); return o;
+}
+
+// the website's fixed light: a low sun from the west-south-west, a faint fill from behind, the sky above and the ground's own glow
+static float3 daylight(float3 n) {
+  const float3 sun = normalize(float3(-0.866, 0.532, 0.5)), fill = normalize(float3(3, 1, -4));
+  return (rgb(0xfff4e6) * 2.3 * max(dot(n, sun), 0.0) + rgb(0xdfe8f0) * 0.3 * max(dot(n, fill), 0.0) + mix(rgb(0x3a3430), rgb(0xeef3f7), 0.5 * n.y + 0.5) * 0.6) / PI;
+}
+constexpr sampler photoS(filter::linear, mip_filter::linear, address::clamp_to_edge, max_anisotropy(8));
+constexpr sampler wideS(filter::linear, mip_filter::linear, address::clamp_to_edge);
+
+static float3 ground(Ground in, texture2d<float> photo, texture2d<float> shade, texture2d<float> water) {
+  float3 c = photo.sample(photoS, in.uv).rgb;
+  // the photo has no picture in one rectangle of open water off Point Pinole; it takes the color of the water beside it
+  if (in.county.x < 0.0745 && in.county.y < 0.2802) c += float3(0.37, 0.5, 0.44) * (1 - saturate(max3(c.r, c.g, c.b) / 0.2));
+  c *= shade.sample(wideS, in.county).r * 1.4 * daylight(normalize(in.n));
+  return mix(c, rgb(0x3a7f9c) * daylight(float3(0, 1, 0)), 0.32 * water.sample(wideS, in.county).r);
+}
+fragment float4 tileF(Ground in [[stage_in]], texture2d<float> photo [[texture(0)]], texture2d<float> shade [[texture(1)]], texture2d<float> water [[texture(2)]]) {
+  return float4(ground(in, photo, shade, water), 1);
+}
+// tiles the county line runs through, and tiles changing over to sharper ones, which dissolve dot by dot
+fragment float4 tileEdgeF(Ground in [[stage_in]], constant TileU& t [[buffer(1)]], texture2d<float> photo [[texture(0)]], texture2d<float> shade [[texture(1)]], texture2d<float> water [[texture(2)]], texture2d<float> mask [[texture(3)]]) {
+  float m = mask.sample(wideS, in.county).r, a = saturate((m - 0.5) / max(fwidth(m), 0.02) + 0.5);
+  uint q = (in.uv.x >= 0.5 ? 1 : 0) + (in.uv.y >= 0.5 ? 2 : 0); float dots = fract(52.9829189 * fract(dot(floor(in.pos.xy), float2(0.06711056, 0.00583715))));
+  if (a <= 0 || dots < t.quads[q] || dots >= t.come) discard_fragment();
+  return float4(ground(in, photo, shade, water), a);
+}
+
+// ---------- the cut sides of the block, and the soft shadow under it
+struct SideV { packed_float3 p; packed_float3 n; packed_float2 uv; };
+struct Side { float4 pos [[position]]; float2 uv; float3 n; };
+vertex Side sideV(uint i [[vertex_id]], constant Frame& f [[buffer(0)]], const device SideV* v [[buffer(2)]]) {
+  float3 p = v[i].p; p.y -= dot(p.xz, p.xz) * f.curve; Side o; o.pos = f.vp * float4(p, 1); o.uv = v[i].uv; o.n = v[i].n; return o;
+}
+constexpr sampler rockS(filter::linear, mip_filter::linear, s_address::repeat, t_address::clamp_to_edge, max_anisotropy(8));
+fragment float4 rockF(Side in [[stage_in]], texture2d<float> rock [[texture(0)]]) {
+  float3 L = normalize(float3(-0.55, 0.55, 0.65)), c = rock.sample(rockS, in.uv).rgb;
+  return float4(toLinear(c * (0.70 + 0.30 * max(dot(normalize(in.n), L), 0.0)) * 0.76 * float3(0.97, 0.98, 1.02)), 1);
+}
+fragment float4 shadowF(Side in [[stage_in]]) { return float4(0, 0, 0, 0.55 * (1 - saturate((length(in.uv) - 0.08) / 0.92))); }
+
+// ---------- the seal
+struct SealU { float4x4 vp, model; float4 eye; float fade, steps, mixed, pad; }; // eye: the camera in the seal's own space
+struct SealV { packed_float3 p; char4 n; uchar4 m; };
+struct Seal { float4 pos [[position]]; float3 p, n, world; uint mat [[flat]]; };
+vertex Seal sealV(uint i [[vertex_id]], constant SealU& u [[buffer(0)]], const device SealV* v [[buffer(2)]]) {
+  Seal o; o.p = v[i].p; o.n = float3(float4(v[i].n).xyz) / 127; o.mat = v[i].m.x; float4 w = u.model * float4(o.p, 1); o.world = w.xyz; o.pos = u.vp * w; return o;
+}
+// the studio round the seal: a dark room with large soft lamps. Rough gold sees them blurred
+struct Lamp { float3 at; float2 size; float3 color; };
+static float3 studio(float3 d, float rough) {
+  const Lamp lamps[7] = { { { -6, 7, 6 }, { 9, 6 }, rgb(0xfff1dc) * 3.2 }, { { 8, 1.5, 4 }, { 3, 9 }, rgb(0xe6eeff) * 1.6 }, { { -8, -1, 2 }, { 2.5, 7 }, float3(0.9) }, { { 0, -6, 6 }, { 12, 3 }, rgb(0xffcc88) * 0.35 },
+    { { 2, 6, -8 }, { 8, 5 }, float3(1.1) }, { { -3, 2, 9 }, { 1.2, 1.2 }, float3(8) }, { { 0, 0.5, 12 }, { 14, 10 }, rgb(0xfff6e8) * 1.3 } };
+  float3 c = mix(float3(0.10, 0.085, 0.07), float3(0.03, 0.035, 0.04), smoothstep(-0.6, 0.2, d.y)) + float3(0.05, 0.055, 0.06) * smoothstep(0.2, 1.0, d.y);
+  for (int i = 0; i < 7; i++) { Lamp l = lamps[i]; float far = length(l.at); float3 a = l.at / far; float k = dot(d, a); if (k < 0.05) continue;
+    float3 hit = d * (far / k) - l.at, r = normalize(cross(float3(0, 1, 0), a)), up = cross(a, r); float2 h = l.size / 2, w = h + far * rough * rough * 0.9;
+    float t = length(float2(dot(hit, r), dot(hit, up)) / w), s = t < 0.55 ? mix(1.0, 0.87, t / 0.55) : t < 0.85 ? mix(0.87, 0.33, (t - 0.55) / 0.3) : mix(0.33, 0.0, saturate((t - 0.85) / 0.15));
+    c += l.color * s * (h.x * h.y) / (w.x * w.y); }
+  return c;
+}
+static float3 film(float3 c) { // the ACES film curve three.js uses
+  const float3x3 A = float3x3(float3(0.59719, 0.07600, 0.02840), float3(0.35458, 0.90834, 0.13383), float3(0.04823, 0.01566, 0.83777)), B = float3x3(float3(1.60475, -0.10208, -0.00327), float3(-0.53108, 1.10813, -0.07276), float3(-0.07367, -0.00605, 1.07602));
+  c = A * (c * 1.05 / 0.6); c = (c * (c + 0.0245786) - 0.000090537) / (c * (0.983729 * c + 0.4329510) + 0.238081); return saturate(B * c);
+}
+fragment float4 sealF(Seal in [[stage_in]], constant SealU& u [[buffer(0)]], texture2d<float> roughT [[texture(0)]], texture2d<float> aoT [[texture(1)]], texture2d<float> grainT [[texture(2)]]) {
+  float3 n = normalize(in.n), gold = rgb(0xf2c167); float rough = 0.2, shade = 1, env = 1.2; float2 uv = float2(0.5 + 0.5 * in.p.x, 0.5 - 0.5 * in.p.y);
+  if (in.mat == 0) { rough = roughT.sample(photoS, uv).g; shade = mix(1.0, aoT.sample(photoS, uv).r, 0.75); float3 g = grainT.sample(photoS, uv).xyz * 2 - 1; n = normalize(n + float3(g.xy * 0.6, 0)); env = 1.15; }
+  else if (in.mat == 1) { rough = 0.27; gold = rgb(0xf7cd74); env = 1.25; }
+  else if (in.mat == 3) { float a = atan2(in.p.y, in.p.x) * 150; n = normalize(n + float3(-in.p.y, in.p.x, 0) * -0.45 * sin(a)); gold *= 0.72 + 0.28 * (0.5 + 0.5 * cos(a)); rough = 0.26; env = 1.1; }
+  n = normalize((u.model * float4(n, 0)).xyz); float3 v = normalize(u.eye.xyz - in.world); float nv = saturate(dot(n, v));
+  float3 F = gold + (1 - gold) * pow(1 - nv, 5) * (1 - rough); float3 c = studio(reflect(-v, n), rough) * F * env * shade;
+  float3 l = normalize(float3(-3, 4, 5)), h = normalize(l + v); float a = rough * rough, nh = saturate(dot(n, h)), nl = saturate(dot(n, l)), D = a * a / (PI * pow(nh * nh * (a * a - 1) + 1, 2)), G = 0.5 / max(mix(2 * nl * nv, nl + nv, a), 1e-3);
+  return float4(film(c + rgb(0xfff2dc) * 0.9 * nl * D * G * gold), 1);
+}
+
+// the scene behind the opening, seen through thick glass: each sightline bends at the glass and runs into the picture until it meets something
+struct Pane { float4 pos [[position]]; float3 p; };
+constexpr constant float R0 = 0.766, DEEP = 0.9, GLASS = 1.6, T = 0.11; constexpr constant float2 PIC = float2(2720, 1530), MID = float2(1360, 780); constexpr constant float PR = 720;
+constexpr constant float LENS = (1.0 / 0.84 / 0.249328 - T / 2) * GLASS;
+vertex Pane paneV(uint i [[vertex_id]], constant SealU& u [[buffer(0)]]) {
+  uint t = i / 3, c = i % 3; float a = float(t + (c == 2 ? 1 : 0)) / 96 * 2 * PI, r = c == 0 ? 0 : R0 + 0.004;
+  Pane o; o.p = float3(r * cos(a), r * sin(a), 0); o.pos = u.vp * u.model * float4(o.p.xy, T / 2, 1); return o;
+}
+constexpr sampler sceneS(filter::linear, address::clamp_to_edge); constexpr sampler depthS(filter::nearest, address::clamp_to_edge);
+static float2 at(float3 P) { float2 q = P.xy * LENS / (LENS - P.z); return float2(MID.x + q.x * PR / R0, MID.y - q.y * PR / R0) / PIC; }
+static float back(float d) { return DEEP * pow(1 - d, 1.35) + 0.004; }
+static int layer(float3 P, texture2d<float> dz) { float3 z = dz.sample(depthS, at(P), level(0)).rgb; float f = back(z.r), b = back(z.g), d = -P.z, th = clamp(z.b * 0.1, 0.015, 0.08);
+  return d >= f && (d <= f + th || b - f < th) ? 1 : d >= b ? 2 : 0; }
+fragment float4 paneF(Pane in [[stage_in]], constant SealU& u [[buffer(0)]], texture2d<float> near1 [[texture(0)]], texture2d<float> far1 [[texture(1)]], texture2d<float> near2 [[texture(2)]], texture2d<float> far2 [[texture(3)]], texture2d<float> dz [[texture(4)]], constant float3& eye [[buffer(1)]]) {
+  float3 I = normalize(in.p - eye), N = float3(0, 0, 1), r = refract(I, N, 1 / GLASS); float far = (DEEP + 0.03) / max(-r.z, 0.05), t0 = 0, t1 = 0; int hit = 0;
+  for (float i = 1; i <= u.steps; i++) { t1 = far * i / u.steps; hit = layer(in.p + r * t1, dz); if (hit > 0) break; t0 = t1; }
+  if (hit == 0) hit = 2;
+  for (int k = 0; k < 7; k++) { float m = 0.5 * (t0 + t1); if (layer(in.p + r * m, dz) == hit) t1 = m; else t0 = m; }
+  float2 uv = at(in.p + r * t1); float3 c = hit == 1 ? mix(near1.sample(sceneS, uv).rgb, near2.sample(sceneS, uv).rgb, u.mixed) : mix(far1.sample(sceneS, uv).rgb, far2.sample(sceneS, uv).rgb, u.mixed);
+  float F = 0.04 + 0.96 * pow(1 - saturate(dot(-I, N)), 5); float3 up = (u.model * float4(reflect(I, N), 0)).xyz;
+  c = mix(c, mix(float3(0.16, 0.18, 0.2), float3(0.85, 0.88, 0.92), smoothstep(-0.3, 0.9, up.y)), F * 0.55); c *= 1 - 0.25 * smoothstep(0.93, 1.0, length(in.p.xy) / R0);
+  return float4(toLinear(c), u.fade);
+}

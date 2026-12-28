@@ -13,8 +13,8 @@ import os
     private var seal: Seal?, spread: Float = 1, landed = false, wake = 30
     private let back, solid, edge, oldSolid, oldEdge, rock, shadow, gold, pane: MTLRenderPipelineState
     private let deep, over, none: MTLDepthStencilState
-    private var grid, index, sides, floor: MTLBuffer?, sideCount = 0, rockT, shadeT, waterT, maskT, lightT, color, depth: MTLTexture?
-    private var quarter = 0, last = 0.0, insets = UIEdgeInsets.zero
+    private var grid, index, wide, sides, floor: MTLBuffer?, sideCount = 0, rockT, shadeT, waterT, maskT, lightT, color, depth: MTLTexture?
+    private var quarter = 0, quarterWide = 0, last = 0.0, insets = UIEdgeInsets.zero
     /// Drawn on the map, after the ground and with its depth; the frame is in vertex buffer 0. Shapes on the map belong here.
     var overlay: ((MTLRenderCommandEncoder, Frame) -> Void)?
     /// After every change of the view, once the map has landed: where pins and names move.
@@ -47,41 +47,48 @@ import os
                 if !test.bool(forKey: "nointro") { let s = try await Task.detached(priority: .userInitiated) { try Seal(d, q) }.value; seal = s; wake = 5
                     if let im = s.still(d, q, body: gold, pane: pane, depth: deep, dots: 240) { onSeal?(UIImage(cgImage: im)) } }
                 let p = try await Task.detached(priority: .userInitiated) { try Parts(d, q) }.value
-                (rockT, shadeT, waterT, maskT, lightT, grid, index, sides, floor) = (p.rock, p.shade, p.water, p.mask, p.light, p.grid, p.index, p.sides, p.floor); quarter = p.quarter; sideCount = p.sideCount
+                (rockT, shadeT, waterT, maskT, lightT, grid, index, wide, sides, floor) = (p.rock, p.shade, p.water, p.mask, p.light, p.grid, p.index, p.wide, p.sides, p.floor); quarter = p.quarter; quarterWide = p.quarterWide; sideCount = p.sideCount
                 today = p.tiles; tiles = p.tiles; camera = Camera(p.county); fit(first: true)
             } catch { log.error("load: \(error)"); onProblem?("The map’s files could not be opened. Please reinstall the app.") }
         }
     }
     /// Everything made once, away from the screen's thread.
     struct Parts: @unchecked Sendable {
-        let county: County, tiles: Tiles, rock, shade, water, mask, light: MTLTexture, grid, index, sides, floor: MTLBuffer, quarter, sideCount: Int
+        let county: County, tiles: Tiles, rock, shade, water, mask, light: MTLTexture, grid, index, wide, sides, floor: MTLBuffer, quarter, quarterWide, sideCount: Int
         init(_ d: MTLDevice, _ q: MTLCommandQueue) throws {
             county = try County(); let c = county
-            func one(_ name: String) throws -> (Bitmap, MTLTexture) { // one byte a dot
+            func one(_ name: String) throws -> (Bitmap, MTLTexture) { try autoreleasepool { // one byte a dot
                 let b = try Bitmap(Files.bundled(name), gray: true), t = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .r8Unorm, width: b.w, height: b.h, mipmapped: true); t.storageMode = .shared; t.usage = .shaderRead
                 guard let x = d.makeTexture(descriptor: t), let cb = q.makeCommandBuffer(), let e = cb.makeBlitCommandEncoder() else { throw CocoaError(.fileReadTooLarge) }
                 x.replace(region: MTLRegionMake2D(0, 0, b.w, b.h), mipmapLevel: 0, withBytes: b.bytes, bytesPerRow: b.w); e.generateMipmaps(for: x); e.endEncoding(); cb.commit(); return (b, x)
-            }
+            } }
             let m = try one("mask.png"); mask = m.1; water = try one("water.png").1; shade = try one("shade.jpg").1; light = try one("hist_light.jpg").1
             tiles = try Tiles(d, q, c, mask: m.0)
             // the rock on the cut sides comes ready for the graphics chip, every size after the other
-            let wall = try Files.bundled("wall.astc"), t = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .astc_6x6_ldr, width: 16384, height: 1024, mipmapped: true); t.storageMode = .shared; t.usage = .shaderRead
+            #if targetEnvironment(simulator)
+            let skip = 1 // the simulator takes pictures up to 8192 wide; every iPhone this app runs on takes 16384
+            #else
+            let skip = 0
+            #endif
+            let wall = try Files.bundled("wall.astc"), t = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .astc_6x6_ldr, width: 16384 >> skip, height: 1024 >> skip, mipmapped: true); t.storageMode = .shared; t.usage = .shaderRead
             guard let r = d.makeTexture(descriptor: t) else { throw CocoaError(.fileReadTooLarge) }
-            wall.withUnsafeBytes { p in var at = 0; for l in 0..<r.mipmapLevelCount { let w = max(1, 16384 >> l), h = max(1, 1024 >> l), row = (w + 5) / 6 * 16
-                r.replace(region: MTLRegionMake2D(0, 0, w, h), mipmapLevel: l, withBytes: p.baseAddress! + at, bytesPerRow: row); at += row * ((h + 5) / 6) } }
+            wall.withUnsafeBytes { p in var at = 0; for l in 0..<(r.mipmapLevelCount + skip) { let w = max(1, 16384 >> l), h = max(1, 1024 >> l), row = (w + 5) / 6 * 16
+                if l >= skip { r.replace(region: MTLRegionMake2D(0, 0, w, h), mipmapLevel: l - skip, withBytes: p.baseAddress! + at, bytesPerRow: row) }; at += row * ((h + 5) / 6) } }
             rock = r
 
             // one grid of points shared by every tile, and its triangles quarter by quarter; the border points are repeated, lowered, to hide cracks
             let n = Tiles.n; var g = (0..<(n * n)).map { SIMD2(UInt16($0), 0) }, low: [Int: UInt16] = [:]
             for i in 0..<n { for k in [i, (n - 1) * n + i, i * n, i * n + n - 1] where low[k] == nil { low[k] = UInt16(g.count); g.append(SIMD2(UInt16(k), 1)) } }
-            var ix: [UInt16] = []
-            for qy in 0..<2 { for qx in 0..<2 {
-                let xs = qx * 32..<(qx * 32 + 32), ys = qy * 32..<(qy * 32 + 32)
-                for j in ys { for i in xs { let a = UInt16(j * n + i), b = a + 1, e = a + UInt16(n), f = e + 1; ix += [a, e, b, b, e, f] } }
-                func skirt(_ a: Int, _ b: Int) { ix += [UInt16(a), UInt16(b), low[a]!, low[a]!, UInt16(b), low[b]!] }
-                let row = qy * (n - 1) * n, col = qx * (n - 1); for i in xs { skirt(row + i, row + i + 1) }; for j in ys { skirt(j * n + col, (j + 1) * n + col) }
-            } }
-            quarter = ix.count / 4; grid = d.makeBuffer(bytes: g, length: g.count * 4)!; index = d.makeBuffer(bytes: ix, length: ix.count * 2)!
+            func triangles(_ s: Int) -> [UInt16] { var ix: [UInt16] = [] // s: every point, or every other one
+                for qy in 0..<2 { for qx in 0..<2 {
+                    let xs = stride(from: qx * 32, to: qx * 32 + 32, by: s), ys = stride(from: qy * 32, to: qy * 32 + 32, by: s)
+                    for j in ys { for i in xs { let a = UInt16(j * n + i), b = a + UInt16(s), e = a + UInt16(n * s), f = e + UInt16(s); ix += [a, e, b, b, e, f] } }
+                    func skirt(_ a: Int, _ b: Int) { ix += [UInt16(a), UInt16(b), low[a]!, low[a]!, UInt16(b), low[b]!] }
+                    let row = qy * (n - 1) * n, col = qx * (n - 1); for i in xs { skirt(row + i, row + i + s) }; for j in ys { skirt(j * n + col, (j + s) * n + col) }
+                } }
+                return ix }
+            let ix = triangles(1), half = triangles(2); wide = d.makeBuffer(bytes: half, length: half.count * 2)!
+            quarter = ix.count / 4; quarterWide = half.count / 4; grid = d.makeBuffer(bytes: g, length: g.count * 4)!; index = d.makeBuffer(bytes: ix, length: ix.count * 2)!
 
             // the cut sides, from the ground down to the block's foot; lit by the line's direction averaged over about 2 km
             let ring = c.ring, count = ring.count, zmin = Float(c.meta.zmin), R: Float = 1121; var v: [Float] = []; v.reserveCapacity(count * 48)
@@ -95,7 +102,8 @@ import os
             // the averaged direction points out of the county, whichever way round the line is stored
             var area: Float = 0; for k in 0..<count { let a = ring[k], b = ring[(k + 1) % count]; area += a.x * b.z - b.x * a.z }
             var was = side(0); for k in 1...count { let s = side(k); v += was.top + was.foot + s.top + s.top + was.foot + s.foot; was = s }
-            if area > 0 { for k in stride(from: 0, to: v.count, by: 8) { v[k + 3] = -v[k + 3]; v[k + 5] = -v[k + 5] } }
+            if area > 0 { for k in stride(from: 0, to: v.count, by: 8) { v[k + 3] = -v[k + 3]; v[k + 5] = -v[k + 5] }
+                for k in stride(from: 0, to: v.count, by: 24) { for i in 8..<16 { v.swapAt(k + i, k + i + 8) } } } // every triangle now runs the same way round seen from outside
             sideCount = v.count / 8; sides = d.makeBuffer(bytes: v, length: v.count * 4)!
             let w = c.width * 0.575, h = c.depth * 0.8, y = zmin - 9000; func f(_ a: Float, _ b: Float) -> [Float] { [a * w, y, b * h, 0, 1, 0, a, b] }
             let s = f(-1, -1) + f(1, -1) + f(-1, 1) + f(-1, 1) + f(1, -1) + f(1, 1); floor = d.makeBuffer(bytes: s, length: s.count * 4)!
@@ -176,23 +184,25 @@ import os
     private func land() { landed = true; if screen.x < screen.y, let c = camera, c.view == c.home { c.turnSlowly(by: -20 * .pi / 180) }; onLanded?(); wake = max(wake, 10) }
 
     private func map(_ e: MTLRenderCommandEncoder) {
-        guard let c = camera, let tiles, let grid, let index, let sides, let floor else { return }
+        guard let c = camera, let tiles, let grid, let index, let wide, let sides, let floor else { return }
         var f = Frame(vp: c.matrix, eye: SIMD4(c.view.eye, 1), county: SIMD2(c.county.width, c.county.depth), curve: County.curve, aspect: c.aspect)
         e.setVertexBytes(&f, length: MemoryLayout<Frame>.stride, index: 0)
         e.setDepthStencilState(none); e.setRenderPipelineState(shadow); e.setVertexBuffer(floor, offset: 0, index: 2); e.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6)
         e.setDepthStencilState(deep); e.setVertexBuffer(grid, offset: 0, index: 3); for (i, t) in [shadeT, waterT, maskT].enumerated() { e.setFragmentTexture(t, index: i + 1) }
         e.setFragmentTexture(lightT, index: 5); let k = old == nil ? 1 : smooth(0, 1, Float((last - changed) / 1.5))
-        if let old { draw(old, e, keep: SIMD2(k, 1), grid: index) }
-        draw(tiles, e, keep: SIMD2(0, old == nil ? 1 : k), grid: index)
-        e.setRenderPipelineState(rock); e.setVertexBuffer(sides, offset: 0, index: 2); e.setFragmentTexture(rockT, index: 0); e.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: sideCount)
+        if let old { draw(old, e, keep: SIMD2(k, 1), grid: index, wide) }
+        draw(tiles, e, keep: SIMD2(0, old == nil ? 1 : k), grid: index, wide)
+        e.setCullMode(.back); e.setFrontFacing(.counterClockwise) // the far sides' backs would stand up behind low ground
+        e.setRenderPipelineState(rock); e.setVertexBuffer(sides, offset: 0, index: 2); e.setFragmentTexture(rockT, index: 0); e.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: sideCount); e.setCullMode(.none)
         if landed { overlay?(e, f) }
     }
-    private func draw(_ t: Tiles, _ e: MTLRenderCommandEncoder, keep: SIMD2<Float>, grid index: MTLBuffer) {
+    private func draw(_ t: Tiles, _ e: MTLRenderCommandEncoder, keep: SIMD2<Float>, grid index: MTLBuffer, _ wide: MTLBuffer) {
         let part = keep != SIMD2(0, 1), history = t.source != nil
         for whole in [true, false] { e.setRenderPipelineState(whole && !part ? (history ? oldSolid : solid) : (history ? oldEdge : edge))
             for d in t.draws where d.whole == whole {
                 var u = d.u; u.keep = keep; e.setVertexBytes(&u, length: MemoryLayout<TileU>.stride, index: 1); if history || part || !whole { e.setFragmentBytes(&u, length: MemoryLayout<TileU>.stride, index: 1) }
-                e.setVertexBuffer(d.tile.heights, offset: 0, index: 2); e.setFragmentTexture(d.tile.photo, index: 0); if history { e.setFragmentTexture(d.tile.ink ?? d.tile.photo, index: 4) }
+                e.setVertexBuffer(d.tile.heights, offset: 0, index: 2); e.setFragmentTexture(d.tile.photo, index: 0); e.setFragmentTexture(d.tile.slopes, index: 6); if history { e.setFragmentTexture(d.tile.ink ?? d.tile.photo, index: 4) }
+                let index = d.fine ? index : wide, quarter = d.fine ? self.quarter : quarterWide
                 if u.quads == .zero { e.drawIndexedPrimitives(type: .triangle, indexCount: quarter * 4, indexType: .uint16, indexBuffer: index, indexBufferOffset: 0) }
                 else { for q in 0..<4 where u.quads[q] < 1 { e.drawIndexedPrimitives(type: .triangle, indexCount: quarter, indexType: .uint16, indexBuffer: index, indexBufferOffset: q * quarter * 2) } }
             } }

@@ -270,4 +270,4 @@ const tab = { id: 'calendar', label: 'Calendar',
   leave() { active = false; cv.style.display = 'none'; cv.width = cv.height = 1; /* a full-screen canvas holds tens of MB */ card.classList.remove('show'); closeMenu(); slotEl = null; anim = null; } };
 if (window.ccTabs) window.ccTabs.add(tab); else addEventListener('cctabs-ready', () => window.ccTabs.add(tab), { once: true });
 addEventListener('resize', () => { drawTrack(); lastKey = ''; });
-import('./bounds.js?v=4');
+import('./bounds.js?v=5');

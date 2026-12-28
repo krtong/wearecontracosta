@@ -343,7 +343,8 @@ const baseG = new THREE.ShapeGeometry(shape); baseG.rotateX(-Math.PI / 2); baseG
 const baseM = new THREE.MeshLambertMaterial({ color: 0x2b2624, side: THREE.DoubleSide });
 
 // scene
-let renderer; try { renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, logarithmicDepthBuffer: false }); } catch (e) { window.ccNo3D(); throw e; }
+// phones draw without edge smoothing: at their 3 pixels per point it hardly shows, and it kept every pixel four times (about 85 MB)
+let renderer; try { renderer = new THREE.WebGLRenderer({ antialias: !PHONE, alpha: true, logarithmicDepthBuffer: false }); } catch (e) { window.ccNo3D(); throw e; }
 renderer.domElement.addEventListener('webglcontextlost', () => window.ccLost());
 renderer.setPixelRatio(Math.min(devicePixelRatio, 3));
 renderer.domElement.id = 'map'; document.body.appendChild(renderer.domElement);

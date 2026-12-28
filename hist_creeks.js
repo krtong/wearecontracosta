@@ -1,7 +1,7 @@
 // The creeks of the 1500s with water in them. Every point of hist/creeks.bin carries its own water level, so a creek climbs with its bed.
 // The lines become ribbons on the 3D ground, and the ripples move downstream at the worked-out speed of the stream.
 // createCreeks(...).show(true) loads the file the first time. tick() goes in the frame loop; it returns true while ripples close by need another frame.
-const TONE = [42, 48, 42], DAY = 1.6, SKY = [0.30, 0.42, 0.55]; // narrow Delta sloughs in the shared palette (true color, no sky in it); DAY: as light as the map around it (level in hist/catalog.json); the sky in the water's shine as in tiles.js, so creeks and the bay match
+const TONE = [42, 48, 42], DAY = 1, SKY = [0.30, 0.42, 0.55]; // narrow Delta sloughs in the shared palette (true color, no sky in it); DAY: as light as the map around it (level in hist/catalog.json); the sky in the water's shine as in tiles.js, so creeks and the bay match
 const CROWN = [51, 66, 44], TREES = 8; // oak in the shared palette; the height of the plants that a creek mirrors is an estimate, in meters
 
 export function readCreeks(buf) {

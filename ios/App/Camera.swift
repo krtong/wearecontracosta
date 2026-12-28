@@ -72,6 +72,7 @@ final class Camera {
     }
     private var drift: (from: Float, by: Float, start: Double)?
     /// Turns slowly for a minute after the opening, as the website does, until a finger touches the map.
+    var turningSlowly: Bool { drift != nil }
     func turnSlowly(by a: Float) { drift = (view.turn, a, -1) }
 
     /// How far from the middle of the screen the block's farthest corner is, as a share of half the screen's narrow side.

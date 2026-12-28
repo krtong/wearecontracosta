@@ -165,6 +165,9 @@ import os
             if let o = old { wake = max(wake, 2); if now - changed > 1.5 { old = nil; if o === today { o.rest() } } }
             if landed, c.view != told || screen != toldSize { told = c.view; toldSize = screen; onMove?(c) }
         }
+        // at rest, or only turning slowly after the landing, 30 pictures a second look the same and spare the battery
+        let calm = intro == nil && !changing && (wake == 0 || camera?.turningSlowly == true)
+        if calm != slow { slow = calm; link.preferredFrameRateRange = calm ? CAFrameRateRange(minimum: 15, maximum: 30, preferred: 30) : CAFrameRateRange(minimum: 30, maximum: 120, preferred: 120) }
         guard wake > 0, let color, let depth, intro != nil || tiles != nil, let cb = queue.makeCommandBuffer(), let target = layer.nextDrawable() else { return }
         wake -= 1; drawn += 1
         let p = MTLRenderPassDescriptor(); p.colorAttachments[0].texture = color; p.colorAttachments[0].resolveTexture = target.texture; p.colorAttachments[0].loadAction = .dontCare; p.colorAttachments[0].storeAction = .multisampleResolve
@@ -180,6 +183,7 @@ import os
         if stats { cb.addCompletedHandler { [weak self] b in let t = (b.gpuEndTime - b.gpuStartTime) * 1000; Task { @MainActor in self?.gpu.append(t) } } }
         cb.commit()
     }
+    private var slow = false
     private var told: Sight?, toldSize = SIMD2<Float>(0, 0)
     private func land() { landed = true; if screen.x < screen.y, let c = camera, c.view == c.home { c.turnSlowly(by: -20 * .pi / 180) }; onLanded?(); wake = max(wake, 10) }
 

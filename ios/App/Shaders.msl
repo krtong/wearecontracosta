@@ -18,13 +18,13 @@ fragment float4 backF(Back in [[stage_in]], constant float& alpha [[buffer(0)]])
 }
 
 // ---------- the ground: square tiles of 65 x 65 heights, each with its own 256-dot photo
-struct TileU { float2 origin; float size; float skirt; float4 quads; float come, level, far, ink; float2 keep; float rim, pad; }; // keep: while the whole map changes over, which dots of the screen are this map's; rim: 1 when the photo has one dot more past each edge, so squares meet without a line
+struct TileU { float2 origin; float size; float skirt; float4 quads; float come, level, far, ink; float2 keep; float whole, pad; }; // keep: while the whole map changes over, which dots of the screen are this map's; whole: 1 when the photo's dots fill the square edge to edge, 0 when its outer dots sit on the edges
 struct Ground { float4 pos [[position]]; float2 uv; float2 county; float2 at; float3 toEye; };
 
 vertex Ground tileV(uint i [[vertex_id]], constant Frame& f [[buffer(0)]], constant TileU& t [[buffer(1)]], const device float* v [[buffer(2)]], const device ushort2* grid [[buffer(3)]]) {
   ushort2 g = grid[i]; uint c = g.x % 65, r = g.x / 65; float2 k = float2(c, r) / 64;
   float3 p = float3(t.origin.x + k.x * t.size, v[g.x] - (g.y ? t.skirt : 0), t.origin.y + k.y * t.size);
-  Ground o; o.county = p.xz / f.county + 0.5; o.uv = t.rim > 0 ? (1 + 256 * k) / 258 : (0.5 + 255 * k) / 256; o.at = (0.5 + 64 * k) / 65;
+  Ground o; o.county = p.xz / f.county + 0.5; o.uv = t.whole > 0 ? k : (0.5 + 255 * k) / 256; o.at = 64 * k;
   p.y -= dot(p.xz, p.xz) * f.curve; o.toEye = f.eye.xyz - p; o.pos = f.vp * float4(p, 1); return o;
 }
 
@@ -35,17 +35,19 @@ static float3 daylight(float3 n) {
 }
 constexpr sampler photoS(filter::linear, mip_filter::linear, address::clamp_to_edge, max_anisotropy(8));
 constexpr sampler wideS(filter::linear, mip_filter::linear, address::clamp_to_edge);
-// the slope of the ground at this dot; kept as a picture, so hills stay just as crisp with fewer triangles
-static float3 slope(Ground in, texture2d<float> slopes) { float2 n = slopes.sample(wideS, in.at).xy; return float3(n.x, sqrt(max(0.0, 1 - dot(n, n))), n.y); }
+// the slope of the ground at this dot; read for every dot, so hills stay just as crisp with fewer triangles
+static float3 slope(Ground in, const device short2* s) {
+  float2 a = clamp(in.at, 0.0, 64.0), c = min(floor(a), 63.0), k = a - c; int i = int(c.y) * 65 + int(c.x);
+  float2 n = mix(mix(float2(s[i]), float2(s[i + 1]), k.x), mix(float2(s[i + 65]), float2(s[i + 66]), k.x), k.y) / 32767; return float3(n.x, sqrt(max(0.0, 1 - dot(n, n))), n.y); }
 
-static float3 ground(Ground in, texture2d<float> photo, texture2d<float> shade, texture2d<float> water, texture2d<float> slopes) {
+static float3 ground(Ground in, texture2d<float> photo, texture2d<float> shade, texture2d<float> water, const device short2* slopes) {
   float3 c = photo.sample(photoS, in.uv).rgb;
   // the photo has no picture in one rectangle of open water off Point Pinole; it takes the color of the water beside it
   if (in.county.x < 0.0745 && in.county.y < 0.2802) c += float3(0.37, 0.5, 0.44) * (1 - saturate(max3(c.r, c.g, c.b) / 0.2));
   c *= shade.sample(wideS, in.county).r * 1.4 * daylight(slope(in, slopes));
   return mix(c, rgb(0x3a7f9c) * daylight(float3(0, 1, 0)), 0.32 * water.sample(wideS, in.county).r);
 }
-fragment float4 tileF(Ground in [[stage_in]], texture2d<float> photo [[texture(0)]], texture2d<float> shade [[texture(1)]], texture2d<float> water [[texture(2)]], texture2d<float> slopes [[texture(6)]]) {
+fragment float4 tileF(Ground in [[stage_in]], texture2d<float> photo [[texture(0)]], texture2d<float> shade [[texture(1)]], texture2d<float> water [[texture(2)]], const device short2* slopes [[buffer(2)]]) {
   return float4(ground(in, photo, shade, water, slopes), 1);
 }
 // Tiles the county line runs through, and tiles or whole maps changing over, which dissolve dot by dot. How much of this dot the tile covers
@@ -55,13 +57,13 @@ static float edge(Ground in, constant TileU& t, texture2d<float> mask) {
   float dots = fract(52.9829189 * fract(dot(at, float2(0.06711056, 0.00583715)))), maps = fract(52.9829189 * fract(dot(at + 47, float2(0.00583715, 0.06711056))));
   return dots < t.quads[q] || dots >= t.come || maps < t.keep.x || maps >= t.keep.y ? 0 : a;
 }
-fragment float4 tileEdgeF(Ground in [[stage_in]], constant TileU& t [[buffer(1)]], texture2d<float> photo [[texture(0)]], texture2d<float> shade [[texture(1)]], texture2d<float> water [[texture(2)]], texture2d<float> slopes [[texture(6)]], texture2d<float> mask [[texture(3)]]) {
+fragment float4 tileEdgeF(Ground in [[stage_in]], constant TileU& t [[buffer(1)]], texture2d<float> photo [[texture(0)]], texture2d<float> shade [[texture(1)]], texture2d<float> water [[texture(2)]], const device short2* slopes [[buffer(2)]], texture2d<float> mask [[texture(3)]]) {
   float a = edge(in, t, mask); if (a <= 0) discard_fragment(); return float4(ground(in, photo, shade, water, slopes), a);
 }
 
 // ---------- History's maps. Their colors reach the screen as they are: level ground gets exactly 1, and only light and shadow change them
 // (2 pm in mid-April, as on the website: tiles.js, make_hist_light.py). The picture's alpha says where water is: bay under 0.75, creeks about 0.784, land 1
-static float3 oldGround(Ground in, constant TileU& t, texture2d<float> picture, texture2d<float> ink, texture2d<float> light, texture2d<float> slopes) {
+static float3 oldGround(Ground in, constant TileU& t, texture2d<float> picture, texture2d<float> ink, texture2d<float> light, const device short2* slopes) {
   const float3 sun = float3(-0.4959, 0.7771, 0.3874); float4 p = picture.sample(photoS, in.uv); float3 c = p.rgb, n = slope(in, slopes);
   if (t.ink > 0) { float4 k = ink.sample(photoS, in.uv); c = c * (1 - k.a) + k.rgb; }
   float s = max(dot(n, sun), 0.0) / 0.7771, sky = 0.5 + 0.5 * n.y;
@@ -69,8 +71,8 @@ static float3 oldGround(Ground in, constant TileU& t, texture2d<float> picture, 
   float bay = saturate((0.75 - p.a) * 4);
   return c * t.level * (float3(0.828, 0.798, 0.752) * s + float3(0.172, 0.202, 0.248) * sky) + bay * 0.88 * pow(1 - abs(dot(normalize(in.toEye), n)), 4) * float3(0.30, 0.42, 0.55); // the sky in open water
 }
-fragment float4 oldF(Ground in [[stage_in]], constant TileU& t [[buffer(1)]], texture2d<float> picture [[texture(0)]], texture2d<float> ink [[texture(4)]], texture2d<float> light [[texture(5)]], texture2d<float> slopes [[texture(6)]]) { return float4(oldGround(in, t, picture, ink, light, slopes), 1); }
-fragment float4 oldEdgeF(Ground in [[stage_in]], constant TileU& t [[buffer(1)]], texture2d<float> picture [[texture(0)]], texture2d<float> mask [[texture(3)]], texture2d<float> ink [[texture(4)]], texture2d<float> light [[texture(5)]], texture2d<float> slopes [[texture(6)]]) {
+fragment float4 oldF(Ground in [[stage_in]], constant TileU& t [[buffer(1)]], texture2d<float> picture [[texture(0)]], texture2d<float> ink [[texture(4)]], texture2d<float> light [[texture(5)]], const device short2* slopes [[buffer(2)]]) { return float4(oldGround(in, t, picture, ink, light, slopes), 1); }
+fragment float4 oldEdgeF(Ground in [[stage_in]], constant TileU& t [[buffer(1)]], texture2d<float> picture [[texture(0)]], texture2d<float> mask [[texture(3)]], texture2d<float> ink [[texture(4)]], texture2d<float> light [[texture(5)]], const device short2* slopes [[buffer(2)]]) {
   float a = edge(in, t, mask); if (a <= 0) discard_fragment(); return float4(oldGround(in, t, picture, ink, light, slopes), a);
 }
 

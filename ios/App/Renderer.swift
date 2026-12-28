@@ -201,7 +201,7 @@ import os
         for whole in [true, false] { e.setRenderPipelineState(whole && !part ? (history ? oldSolid : solid) : (history ? oldEdge : edge))
             for d in t.draws where d.whole == whole {
                 var u = d.u; u.keep = keep; e.setVertexBytes(&u, length: MemoryLayout<TileU>.stride, index: 1); if history || part || !whole { e.setFragmentBytes(&u, length: MemoryLayout<TileU>.stride, index: 1) }
-                e.setVertexBuffer(d.tile.heights, offset: 0, index: 2); e.setFragmentTexture(d.tile.photo, index: 0); e.setFragmentTexture(d.tile.slopes, index: 6); if history { e.setFragmentTexture(d.tile.ink ?? d.tile.photo, index: 4) }
+                e.setVertexBuffer(d.tile.heights, offset: 0, index: 2); e.setFragmentTexture(d.tile.photo, index: 0); e.setFragmentBuffer(d.tile.slopes, offset: 0, index: 2); if history { e.setFragmentTexture(d.tile.ink ?? d.tile.photo, index: 4) }
                 let index = d.fine ? index : wide, quarter = d.fine ? self.quarter : quarterWide
                 if u.quads == .zero { e.drawIndexedPrimitives(type: .triangle, indexCount: quarter * 4, indexType: .uint16, indexBuffer: index, indexBufferOffset: 0) }
                 else { for q in 0..<4 where u.quads[q] < 1 { e.drawIndexedPrimitives(type: .triangle, indexCount: quarter, indexType: .uint16, indexBuffer: index, indexBufferOffset: q * quarter * 2) } }

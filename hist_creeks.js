@@ -60,7 +60,7 @@ const vertexShader = `
     // the stored ground is good to about 0.6 m in the narrow beds, and far ground is drawn from fewer points and can stand over the bed: the water is brought forward by as much as that ground is coarse
     e.xyz *= 1.0 - min((max(halfWidth - 0.5 * w, 0.0) + 0.6 / clamp(view.y / max(d, 1.0), 0.35, 1.0) + 2.0 * px) / max(d, 1.0), 0.5);
     across = side.z * (halfWidth + 0.5 * px); along = run; speed = size.y * 0.01; away = -c.z;
-    depth = mix(size.z * 0.01, 9.0, smoothstep(0.7, 1.4, least * px / w)); // drawn wider than it is, it is a line on a map and not see-through
+    depth = mix(size.z * 0.01, max(size.z * 0.01, 0.25), smoothstep(0.7, 1.4, least * px / w)); // drawn wider than it is, a thin creek keeps clear, shallow water with its bed showing, not a dark line
     gl_Position = projectionMatrix * e;
   }`;
 const fragmentShader = `

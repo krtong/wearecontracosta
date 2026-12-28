@@ -500,7 +500,7 @@ window.cc.nav = createNav({ THREE, camera, controls, ground, grid: () => gF, cx,
 // draw only when something changed: the camera moved, tiles are loading or arrived, or the viewer touched the page;
 // otherwise a frame every half second. While moving, the drawing resolution follows the frame time (down to 1 pixel per
 // screen point when frames take over 25 ms, back up to the screen's own when under 14 ms).
-const PRMAX = Math.min(devicePixelRatio, 3), PRMIN = PHONE ? Math.min(PRMAX, 1.5) : 1, PRMOVE = PHONE ? Math.min(PRMAX, 1.5) : PRMAX; let lastIn = 0; let pr = PRMAX, dirty = 30, lastDraw = 0, lastT = 0, acc = 0, cnt = 0;
+const PRMAX = Math.min(devicePixelRatio, 3), PRMIN = PHONE ? Math.min(PRMAX, 1.5) : 1, PRMOVE = PHONE ? Math.min(PRMAX, 1.5) : PRMAX; let lastIn = 0; let pr = PRMAX, dirty = 30, lastDraw = 0, lastT = 0, acc = 0, cnt = 0, slowAt = -1e9;
 const lastCam = new THREE.Matrix4(); let lastMove = 0, wasMoving = false, hold = false; // hold: the intro's zoom draws the tiles it has, unchanged
 for (const ev of ['pointerdown', 'pointermove', 'wheel', 'keydown', 'click', 'resize', 'touchmove']) addEventListener(ev, () => { dirty = Math.max(dirty, 60); lastIn = performance.now(); if (pr > PRMOVE) { pr = PRMOVE; renderer.setPixelRatio(pr); size(); } }, { passive: true });
 // under the coin the county is drawn only every 2.5 s (each draw shares the phone's GPU with the turning coin)
@@ -516,13 +516,16 @@ renderer.setAnimationLoop(t => { if (covered && t - lastDraw < 2500) { lastT = 0
   // so the drawing buffer was rebuilt over and over (stutter)
   const moving = covered || controls.autoRotate || t - lastMove < 400 || t - lastIn < 400, top = PHONE && moving ? PRMOVE : PRMAX;
   if (pr > top || (PHONE && wasMoving && !moving && pr < PRMAX)) { pr = top; renderer.setPixelRatio(pr); size(); dirty = Math.max(dirty, 2); } wasMoving = moving;
+  // once the view is still and its pictures are in, it is drawn at full sharpness, however slow the loading was
+  if (!PHONE && !moving && !zb && pr < top) { pr = top; acc = cnt = 0; renderer.setPixelRatio(pr); size(); dirty = Math.max(dirty, 2); }
   if (!(dirty > 0 || zb || t - lastDraw > 500)) { lastT = 0; return; }
   // Continue draining the History tile queue at animation-frame speed.
   // A stationary view needs no extra draw just because a request is pending.
   const waitingOnly = !dirty && zb && zoom.localFloor && !moving && t - lastDraw < 500;
   if (dirty > 0) dirty--;
   if (lastT) { const dt = t - lastT; acc += dt; gapMax = Math.max(gapMax, dt); if (++cnt === 20) { const ms = acc / cnt; acc = cnt = 0; if (!covered && moving && gapMax < 250 && document.visibilityState === 'visible') fmsNote(ms); gapMax = 0; /* this device's frame time while moving and on screen (no stall or hidden-tab gap in the sample), for later visits' quality level */
-    const np = ms > 25 ? Math.max(PRMIN, pr - 0.25) : ms < 14 ? Math.min(top, pr + 0.25) : pr; if (np !== pr) { pr = np; renderer.setPixelRatio(pr); size(); } } }
+    if (ms > 25) slowAt = t; // a 60 Hz screen never gets under 16.7 ms, so there 17.5 counts as fast, unless this sharpness was too slow a moment ago
+    const np = !moving ? pr : ms > 25 ? Math.max(PRMIN, pr - 0.25) : ms < 14 || (ms < 17.5 && t - slowAt > 10000) ? Math.min(top, pr + 0.25) : pr; if (np !== pr) { pr = np; renderer.setPixelRatio(pr); size(); } } }
   fitDepth();
   if (zoom && !hold) { zoom.update(); if (!covered) ahead.idle(t); }
   if (waitingOnly && !zoom.changed()) { lastT = 0; return; }

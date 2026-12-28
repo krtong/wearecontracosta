@@ -1,7 +1,7 @@
 import { historyURL } from './hist_water.js?v=3';
 import { meldEdges } from './seams.js';
 import { createCreeks } from './hist_creeks.js';
-import { createClose, readTrees } from './hist_close.js';
+import { createClose, readCloseSheet } from './hist_close.js';
 import { franksStage, intersectsFranks, paintFranks, tractYears } from './hist_franks.js';
 // The catalog supplies dated county maps. Earlier years use the reconstructed
 // ground with land grants and language areas selected by the History dial.
@@ -233,9 +233,9 @@ async function build() {
   const treeSheets = new Map(), TREES = new Set(cat.close?.trees || []);
   const treesOf = (X, Y) => { const id = `t_8_${X}_${Y}`; if (!TREES.has(id)) return null; let job = treeSheets.get(id); if (job) treeSheets.delete(id);
     else job = fetch(historyURL(`hist/${id}.bin`, cat)).then(r => { if (!r.ok) throw Error(id + ' returned ' + r.status); return new Response(r.body.pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer(); })
-      .then(b => { const west = X0 + X * 2560, north = Y1 - Y * 2560; return { west, north, trees: readTrees(b, west, north) }; }).catch(e => { console.warn(e); treeSheets.delete(id); return null; });
+      .then(b => readCloseSheet(b, X0 + X * 2560, Y1 - Y * 2560)).catch(e => { console.warn(e); treeSheets.delete(id); return null; });
     treeSheets.set(id, job); while (treeSheets.size > 4) treeSheets.delete(treeSheets.keys().next().value); return job; };
-  let closeUp = null; const closer = () => closeUp ||= bmp(historyURL('hist/crowns.webp', cat)).then(im => { const t = new THREE.Texture(im); t.flipY = false; t.minFilter = THREE.LinearMipmapLinearFilter; t.magFilter = THREE.LinearFilter; t.format = THREE.RedFormat; t.needsUpdate = true; return createClose({ THREE, renderer: cc.renderer, crowns: t }); });
+  let closeUp = null; const closer = () => closeUp ||= bmp(historyURL('hist/crowns.webp', cat)).then(im => { const t = new THREE.Texture(im); t.flipY = false; t.minFilter = THREE.LinearMipmapLinearFilter; t.magFilter = THREE.LinearFilter; t.format = THREE.RedFormat; t.needsUpdate = true; return createClose({ THREE, renderer: cc.renderer, crowns: t, colors: cat.close.colors }); });
   const pc = document.createElement('canvas'), pg = pc.getContext('2d', { willReadFrequently: true });
   const closeTile = async (z, x, y, y0) => {
     const c = await closer().catch(e => { console.warn(e); return null; }); if (!c) return null;

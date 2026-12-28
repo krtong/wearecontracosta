@@ -43,12 +43,13 @@ struct MapScreen: UIViewRepresentable {
 }
 
 /// For taking pictures of a given state: launch with -tab History -year 1850 -story <id> -full YES -menu YES -list key, after -nointro YES.
+/// History then opens without its animation; -rewind YES plays it, and -rewindat 0.5 stops it halfway.
 @MainActor private enum Test {
     static func run(_ b: Board) {
         let d = UserDefaults.standard; guard ["tab", "year", "story", "menu", "list"].contains(where: { d.string(forKey: $0) != nil }) else { return }
         let given = d.string(forKey: "view") != nil ? b.renderer?.camera?.view : nil
         Task { while b.stories == nil { try? await Task.sleep(for: .milliseconds(100)) }; b.fold()
-            if let t = d.string(forKey: "tab").flatMap(Board.Tab.init) { b.show(t) }
+            if let t = d.string(forKey: "tab").flatMap(Board.Tab.init) { if d.bool(forKey: "rewind") { while b.renderer?.canRewind != true { try? await Task.sleep(for: .milliseconds(100)) }; try? await Task.sleep(for: .seconds(1)) }; b.show(t) }
             if let y = d.string(forKey: "year").flatMap(Double.init) { b.set(y) }
             if let i = d.string(forKey: "story"), let s = b.stories.flatMap({ s in (s.news + s.events + s.sites).first { $0.id == i } }) { b.show(s.kind == .issue ? .news : .history); b.select(s); b.full = d.bool(forKey: "full") }
             if let m = d.string(forKey: "menu") { b.menu = true; b.drop = Board.Tab(rawValue: m) }

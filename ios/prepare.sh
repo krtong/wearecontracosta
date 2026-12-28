@@ -9,6 +9,6 @@ cp "$site"/lite/meta.json "$site"/lite/ringz.json "$site"/lite/mask.png "$site"/
 cp "$site"/coin/mr.webp "$site"/coin/ao.webp "$site"/coin/nm.webp "$site"/coin/dz.webp "$site"/coin/tod/*.webp "$map/"
 # the stories, towns and bridges, and the old maps seen from far off; their sharper squares are fetched when they are looked at
 cp "$site"/news.json "$site"/categories.json "$site"/bounds/places.json "$site"/bounds/towns.json "$site"/bridge3d.json "$site"/bridges3d.json "$site"/lite/height.png "$map/"
-cp "$site"/hist/catalog.json "$site"/hist/a_[0-3]_*.webp "$site"/hist/relief_overview.webp "$site"/hist_dz.png "$site"/map1900_2k.png "$here"/Data/fonts/*.ttf "$map/"
+cp "$site"/hist/catalog.json "$site"/hist/a_[0-3]_*.webp "$site"/hist/relief_overview.webp "$site"/hist_dz.png "$site"/map1900_2k.png "$site"/stars.bin "$site"/moon.jpg "$here"/Data/fonts/*.ttf "$map/"
 cp "$here"/Data/wall.astc "$here"/Data/seal.bin "$map/"
 cp "$here/App/Shaders.msl" "$app/"

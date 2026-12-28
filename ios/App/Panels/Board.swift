@@ -12,6 +12,7 @@ import simd
     private(set) var newsTopic = ""; private(set) var historyTopic = ""; private(set) var list: [Story] = []; private(set) var layers: [Layer: Bool]
     var full = false // the open card shows the whole story, not just its first lines
     var menu = false; var drop: Tab?; var picker: Picker?; var scrubbing = false
+    var rewinding = false // time is running back: nothing is written on the map
     enum Picker { case key, layers }
     static let start = 1700.0 // History opens before Spanish contact
     nonisolated static let firstGrant = 1823.0, firstMap = 1899.0

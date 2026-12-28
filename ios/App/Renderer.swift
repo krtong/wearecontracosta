@@ -11,14 +11,17 @@ import os
     private(set) var camera: Camera?
     private var today: Tiles?, tiles: Tiles?, next: Tiles?, old: Tiles?, changed = 0.0, asked = 0.0 // tiles: the map on screen; next: one still being fetched; old: one dissolving away
     private var seal: Seal?, spread: Float = 1, landed = false, wake = 30
-    private let back, solid, edge, oldSolid, oldEdge, rock, shadow, gold, pane: MTLRenderPipelineState
+    private let back, solid, edge, oldSolid, oldEdge, rock, shadow, gold, pane, skyToday, skyOld, skyRock: MTLRenderPipelineState
     private let deep, over, none: MTLDepthStencilState
     private var grid, index, wide, sides, floor: MTLBuffer?, sideCount = 0, rockT, shadeT, waterT, maskT, lightT, color, depth: MTLTexture?
+    private var rewind: Rewind?, later: GroundSource?, readying = false, fade: Float = 1 // History's opening (Rewind.swift); later: a map asked for while it ran
     private var quarter = 0, quarterWide = 0, last = 0.0, insets = UIEdgeInsets.zero
     /// Drawn on the map, after the ground and with its depth; the frame is in vertex buffer 0. Shapes on the map belong here.
     var overlay: ((MTLRenderCommandEncoder, Frame) -> Void)?
     /// After every change of the view, once the map has landed: where pins and names move.
     var onMove: ((Camera) -> Void)?
+    /// How strongly lines, pins and names may show, 0 to 1: they are away while time runs back.
+    var onFade: ((Float) -> Void)?
     var onSeal: ((UIImage) -> Void)?, onLanded: (() -> Void)?, onProblem: ((String) -> Void)?
     private let log = Logger(subsystem: "com.wearecontracosta.app", category: "map"), test = UserDefaults.standard
 
@@ -34,6 +37,7 @@ import os
             return try d.makeRenderPipelineState(descriptor: p)
         }
         back = try pipe("backV", "backF", blend: true); solid = try pipe("tileV", "tileF"); edge = try pipe("tileV", "tileEdgeF", dots: true); oldSolid = try pipe("tileV", "oldF"); oldEdge = try pipe("tileV", "oldEdgeF", dots: true); rock = try pipe("sideV", "rockF"); shadow = try pipe("sideV", "shadowF", blend: true)
+        skyToday = try pipe("tileV", "skyF"); skyOld = try pipe("tileV", "skyOldF"); skyRock = try pipe("sideV", "skyRockF")
         gold = try pipe("sealV", "sealF"); pane = try pipe("paneV", "paneF", blend: true)
         func depthState(_ c: MTLCompareFunction, _ w: Bool) -> MTLDepthStencilState { let s = MTLDepthStencilDescriptor(); s.depthCompareFunction = c; s.isDepthWriteEnabled = w; return d.makeDepthStencilState(descriptor: s)! }
         deep = depthState(.greaterEqual, true); over = depthState(.always, true); none = depthState(.greaterEqual, false)
@@ -140,11 +144,29 @@ import os
     /// Shows another map, or today's photo again (nil). The one on screen stays until every square of the view is ready, then the whole map dissolves into the new one.
     func show(_ s: GroundSource?) {
         guard let today else { return }
+        if let r = rewind, r.running { if s == nil { r.leave(); later = nil } else if r.both { later = s; return } }
         if s == nil && tiles === today { next = nil; return }; if let s, tiles?.source === s { next = nil; return }
         if old != nil { let o = old; old = nil; if o === today { o?.rest() } }
         if s != nil && next === today { today.rest() }
         next = s.map { Tiles(today, source: $0) } ?? today; asked = 0; touch()
     }
+    // MARK: History's opening
+    /// Made ready ahead of time, away from the screen's thread.
+    func readyRewind(_ towns: [Town]) {
+        guard !readying, let c = camera?.county else { return }; readying = true; let d = device
+        Task { do { rewind = try await Task.detached(priority: .utility) { try Rewind(d, c, towns: towns) }.value } catch { log.error("rewind: \(error)") } }
+    }
+    var canRewind: Bool { rewind != nil }
+    /// Into History: time runs back while today's photo gives way to the old map. With Reduce Motion on, the map changes as usual under the stars.
+    func enter(_ s: GroundSource) {
+        guard let r = rewind, tiles === today, next == nil, !UIAccessibility.isReduceMotionEnabled, test.string(forKey: "tab") == nil || test.bool(forKey: "rewind") else { show(s); rewind?.stay(); return }
+        show(s); later = nil; r.begin { [weak self] in self?.arrived() }; tellFade()
+    }
+    func leaveHistory() { show(nil); rewind?.leave(); tellFade(); touch() }
+    private func arrived() { // the old map has the whole screen already, so nothing dissolves
+        guard let n = next else { return }; tiles = n; next = nil; old = nil; today?.rest(); if let l = later { later = nil; show(l) } }
+    private func tellFade() { let f = rewind?.shown ?? 1; if f != fade { fade = f; onFade?(f) } }
+
     var changing: Bool { next != nil || old != nil }
     func touch() { wake = max(wake, 20) }
     func home() { guard let c = camera, landed else { return }; c.fly(c.home, 1.4); touch() }
@@ -161,7 +183,8 @@ import os
             if let s = intro { var v = c.home; if s.flying { let q = spread / (0.97 * s.ring); v.far *= pow(1 + q * q * q * q, 0.25) }; c.set(v) }
             else if tour(c, now) || c.step(now, dt) { wake = max(wake, 3) }
             for t in [tiles, next, old] { t?.update(matrix: c.matrix, eye: c.view.eye, focal: Float(layer.drawableSize.height) / (2 * c.tanY), now: now); if t?.busy == true { wake = max(wake, 2) } }
-            if let n = next { if asked == 0 { asked = now }; if n.covered && (!n.busy || now - asked > 20) { old = tiles; tiles = n; next = nil; changed = now } }
+            if let r = rewind, intro == nil, r.moving { let n = next; r.step(Double(dt), ready: n.map { $0.covered && (!$0.busy || asked > 0 && now - asked > 20) } ?? true); wake = max(wake, 2); tellFade() }
+            if let n = next { if asked == 0 { asked = now }; if rewind?.running != true, n.covered && (!n.busy || now - asked > 20) { old = tiles; tiles = n; next = nil; changed = now } }
             if let o = old { wake = max(wake, 2); if now - changed > 1.5 { old = nil; if o === today { o.rest() } } }
             if landed, c.view != told || screen != toldSize { told = c.view; toldSize = screen; onMove?(c) }
         }
@@ -169,8 +192,10 @@ import os
         wake -= 1; drawn += 1
         let p = MTLRenderPassDescriptor(); p.colorAttachments[0].texture = color; p.colorAttachments[0].resolveTexture = target.texture; p.colorAttachments[0].loadAction = .dontCare; p.colorAttachments[0].storeAction = .multisampleResolve
         p.depthAttachment.texture = depth; p.depthAttachment.loadAction = .clear; p.depthAttachment.clearDepth = 0; p.depthAttachment.storeAction = .dontCare
+        if intro == nil { rewind?.bake(cb) }
         guard let e = cb.makeRenderCommandEncoder(descriptor: p) else { return }
         var one: Float = 1; e.setDepthStencilState(over); e.setRenderPipelineState(back); e.setFragmentBytes(&one, length: 4, index: 0); e.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+        if intro == nil, let c = camera { rewind?.drawSky(e, c, scale: Float(layer.contentsScale)) }
         if intro == nil || intro!.flying { map(e) }
         if let s = intro {
             if s.flying { var a = 1 - s.clear; e.setDepthStencilState(over); e.setRenderPipelineState(back); e.setFragmentBytes(&a, length: 4, index: 0); e.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3) }
@@ -190,17 +215,20 @@ import os
         e.setDepthStencilState(none); e.setRenderPipelineState(shadow); e.setVertexBuffer(floor, offset: 0, index: 2); e.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6)
         e.setDepthStencilState(deep); e.setVertexBuffer(grid, offset: 0, index: 3); for (i, t) in [shadeT, waterT, maskT].enumerated() { e.setFragmentTexture(t, index: i + 1) }
         e.setFragmentTexture(lightT, index: 5); let k = old == nil ? 1 : smooth(0, 1, Float((last - changed) / 1.5))
-        if let old { draw(old, e, keep: SIMD2(k, 1), grid: index, wide) }
-        draw(tiles, e, keep: SIMD2(0, old == nil ? 1 : k), grid: index, wide)
+        let sky = rewind.flatMap { $0.lit ? $0 : nil }, both = sky?.both == true && next != nil
+        if let r = sky { var s = r.sky; s.dots.y = r.shown; e.setFragmentBytes(&s, length: MemoryLayout<Rewind.Sky>.stride, index: 3); e.setFragmentTexture(r.picture, index: 6) }
+        if let old { draw(old, e, keep: SIMD2(k, 1), grid: index, wide, sky: sky != nil) }
+        if both, let next { draw(next, e, keep: SIMD2(0, 1), grid: index, wide, sky: true, share: -1) }
+        draw(tiles, e, keep: SIMD2(0, old == nil ? 1 : k), grid: index, wide, sky: sky != nil, share: both ? 1 : 0)
         e.setCullMode(.back); e.setFrontFacing(.counterClockwise) // the far sides' backs would stand up behind low ground
-        e.setRenderPipelineState(rock); e.setVertexBuffer(sides, offset: 0, index: 2); e.setFragmentTexture(rockT, index: 0); e.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: sideCount); e.setCullMode(.none)
+        e.setRenderPipelineState(sky == nil ? rock : skyRock); e.setVertexBuffer(sides, offset: 0, index: 2); e.setFragmentTexture(rockT, index: 0); e.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: sideCount); e.setCullMode(.none)
         if landed { overlay?(e, f) }
     }
-    private func draw(_ t: Tiles, _ e: MTLRenderCommandEncoder, keep: SIMD2<Float>, grid index: MTLBuffer, _ wide: MTLBuffer) {
+    private func draw(_ t: Tiles, _ e: MTLRenderCommandEncoder, keep: SIMD2<Float>, grid index: MTLBuffer, _ wide: MTLBuffer, sky: Bool, share: Float = 0) { // share: while two maps are on screen, 1 for today's and -1 for the old one
         let part = keep != SIMD2(0, 1), history = t.source != nil
-        for whole in [true, false] { e.setRenderPipelineState(whole && !part ? (history ? oldSolid : solid) : (history ? oldEdge : edge))
+        for whole in [true, false] { e.setRenderPipelineState(sky ? (history ? skyOld : skyToday) : whole && !part ? (history ? oldSolid : solid) : (history ? oldEdge : edge))
             for d in t.draws where d.whole == whole {
-                var u = d.u; u.keep = keep; e.setVertexBytes(&u, length: MemoryLayout<TileU>.stride, index: 1); if history || part || !whole { e.setFragmentBytes(&u, length: MemoryLayout<TileU>.stride, index: 1) }
+                var u = d.u; u.keep = keep; u.pad = share; e.setVertexBytes(&u, length: MemoryLayout<TileU>.stride, index: 1); if history || part || sky || !whole { e.setFragmentBytes(&u, length: MemoryLayout<TileU>.stride, index: 1) }
                 e.setVertexBuffer(d.tile.heights, offset: 0, index: 2); e.setFragmentTexture(d.tile.photo, index: 0); e.setFragmentBuffer(d.tile.slopes, offset: 0, index: 2); if history { e.setFragmentTexture(d.tile.ink ?? d.tile.photo, index: 4) }
                 let index = d.fine ? index : wide, quarter = d.fine ? self.quarter : quarterWide
                 if u.quads == .zero { e.drawIndexedPrimitives(type: .triangle, indexCount: quarter * 4, indexType: .uint16, indexBuffer: index, indexBufferOffset: 0) }

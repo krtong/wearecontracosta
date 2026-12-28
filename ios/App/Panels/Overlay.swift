@@ -9,11 +9,12 @@ import simd
     private var lines: Lines?, relief: Relief?, paths: [String: Lines.Path?] = [:], areas: [String: Lines.Area?] = [:], townMaps: [String: [TownMap]] = [:], asked = false, bridges: [String: Lines.Path?] = [:]
     private enum When { case always, near, above } // near: closer than 7 km to the ground; above: looking down, fading out by 30 degrees
     private var marks: [(mark: Lines.Mark, when: When)] = [], touchable: [(story: Story, ring: [SIMD2<Float>], line: Bool)] = []
-    private var ground = "", steep: Float = 0, near = false, waiting = false
+    private var ground = "", tab = Board.Tab.news, shown: Float = 1, steep: Float = 0, near = false, waiting = false
 
     init(_ b: Board, _ r: Renderer, _ n: Names) {
         board = b; renderer = r; names = n
         r.overlay = { [weak self] e, _ in self?.draw(e) }; r.onMove = { [weak self] c in self?.moved(c) }
+        r.onFade = { [weak self] f in guard let self else { return }; self.shown = f; self.names.alpha = CGFloat(f); if self.board.rewinding != (f == 0) { self.board.rewinding = f == 0 } }
         n.onPin = { [weak b] in b?.select($0) }; b.changed = { [weak self] in self?.changed() }
     }
     /// Several changes in one go are drawn once.
@@ -24,13 +25,13 @@ import simd
         lines?.half = c.size / 2; lines?.scale = c.size.y / 2 / (c.tanY * c.view.far)
     }
     private func draw(_ e: MTLRenderCommandEncoder) {
-        guard let l = lines else { return }
-        for m in marks { switch m.when { case .always: l.draw(m.mark, e); case .near: if near { l.draw(m.mark, e) }; case .above: if steep > 0 { l.draw(m.mark, e, alpha: steep) } } }
+        guard let l = lines, shown > 0 else { return }
+        for m in marks { switch m.when { case .always: l.draw(m.mark, e, alpha: shown); case .near: if near { l.draw(m.mark, e, alpha: shown) }; case .above: if steep > 0 { l.draw(m.mark, e, alpha: steep * shown) } } }
     }
 
     // MARK: a tap on the map
     func tap(_ p: CGPoint) {
-        board.touchedMap(); guard let c = renderer?.camera, let hit = area(at: p, c, open: board.open) else { if board.open != nil { board.close() }; return }
+        board.touchedMap(); if shown == 0 { return }; guard let c = renderer?.camera, let hit = area(at: p, c, open: board.open) else { if board.open != nil { board.close() }; return }
         if board.open == nil, let s = hit { board.select(s) }
     }
     /// The story whose area is there; with one open, only its own counts. nil: nothing there.
@@ -57,7 +58,7 @@ import simd
     private func refresh() {
         guard let r = renderer, let c = r.camera, let s = board.stories else { return }
         if lines == nil { do { let l = try Lines(r.device, c.county); lines = l; relief = try Relief(c.county) } catch { print("lines: \(error)"); return } }
-        showGround(r); marks = []; touchable = []; var labels: [Names.Name] = []
+        r.readyRewind(s.towns); showGround(r); marks = []; touchable = []; var labels: [Names.Name] = []
         func at(_ p: SIMD2<Float>, _ up: Float = 20) -> SIMD3<Float> { SIMD3(p.x, (relief?.at(p.x, p.y) ?? 0) + up, p.y) }
         let history = board.tab == .history, y = history ? board.year : Dates.year(Date())
 
@@ -73,8 +74,9 @@ import simd
     }
     /// The map under it all: today's photo, or the ground of the year on the bar.
     private func showGround(_ r: Renderer) {
-        let k = HistoryGround.key(board); guard k != ground else { return }
-        if k == "" { ground = k; r.show(nil) } else if let g = HistoryGround(board) { ground = k; r.show(g) }
+        let k = HistoryGround.key(board), was = tab; tab = board.tab; if tab == .news, was == .history { ground = k; r.leaveHistory(); return }
+        guard k != ground else { return }
+        if k == "" { ground = k; r.show(nil) } else if let g = HistoryGround(board) { ground = k; if was == .news { r.enter(g) } else { r.show(g) } }
     }
 
     private func towns(_ s: Stories, _ y: Double, _ at: (SIMD2<Float>, Float) -> SIMD3<Float>, _ labels: inout [Names.Name]) {

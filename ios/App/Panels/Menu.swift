@@ -9,7 +9,7 @@ struct TopBar: View {
                 if let e = board.era { VStack(alignment: .leading, spacing: 1) {
                     Text(e.title.uppercased()).font(Look.sans(12, bold: true)).tracking(0.6).lineLimit(2).minimumScaleFactor(0.8)
                     Text(e.line).font(Look.mono(12)).foregroundStyle(Look.color(0xc9d1d9)).lineLimit(2).fixedSize(horizontal: false, vertical: true)
-                }.padding(.horizontal, 9).padding(.vertical, 4).frame(minHeight: 40).panel().accessibilityElement(children: .combine) }
+                }.padding(.horizontal, 9).padding(.vertical, 4).frame(minHeight: 40).panel().accessibilityElement(children: .combine).opacity(board.rewinding ? 0 : 1).animation(board.rewinding ? nil : .easeInOut(duration: 1.8), value: board.rewinding) }
                 Spacer(minLength: 0)
                 Pickers(board: board)
             }.padding(.leading, 54).padding(.trailing, 6).padding(.top, 2).opacity(board.menu ? 0 : 1).allowsHitTesting(!board.menu).accessibilityHidden(board.menu)

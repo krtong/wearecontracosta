@@ -64,17 +64,46 @@ fragment float4 tileEdgeF(Ground in [[stage_in]], constant TileU& t [[buffer(1)]
 
 // ---------- History's maps. Their colors reach the screen as they are: level ground gets exactly 1, and only light and shadow change them
 // (2 pm in mid-April, as on the website: tiles.js, make_hist_light.py). The picture's alpha says where water is: bay under 0.75, creeks about 0.784, land 1
-static float3 oldGround(Ground in, constant TileU& t, texture2d<float> picture, texture2d<float> ink, texture2d<float> light, const device short2* slopes) {
-  const float3 sun = float3(-0.4959, 0.7771, 0.3874); float4 p = picture.sample(photoS, in.uv); float3 c = p.rgb, n = slope(in, slopes);
-  if (t.ink > 0) { float4 k = ink.sample(photoS, in.uv); c = c * (1 - k.a) + k.rgb; }
+static float3 oldLight(Ground in, constant TileU& t, texture2d<float> light, float3 n) {
+  const float3 sun = float3(-0.4959, 0.7771, 0.3874);
   float s = max(dot(n, sun), 0.0) / 0.7771, sky = 0.5 + 0.5 * n.y;
   if (t.far > 0) { float l = light.sample(wideS, in.county).r * 1.5; s = max(l - 0.202, 0.0) / 0.798; sky = min(l / 0.202, 1.0); } // ground too coarse to show the hills
+  return t.level * (float3(0.828, 0.798, 0.752) * s + float3(0.172, 0.202, 0.248) * sky);
+}
+static float3 oldGround(Ground in, constant TileU& t, texture2d<float> picture, texture2d<float> ink, texture2d<float> light, const device short2* slopes) {
+  float4 p = picture.sample(photoS, in.uv); float3 c = p.rgb, n = slope(in, slopes);
+  if (t.ink > 0) { float4 k = ink.sample(photoS, in.uv); c = c * (1 - k.a) + k.rgb; }
   float bay = saturate((0.75 - p.a) * 4);
-  return c * t.level * (float3(0.828, 0.798, 0.752) * s + float3(0.172, 0.202, 0.248) * sky) + bay * 0.88 * pow(1 - abs(dot(normalize(in.toEye), n)), 4) * float3(0.30, 0.42, 0.55); // the sky in open water
+  return c * oldLight(in, t, light, n) + bay * 0.88 * pow(1 - abs(dot(normalize(in.toEye), n)), 4) * float3(0.30, 0.42, 0.55); // the sky in open water
 }
 fragment float4 oldF(Ground in [[stage_in]], constant TileU& t [[buffer(1)]], texture2d<float> picture [[texture(0)]], texture2d<float> ink [[texture(4)]], texture2d<float> light [[texture(5)]], const device short2* slopes [[buffer(2)]]) { return float4(oldGround(in, t, picture, ink, light, slopes), 1); }
 fragment float4 oldEdgeF(Ground in [[stage_in]], constant TileU& t [[buffer(1)]], texture2d<float> picture [[texture(0)]], texture2d<float> mask [[texture(3)]], texture2d<float> ink [[texture(4)]], texture2d<float> light [[texture(5)]], const device short2* slopes [[buffer(2)]]) {
   float a = edge(in, t, mask); if (a <= 0) discard_fragment(); return float4(oldGround(in, t, picture, ink, light, slopes), a);
+}
+
+// ---------- while time runs back (Rewind.swift), and until its light has eased into the usual one. The sun, the sky and the hills' shadows are the
+// only things that change; the maps' own colors stay. Kept apart from the shaders above, which cost the same as ever when it is over
+struct Sky { float4 sun, sunC, skyC, groundC, wall, dots; }; // as in Rewind.swift
+struct Shared { float4 color [[color(0)]]; uint cover [[sample_mask]]; };
+static float3 sunlit(Ground in, constant Sky& k, float3 n, float2 lit) {
+  return (k.sunC.rgb * max(dot(n, k.sun.xyz), 0.0) * lit.x + mix(k.groundC.rgb, k.skyC.rgb, 0.5 * n.y + 0.5) * lit.y) / PI; }
+// both maps share every dot of the screen: today's takes as many of its four samples as its share of the spot, the old one the others
+static uint samples(Ground in, constant TileU& t, constant Sky& k, texture2d<float> mask, float today) {
+  uint line = 15u >> (4 - uint(edge(in, t, mask) * 4 + 0.5)); if (t.pad == 0) return line;
+  float d = fract(52.9829189 * fract(dot(floor(in.pos.xy) + k.dots.x, float2(0.06711056, 0.00583715)))); uint its = (1u << uint(saturate(today) * 4 + d * 0.999)) - 1;
+  return line & (t.pad > 0 ? its : 15u ^ its); }
+fragment Shared skyF(Ground in [[stage_in]], constant TileU& t [[buffer(1)]], constant Sky& k [[buffer(3)]], const device short2* slopes [[buffer(2)]], texture2d<float> photo [[texture(0)]], texture2d<float> shade [[texture(1)]], texture2d<float> water [[texture(2)]], texture2d<float> mask [[texture(3)]], texture2d<float> light [[texture(6)]]) {
+  float4 l = light.sample(wideS, in.county); Shared o; o.cover = samples(in, t, k, mask, l.b);
+  float3 c = photo.sample(photoS, in.uv).rgb; if (in.county.x < 0.0745 && in.county.y < 0.2802) c += float3(0.37, 0.5, 0.44) * (1 - saturate(max3(c.r, c.g, c.b) / 0.2));
+  c = mix(c * sunlit(in, k, slope(in, slopes), l.rg), rgb(0x3a7f9c) * sunlit(in, k, float3(0, 1, 0), l.rg), 0.32 * water.sample(wideS, in.county).r);
+  o.color = float4(mix(ground(in, photo, shade, water, slopes), c, k.sun.w), 1); return o;
+}
+fragment Shared skyOldF(Ground in [[stage_in]], constant TileU& t [[buffer(1)]], constant Sky& k [[buffer(3)]], const device short2* slopes [[buffer(2)]], texture2d<float> picture [[texture(0)]], texture2d<float> mask [[texture(3)]], texture2d<float> ink [[texture(4)]], texture2d<float> usual [[texture(5)]], texture2d<float> light [[texture(6)]]) {
+  float4 l = light.sample(wideS, in.county), p = picture.sample(photoS, in.uv); Shared o; o.cover = samples(in, t, k, mask, l.b); float3 c = p.rgb, n = slope(in, slopes);
+  // the lines on it come in once time stands still
+  float4 lines = t.ink > 0 ? ink.sample(photoS, in.uv) * k.dots.y : float4(0); float bay = saturate((0.75 - p.a) * 4) * 0.88 * pow(1 - abs(dot(normalize(in.toEye), n)), 4);
+  float3 was = oldLight(in, t, usual, n), now = (c * (1 - lines.a) + lines.rgb) * sunlit(in, k, n, l.rg) + bay * float3(0.30, 0.42, 0.55);
+  o.color = float4(mix((c * (1 - lines.a) + lines.rgb) * was + bay * float3(0.30, 0.42, 0.55), now, k.sun.w), 1); return o;
 }
 
 // ---------- the cut sides of the block, and the soft shadow under it
@@ -84,10 +113,12 @@ vertex Side sideV(uint i [[vertex_id]], constant Frame& f [[buffer(0)]], const d
   float3 p = v[i].p; p.y -= dot(p.xz, p.xz) * f.curve; Side o; o.pos = f.vp * float4(p, 1); o.uv = v[i].uv; o.n = v[i].n; return o;
 }
 constexpr sampler rockS(filter::linear, mip_filter::linear, s_address::repeat, t_address::clamp_to_edge, max_anisotropy(8));
-fragment float4 rockF(Side in [[stage_in]], texture2d<float> rock [[texture(0)]]) {
+static float3 cut(Side in, texture2d<float> rock) {
   float3 L = normalize(float3(-0.55, 0.55, 0.65)), c = rock.sample(rockS, in.uv).rgb;
-  return float4(toLinear(c * (0.70 + 0.30 * max(dot(normalize(in.n), L), 0.0)) * 0.76 * float3(0.97, 0.98, 1.02)), 1);
+  return toLinear(c * (0.70 + 0.30 * max(dot(normalize(in.n), L), 0.0)) * 0.76 * float3(0.97, 0.98, 1.02));
 }
+fragment float4 rockF(Side in [[stage_in]], texture2d<float> rock [[texture(0)]]) { return float4(cut(in, rock), 1); }
+fragment float4 skyRockF(Side in [[stage_in]], constant Sky& k [[buffer(3)]], texture2d<float> rock [[texture(0)]]) { return float4(cut(in, rock) * mix(float3(1), k.wall.rgb, k.sun.w), 1); }
 fragment float4 shadowF(Side in [[stage_in]]) { return float4(0, 0, 0, 0.55 * (1 - saturate((length(in.uv) - 0.08) / 0.92))); }
 
 // ---------- the seal

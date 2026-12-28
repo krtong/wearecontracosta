@@ -25,13 +25,13 @@ final class Seal {
         s += t > 0 ? try ["pic_\(b)", "bg_\(b)"].map { try Seal.texture(d, q, "\($0).webp", mips: false) } : s
         scene = s + [try Seal.texture(d, q, "dz.webp", mips: false)]
     }
-    private static func texture(_ d: MTLDevice, _ q: MTLCommandQueue, _ name: String, mips: Bool) throws -> MTLTexture {
+    private static func texture(_ d: MTLDevice, _ q: MTLCommandQueue, _ name: String, mips: Bool) throws -> MTLTexture { try autoreleasepool {
         let b = try Bitmap(Files.bundled(name)), t = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm, width: b.w, height: b.h, mipmapped: mips); t.storageMode = .shared; t.usage = .shaderRead
         guard let x = d.makeTexture(descriptor: t) else { throw CocoaError(.fileReadTooLarge) }
         x.replace(region: MTLRegionMake2D(0, 0, b.w, b.h), mipmapLevel: 0, withBytes: b.bytes, bytesPerRow: b.row)
         if mips, let c = q.makeCommandBuffer(), let e = c.makeBlitCommandEncoder() { e.generateMipmaps(for: x); e.endEncoding(); c.commit() }
         return x
-    }
+    } }
 
     /// Which pictures of the landscape to show: the ones for the sun's height over Mount Diablo at this moment.
     static func hour(_ date: Date) -> (String, String, Float) {

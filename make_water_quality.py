@@ -3,7 +3,8 @@
 
   python3 make_water_quality.py <folder>     the folder keeps the downloads, so a second run is quick; needs shapely
 
-Test results: State Water Board, "Drinking Water Laboratory Analysis Results <year>" on data.ca.gov, one table a year.
+Test results from 2011: State Water Board, "Drinking Water Laboratory Analysis Results <year>" on data.ca.gov, one table a year.
+Before 2011: the board's EDT Library, three files of every result in the state (about 2.5 GB unpacked, read as a stream) and a list of the test sites.
 Service areas: EPA, Community Water System Service Areas (today's areas, used for every year).
 
 What counts
@@ -20,9 +21,16 @@ What counts
   pipe tests are not in the state's table: EBMUD_PIPES has the figure it publishes each year.
 - As the rules do for most substances, results are averaged by quarter and then over the year, at each test site; the site
   with the highest average speaks for the system. Nitrate and nitrite are judged by the highest single test.
+- The files before 2011 hold no tests from the pipes. Years where disinfection byproducts were only tested at the plant are marked, since
+  they are usually higher in the pipes.
+- One result over a limit at a treatment plant, when the tests before and after it found none, is dropped: the state calls such a result a
+  possible false positive. Not for bromate, which the treatment itself makes and which comes and goes. All three cases are from 1995 to 2001.
+- EBMUD's strontium-90 results of 1986 (20 to 330) are dropped: every other year has about 0, so they look like ordinary strontium filed wrong.
+- Years with no arsenic test are marked, and for the cities years with no test of disinfection byproducts: those are what comes closest
+  to its limit here, so without them there is too little to go on.
 - Limits are today's, for every year. An average over the limit here is not a finding of a violation.
 """
-import collections, concurrent.futures as cf, glob, gzip, json, os, re, struct, sys, time, urllib.parse, urllib.request
+import collections, concurrent.futures as cf, csv, glob, gzip, io, json, os, re, shutil, struct, sys, time, urllib.parse, urllib.request, zipfile
 import shapely
 from shapely.geometry import MultiPoint, Point, Polygon, shape
 from shapely.ops import unary_union
@@ -30,8 +38,10 @@ from shapely.ops import unary_union
 ROOT = os.path.dirname(os.path.abspath(__file__))
 CKAN = 'https://data.ca.gov/api/3/action/'
 PACKAGE = 'drinking-water-open-environmental-data-project-march-23-2023-workshop'
+EDT = 'https://www.waterboards.ca.gov/drinking_water/certlic/drinkingwater/documents/edtlibrary/'
 AREAS = 'https://services.arcgis.com/cJ9YHowT8TU7DUyn/arcgis/rest/services/Water_System_Boundaries/FeatureServer/0/query?'
 EBMUD, DSRSD, ZONE7, CCWD = 'CA0110005', 'CA0110009', 'CA0110010', 'CA0710003'
+FIRST = 1988                                               # the years before it have too few tests to say for every system
 FILTERS = [{'Principal County Served': 'CONTRA COSTA'}, *({'Water System Number': n} for n in (EBMUD, DSRSD, ZONE7))]
 
 NAMES = {EBMUD: 'EBMUD', DSRSD: 'Dublin San Ramon Services District', CCWD: 'Contra Costa Water District', 'CA0710001': 'City of Antioch',
@@ -58,6 +68,13 @@ SINGLE = set(map(key, ['NITRATE', 'NITRATE (AS NO3)', 'NITRITE', 'NITRATE-NITRIT
 PLAIN = {'TTHM': 'trihalomethanes', 'TOTALHALOACETICACIDS(HAA5)': 'haloacetic acids', 'NITRATE(ASNO3)': 'nitrate', 'NITRATE-NITRITE': 'nitrate', 'CHROMIUM,HEX': 'chromium-6',
          'DICHLOROMETHANE': 'dichloromethane', 'DI(2-ETHYLHEXYL)PHTHALATE': 'the plasticizer DEHP', 'COMBINEDURANIUM': 'uranium', 'COMBINEDRADIUM(-226&-228)': 'radium', '38-STRONTIUM-90': 'strontium-90', 'METHYLTERT-BUTYLETHER': 'MTBE', 'BERYLLIUM,TOTAL': 'beryllium', 'THALLIUM,TOTAL': 'thallium', 'DI(2-ETHYLHEXYL)ADIPATE': 'the plasticizer DEHA', 'TOTALRADIUMFORNTNCPER§64442(B)(3)': 'radium', '1,2,3-TRICHLOROPROPANE': '1,2,3-TCP'}
 UNIT = {'UG/L': 'ppb', 'MG/L': 'ppm', 'NG/L': 'ppt', 'PCI/L': 'pCi/L', 'MFL': 'million fibers a liter'}
+
+# The EDT Library's substance codes where its name differs from the later tables' name; the rest are matched by name.
+OLD_CODES = {'82080': 'TTHM', 'A-049': 'TOTAL HALOACETIC ACIDS (HAA5)', '00620': 'NITRITE', 'A-029': 'NITRATE-NITRITE', '00951': 'FLUORIDE', '01012': 'BERYLLIUM, TOTAL', '01034': 'CHROMIUM',
+             '01032': 'CHROMIUM, HEX', '01059': 'THALLIUM, TOTAL', '01097': 'ANTIMONY, TOTAL', '34536': 'O-DICHLOROBENZENE', '34571': 'P-DICHLOROBENZENE', '34301': 'CHLOROBENZENE',
+             '81551': 'XYLENES, TOTAL', '34561': '1,3-DICHLOROPROPENE', '81611': 'TRICHLOROTRIFLUOROETHANE', '46491': 'METHYL TERT-BUTYL ETHER', 'A-001': 'THIOBENCARB (BOLERO)', '39340': 'BHC-GAMMA',
+             '28012': 'COMBINED URANIUM', '77825': 'LASSO', '38761': '1,2-DIBROMO-3-CHLOROPROPANE', '77651': 'ETHYLENE DIBROMIDE', '39045': '2,4,5-TP', '39516': 'TOTAL POLYCHLORINATED BIPHENYLS (PCB)',
+             '34676': '2,3,7,8-TCDD', '13501': '38-STRONTIUM-90', '11503': 'COMBINED RADIUM (-226 & -228)'}
 
 
 def get(url, tries=4):
@@ -100,6 +117,82 @@ def download(folder):
     return sorted(map(int, tables)), results, cached(os.path.join(folder, 'areas.json'), lambda: get(AREAS + urllib.parse.urlencode(box)))
 
 
+def dbf(f):
+    head = f.read(32)
+    count, start, size = struct.unpack('<IHH', head[4:12])
+    fields, at = [], 1
+    for _ in range((start - 33) // 32):
+        d = f.read(32)
+        if d[0] == 13:
+            break
+        fields.append((d[:11].split(b'\0')[0].decode(), at, d[16]))
+        at += d[16]
+    f.read(start - 32 - 32 * (len(fields) + (d[0] == 13)))
+    for _ in range(count):
+        r = f.read(size)
+        yield {name: r[a:a + n].decode('latin1').strip() for name, a, n in fields}
+
+
+def archive(folder, results):
+    """The results before 2011, in the shape of the later tables' rows."""
+    def fetch(name):
+        path = os.path.join(folder, name)
+        if not os.path.exists(path):
+            with urllib.request.urlopen(urllib.request.Request(EDT + name, headers={'User-Agent': 'Mozilla/5.0'}), timeout=280) as r, open(path + '.part', 'wb') as f:
+                shutil.copyfileobj(r, f)
+            os.replace(path + '.part', path)
+        return path
+
+    def inside(name, ending):
+        z = zipfile.ZipFile(fetch(name))
+        return z.open(next(n for n in z.namelist() if n.endswith(ending)))
+
+    systems = {}
+    for r in results:
+        if r['Water System Classification'] == 'C':
+            systems[r['Water System Number'][2:]] = r
+    sites = {r['PRI_STA_C']: r for r in dbf(inside('siteloc_as_dbf.zip', '.dbf')) if r['SYSTEM_NO'] in systems}
+
+    def ours():
+        out = []
+        for open_it in (lambda: inside('chemxarc_as_csv.zip', '.csv'), lambda: inside('chemarch_as_csv.zip', '.csv'), lambda: open(fetch('chemhist.csv'), 'rb')):
+            with open_it() as f:
+                for line in io.TextIOWrapper(f, 'latin1'):
+                    if line[1:line.find('"', 1)] in sites:
+                        site, day, *_, code, sign, value = next(csv.reader([line]))
+                        out.append([site, day.split()[0], code, sign, value])
+        return out
+
+    limits = {key(r['Analyte Name']): (r['Analyte Name'], r['MCL'], r['Units of Measure']) for r in results if r['MCL']}
+    codes = {}
+    for c in dbf(inside('pre_2016_storet.zip', '.dbf')):
+        name, old = key(OLD_CODES.get(c['STORE_NUM'], c['CHEMICAL__'])), float(c['MCL'] or 0)
+        if name in limits and (old or c['STORE_NUM'] in OLD_CODES):
+            codes[c['STORE_NUM']] = (*limits[name], limits[name][1] / old if old else 1)   # the same limit in another unit gives the factor between the units
+    assert not set(OLD_CODES) - set(codes), set(OLD_CODES) - set(codes)
+    out = []
+    for site, day, code, sign, value in cached(os.path.join(folder, 'before_2011.json'), ours):
+        if code not in codes or sign == '-' or not value:
+            continue
+        s, (name, limit, unit, factor) = sites[site], codes[code]
+        n, point = 'CA' + s['SYSTEM_NO'], site[-3:]
+        month, date, year = map(int, day.split('/'))
+        label, code = s['SOURCE_NAM'].upper(), f'{n}_{point}_{point}'
+        plant = s['STATUS'][-1:] == 'T' and s['STATUS'] != 'PT' or re.search(r'\bW?TP\b', label)
+        kind = 'IN' if re.search(r'\bRAW\b|INTAKE', label) else 'CC' if s['STATUS'] == 'PT' else 'TP' if plant else 'WL' if s['WATER_TYPE'] == 'G' else 'IN'
+        out.append({**systems[s['SYSTEM_NO']], 'PS Code': code, 'Facility Type': kind, 'Sampling Point Name': label, 'Sample Date': f'{year}-{month:02}-{date:02}',
+                    'Analyte Name': name, 'MCL': limit, 'Units of Measure': unit, 'Result': 0 if sign == '<' else float(value) * factor})
+    after = collections.defaultdict(list)
+    for r in out:
+        after[r['PS Code'], r['Analyte Name']].append(r)
+    drop = {id(r) for r in out if r['Analyte Name'] == '38-STRONTIUM-90' and r['Sample Date'][:4] == '1986'}
+    for (_, name), tests in after.items():
+        tests.sort(key=lambda r: r['Sample Date'])
+        if tests[0]['Facility Type'] == 'TP' and name != 'BROMATE':
+            drop |= {id(b) for a, b, c in zip(tests, tests[1:], tests[2:]) if b['Result'] > b['MCL'] and not a['Result'] and not c['Result']}
+    return [r for r in out if id(r) not in drop and int(r['Sample Date'][:4]) >= FIRST - 2]
+
+
 def tests_by_year(results):
     """{system: {year: {substance: {site: {'v': [(quarter, share of the limit, value)], 'w': at the well}}}}} and {system: {year: [lead]}}"""
     T = collections.defaultdict(lambda: collections.defaultdict(lambda: collections.defaultdict(dict)))
@@ -120,7 +213,7 @@ def tests_by_year(results):
             lead[n][year].append(r['Result'] or 0)
         if not r['MCL'] or name in LOOKS | PARTS | RADIATION | NOTICE:
             continue
-        if name == 'NITRITE' and (n, r['Sample Date']) in twice or n == EBMUD and name in BYPRODUCTS:
+        if name == 'NITRITE' and (n, r['Sample Date']) in twice or n == EBMUD and year in EBMUD_PIPES and name in BYPRODUCTS:
             continue
         well = kind == 'WL' or kind == 'TP' and 'WELL' in r['Sampling Point Name'].upper()     # a chlorinator on one well is still that well
         if not (kind in ('TP', 'DS', 'ST') or well or kind == 'CC' and site in TREATED_CONNECTIONS):
@@ -148,22 +241,29 @@ def judge(name, s):
     return sum(sum(x) / len(x) for x in q.values()) / len(q)
 
 
-def year_result(tests, year):
-    """[substances, [[name, value, unit, limit, percent of the limit, tests at that site, 1 = at the well, year tested], ... highest first, up to 3]]"""
-    out, tested = {}, set()
+def year_result(tests, year, city):
+    """[substances, [[name, value, unit, limit, percent of the limit, tests at that site, 1 = at the well, year tested], ... highest first, up to 3],
+    lead or 0, 1 = byproducts tested at the plant only + 2 = no arsenic test + 4 = a city with no byproducts test]"""
+    out, tested, marks = {}, set(), 2 + 4 * city
     for name in {name for y in range(year - 2, year + 1) for name in tests.get(y, {})}:
         y = max(y for y in range(year - 2, year + 1) if name in tests.get(y, {}))
         sites = tests[y][name]
         for best in ([lambda s: s['pipe']] if name in BYPRODUCTS else []) + [lambda s: not s['w']]:
             sites = {k: s for k, s in sites.items() if best(s)} or sites
+        if name in BYPRODUCTS:
+            marks &= ~4
+        if name in BYPRODUCTS and not any(s['pipe'] or s['w'] for s in sites.values()):
+            marks |= 1
+        if name == 'ARSENIC':
+            marks &= ~2
         s = max(sites.values(), key=lambda s: judge(name, s) / s['limit'])
-        v, label = judge(name, s), PLAIN.get(name, name.lower())
+        v, label = judge(name, s), PLAIN.get(name, name.lower().removesuffix(',total'))
         tested.add(label)
         percent = 100 * v / s['limit']
         row = [label, float(f'{v:.3g}'), s['unit'], s['limit'], 101 if 100 < percent < 101 else round(percent), 0 if 'report' in sites else len(s['v']), int(s['w']), y]
         if row[4] > 0 and (label not in out or (y, row[4]) > (out[label][7], out[label][4])):
             out[label] = row
-    return [len(tested), sorted(out.values(), key=lambda r: -r[4])[:3]]
+    return [len(tested), sorted(out.values(), key=lambda r: -r[4])[:3], 0, marks]
 
 
 def p90(v):
@@ -219,7 +319,8 @@ def places(geo, wanted):
 
 def main(folder):
     years, results, geo = download(folder)
-    T, lead = tests_by_year(results)
+    T, lead = tests_by_year(results + archive(folder, results))
+    years = [*range(FIRST, years[0]), *years]
     info = {}
     for r in results:
         if r['Water System Classification'] == 'C' and r['Water System Number'] not in PLANTS | {ZONE7}:
@@ -234,9 +335,9 @@ def main(folder):
         by = {}
         for y in years:
             if any(T[n].get(y - k) for k in range(3)):
-                by[y] = year_result(T[n], y)
+                by[y] = year_result(T[n], y, n in BLENDED)
                 if len(lead[n].get(y, [])) >= 5:
-                    by[y].append([p90(lead[n][y]), len(lead[n][y])])
+                    by[y][2] = [p90(lead[n][y]), len(lead[n][y])]
         systems.append({'id': n, 'n': NAMES.get(n, title(name)), **({'t': SHORT[n]} if n in SHORT else {}), 'pop': int(people), **P[n], 'y': by})
     json.dump({'years': years, 'to': max(r['Sample Date'] for r in results), 'systems': systems}, open(os.path.join(ROOT, 'sys/water_quality.json'), 'w'), separators=(',', ':'))
     print(len(systems), 'systems,', years[0], 'to', years[-1])

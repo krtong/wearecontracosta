@@ -93,7 +93,7 @@ const fragmentShader = `
 
 export function createCreeks({ THREE, parent, camera, renderer, url, mask, span, curve = 0, changed = () => {} }) {
   const group = new THREE.Group(), lin = c => Math.pow(c / 255, 2.2) * DAY, still = matchMedia('(prefers-reduced-motion: reduce)').matches;
-  const material = new THREE.ShaderMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide, defines: { SUN: 'normalize(vec3(-0.4959, 0.7771, 0.3874))', CLOUDY: '5.0', TREES: TREES.toFixed(1), CURVE: curve.toExponential(8) }, vertexShader, fragmentShader,
+  const material = new THREE.ShaderMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide, defines: { SUN: 'normalize(vec3(-0.7070, 0.5577, 0.4349))', CLOUDY: '5.0', TREES: TREES.toFixed(1), CURVE: curve.toExponential(8) }, vertexShader, fragmentShader,
     uniforms: { line: { value: 2 }, mask: { value: mask }, span: { value: new THREE.Vector2(...span) }, pixel: { value: 1 }, time: { value: 0 }, tone: { value: new THREE.Vector3(...TONE.map(lin)) }, crown: { value: new THREE.Vector3(...CROWN.map(lin)) }, sky: { value: new THREE.Vector3(...SKY) } } });
   group.visible = false; group.renderOrder = 1; parent.add(group);
   let job = null, near = false; const at = new THREE.Vector3();

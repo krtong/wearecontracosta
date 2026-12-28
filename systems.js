@@ -39,13 +39,7 @@ body.ccsys #bar { display: none; } @media (min-width: 701px) { #syscard.all { le
 #syskey i { flex: none; width: 14px; height: 10px; border-radius: 50%; } #syskey i.kdot { width: 10px; margin: 0 2px; } #syskey i.kline { width: 20px; height: 4px; border-radius: 2px; } #syskey i.karea { border-radius: 3px; opacity: .75; }
 #syscard svg { display: block; width: 100%; height: 54px; margin: 2px 0 1px; } #syscard .ax { display: flex; justify-content: space-between; font-size: 10.5px; color: #9aa3ad; margin-bottom: 6px; }
 #sysyear { position: fixed; left: 50%; bottom: calc(14px + env(safe-area-inset-bottom)); transform: translateX(-50%); z-index: 19; display: flex; align-items: center; gap: 10px; width: min(520px, calc(100% - 40px)); box-sizing: border-box; padding: 7px 14px; color: #eef0f2; font: 600 13px 'Public Sans', system-ui, -apple-system, Segoe UI, sans-serif; background: rgba(16,14,11,.86); border: 1.5px solid #b8924e; border-radius: 11px; }
-#sysyear input { flex: 1; min-width: 0; accent-color: #f2b65a; } #sysyear output { min-width: 58px; text-align: right; font-variant-numeric: tabular-nums; }
-@media (max-width: 700px) {
-  #sysyear { bottom: calc(6px + env(safe-area-inset-bottom)); width: calc(100% - 12px); } body.sysyears #syscard { bottom: calc(54px + env(safe-area-inset-bottom)); }
-  #syscard { left: 6px; right: 6px; width: auto; top: auto; bottom: calc(6px + env(safe-area-inset-bottom)); max-height: 34%; padding: 8px 11px 7px; border-radius: 11px; font-size: 12.5px; line-height: 1.38; }
-  #syscard h2 { font-size: 15px; margin: 1px 24px 2px 0; }
-  #syskey { left: 9px; top: calc(30px + env(safe-area-inset-top)); font-size: 11px; padding: 13px 5px 4px; } #syskey .kr { padding: 2.5px 4px; gap: 7px; }
-}`; document.head.append(css);
+#sysyear input { flex: 1; min-width: 0; accent-color: #f2b65a; } #sysyear output { min-width: 58px; text-align: right; font-variant-numeric: tabular-nums; }`; document.head.append(css);
 
 const $ = s => document.querySelector(s), F = 'system-ui, -apple-system, Segoe UI, sans-serif';
 const esc = t => String(t).replace(/[&<>"]/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[m]);

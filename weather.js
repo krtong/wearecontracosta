@@ -45,8 +45,7 @@ const css = document.createElement('style'); css.textContent = `
 #wxtrack .t { position: absolute; top: 40px; transform: translateX(-50%); white-space: nowrap; pointer-events: none; }
 #wxtrack .tk { position: absolute; top: 26px; width: 1px; height: 10px; background: rgba(255,255,255,.25); pointer-events: none; }
 #wxtrack .hd { position: absolute; top: 12px; width: 2px; height: 38px; margin-left: -1px; background: #fff; border-radius: 1px; pointer-events: none; }
-#wxtrack .lb { position: absolute; top: -14px; transform: translateX(-50%); font-weight: 600; color: #eef0f2; white-space: nowrap; }
-@media (max-width: 700px) { #wxtrack { font-size: 8.5px; } #wxtrack .rail { top: 18px; } #wxtrack .t { top: 25px; } #wxtrack .tk { top: 14px; } #wxtrack .hd { top: 6px; height: 26px; } #wxtrack .lb { top: -12px; } }`;
+#wxtrack .lb { position: absolute; top: -14px; transform: translateX(-50%); font-weight: 600; color: #eef0f2; white-space: nowrap; }`;
 document.head.append(css);
 
 // ---- places: UTM zone 10 <-> latitude/longitude (WGS84; the county grid is NAD83, within a metre or two here)
@@ -834,7 +833,7 @@ function restore() { lights.hemi.intensity = keep.hemiI; lights.hemi.color.copy(
 // Labels on/off on the Weather tab: one button left of the bar's arrows turns the town names, their temperature
 // circles and the town lines off together, for a clean view of the sky and the land; remembered between visits, Weather only
 let wxLabels = (() => { try { return localStorage.getItem('cc-wxlabels') !== 'off'; } catch (e) { return true; } })(), labBtn = null;
-{ const s = document.createElement('style'); s.textContent = '#wxlab { flex: none; align-self: center; margin-right: 6px; background: rgba(255,255,255,.06); color: #eef0f2; border: 1px solid rgba(255,255,255,.14); border-radius: 9px; padding: 5px 9px; font: inherit; font-size: 12.5px; cursor: pointer; white-space: nowrap; } #wxlab:hover { background: rgba(255,255,255,.14); } #wxlab.off { color: #9aa3ad; } #wxlab.off { text-decoration: line-through; } @media (max-width: 700px) { #wxlab { padding: 3px 7px; font-size: 10px; border-radius: 7px; } }'; document.head.append(s); }
+{ const s = document.createElement('style'); s.textContent = '#wxlab { flex: none; align-self: center; margin-right: 6px; background: rgba(255,255,255,.06); color: #eef0f2; border: 1px solid rgba(255,255,255,.14); border-radius: 9px; padding: 5px 9px; font: inherit; font-size: 12.5px; cursor: pointer; white-space: nowrap; } #wxlab:hover { background: rgba(255,255,255,.14); } #wxlab.off { color: #9aa3ad; } #wxlab.off { text-decoration: line-through; }'; document.head.append(s); }
 const showLabels = () => { window.ccLabels = active && !wxLabels ? false : !window.ccLayers || window.ccLayers.towns !== false; window.ccWxBare = active && !wxLabels;
   if (labBtn) { labBtn.classList.toggle('off', !wxLabels); labBtn.setAttribute('aria-pressed', wxLabels); labBtn.title = wxLabels ? 'Hide town names, temperatures and town lines' : 'Show town names, temperatures and town lines'; } cc.kick(3); cc.controls.dispatchEvent({ type: 'change' }); };
 const tab = { id: 'weather', label: 'Weather',

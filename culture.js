@@ -33,16 +33,7 @@ const css = document.createElement('style'); css.textContent = `
 #culkm { display: none; position: absolute; right: 0; bottom: calc(100% + 10px); min-width: 210px; background: rgba(14,16,20,.94); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); border: 1px solid rgba(255,255,255,.14); border-radius: 11px; padding: 5px; }
 #culkey.open #culkm { display: block; }
 #culkm button { display: flex; align-items: center; gap: 9px; width: 100%; background: none; border: 0; color: #eef0f2; font: 12.5px system-ui, -apple-system, Segoe UI, sans-serif; padding: 6px 8px; border-radius: 7px; cursor: pointer; text-align: left; }
-#culkm button:hover { background: rgba(255,255,255,.07); } #culkm button.on { background: rgba(255,255,255,.13); } #culkm em { margin-left: auto; font-style: normal; color: #9aa3ad; font-size: 11px; }
-@media (max-width: 700px) {
-  #culcard { left: 6px; right: 6px; width: auto; top: auto; bottom: calc(52px + env(safe-area-inset-bottom)); max-height: 34%; padding: 7px 10px 6px; border-radius: 11px; font-size: 11px; line-height: 1.38; }
-  #culcard .k { font-size: 8.5px; } #culcard h2 { font-size: 12px; margin: 1px 22px 1px 0; } #culcard .m { font-size: 10px; margin-bottom: 3px; } #culcard p { margin-bottom: 4px; }
-  #culcard a { font-size: 9.5px; } #culcard #cux { font-size: 16px; right: 3px; top: 2px; }
-  #cultrack { font-size: 8.5px; } #cultrack .rail { top: 18px; } #cultrack .t { top: 25px; } #cultrack .mt { top: 13px; height: 10px; }
-  #cultrack .ev { width: 6px; height: 6px; margin: -3px 0 0 -3px; } #cultrack .ev::after { inset: -7px; } #cultrack .hd { top: 6px; height: 26px; } #cultrack .lb { top: -12px; }
-  #culkey { position: fixed; right: 8px; top: calc(8px + env(safe-area-inset-top)); transform: none; } #culkey > button { font-size: 10px; padding: 4px 8px; border-radius: 7px; background: rgba(14,16,20,.78); }
-  #culkm { bottom: auto; top: calc(100% + 6px); } #culkm button { font-size: 11px; padding: 5px 7px; }
-}`; document.head.append(css);
+#culkm button:hover { background: rgba(255,255,255,.07); } #culkm button.on { background: rgba(255,255,255,.13); } #culkm em { margin-left: auto; font-style: normal; color: #9aa3ad; font-size: 11px; }`; document.head.append(css);
 
 const $ = s => document.querySelector(s);
 const esc = t => String(t).replace(/[&<>"]/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[m]);

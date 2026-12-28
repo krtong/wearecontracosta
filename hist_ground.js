@@ -1,4 +1,4 @@
-import { historyURL } from './hist_water.js?v=3';
+import { historyURL } from './hist_water.js?v=4';
 import { meldEdges } from './seams.js';
 import { sheetStore } from './sheets.js';
 import { franksStage, intersectsFranks, paintFranks, tractYears } from './hist_franks.js';

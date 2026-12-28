@@ -9,10 +9,12 @@ self.addEventListener('install', () => self.skipWaiting());
 self.addEventListener('activate', e => e.waitUntil(self.clients.claim()));
 self.addEventListener('fetch', e => {
   const r = e.request; if (r.method !== 'GET') return;
-  const u = new URL(r.url); if (u.origin !== self.location.origin) return;
+  const u = new URL(r.url);
+  const away = u.origin !== self.location.origin; // map files kept outside the site ("elsewhere" in hist/catalog.json) are saved the same way
+  if (away && !(u.search.startsWith('?v=') && /\/hist\/[a-z]+_[\d_]+\.(webp|avif|bin)$/.test(u.pathname))) return;
   if (r.mode === 'navigate') { man = null; getMan(); return; } // a page load: the page itself from the network, and a fresh list
   const p = u.pathname;
-  if (/\/(tpk_naip|hist)\/[^/]+\.(webp|avif|json)$/.test(p) && !p.endsWith('catalog.json') && !p.endsWith('manifest.json')) {
+  if (away || /\/(tpk_naip|hist)\/[^/]+\.(webp|avif|json)$/.test(p) && !p.endsWith('catalog.json') && !p.endsWith('manifest.json')) { // away files have passed their own test above
     e.respondWith(caches.open(C).then(async c => { const hit = await c.match(r); if (hit) return hit;
       const res = await fetch(r); if (res.ok) { c.put(r, res.clone()).catch(() => { });
         if (u.search) c.keys(r, { ignoreSearch: true }).then(ks => ks.forEach(k => { if (new URL(k.url).search !== u.search) c.delete(k); })).catch(() => { }); } // a History map rebuilt under a new ?v= replaces the old copy

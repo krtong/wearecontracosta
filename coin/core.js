@@ -31,7 +31,7 @@ const R = 1, T = 0.11, AR = 0.022, DEP = 0.9; // radius, coin thickness, raised 
 // side facing the viewer is drawn (side(), below).
 const SEG = 720, REEDS = 150, RSEG = PHONE ? 288 : SEG;
 const renderer = new THREE.WebGLRenderer({ canvas: cv, antialias: true, alpha: true, stencil: true });
-renderer.setPixelRatio(Math.min(E.dpr, 2)); renderer.setClearColor(0x000000, 0);
+let sharp = Math.min(E.dpr, PHONE ? 3 : 2); renderer.setPixelRatio(sharp); renderer.setClearColor(0x000000, 0);
 renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.05;
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(28, 1, 0.1, 50);
@@ -198,6 +198,11 @@ const drawBar = now => { if (!BAR || barOff) return;   // once faded out after l
   if (!BAR.roundRect) BAR.roundRect = function (x, y, rw, rh) { this.rect(x, y, rw, rh); };
   BAR.globalAlpha = barA; BAR.fillStyle = 'rgba(255,255,255,.13)'; BAR.beginPath(); BAR.roundRect(0, 0, w, h, h / 2); BAR.fill();
   BAR.fillStyle = '#cfd8df'; BAR.beginPath(); BAR.roundRect(0, 0, Math.max(h, w * barP / 100), h, h / 2); BAR.fill(); };
+// a phone draws the coin at its screen's own sharpness, and at 2 pixels per point if that is too slow: the middle one of 30 frame
+// times is over 25 ms. Single late frames, while the page is busy loading, don't count, nor do frames that waited for the page
+const times = []; let drewLast = false;
+const keepPace = (dt, drew) => { if (drew && drewLast) times.push(dt); drewLast = drew; if (times.length < 30) return;
+  if (times.sort((a, b) => a - b)[15] > .025) { sharp = 2; renderer.setPixelRatio(sharp); renderer.setSize(E.w, E.h, false); } times.length = 0; };
 renderer.setAnimationLoop(() => {
   const now = performance.now(), dt = Math.min(.25, (now - last) / 1000); last = now;   // keeps its true pace even when the busy page makes frames late
   if (fly && fly.wait) { th += speed(th) * dt * Math.PI / 180;   // keep the natural spin, always the same way round, until a face (either: both are the same) turns to the viewer
@@ -214,7 +219,7 @@ renderer.setAnimationLoop(() => {
   else if (fixed === fixed) th = fixed * Math.PI / 180; else th += speed(th) * dt * Math.PI / 180;
   coin.rotation.y = th; const show = PHONE ? side() : [true, true]; panes.forEach((m, i) => { m.visible = FADE.value > .003 && show[i]; });   // a clear window costs nothing: skip its ray march
   sides.forEach((L, i) => { for (const m of L) m.visible = show[i]; });
-  const draw = !E.wait || !E.wait(); if (draw) { renderer.render(scene, camera); E.drew && E.drew(); }
+  const draw = !E.wait || !E.wait(); if (draw) { renderer.render(scene, camera); E.drew && E.drew(); } if (PHONE && !fly && sharp > 2) keepPace(dt, draw);
   // during the hand-off, tell the page how big the opening is on screen (radius in CSS pixels), so the county never outgrows it
   if (fly) E.emit({ open: R / (camera.position.z - T / 2) * (E.h / 2) / Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) }); // the coin's outer edge
   if (th >= Math.PI * 2 && !isTurned) { isTurned = true; E.emit('turned'); }

@@ -164,7 +164,7 @@ function names(w, h) {
     if (ok) T.push(ok[2]); if (ok || e) placed.push({ x, y, d: e ? [dx, dy] : null, t: ok ? t : '', tx: ok && ok[0], ty: ok && ok[1], font, f }); }
 }
 function frame(t) {
-  const dpr = Math.min(devicePixelRatio, 2), w = innerWidth, h = innerHeight, cw = Math.round(w * dpr), ch = Math.round(h * dpr);
+  const dpr = Math.min(devicePixelRatio, PHONE ? 3 : 2), w = innerWidth, h = innerHeight, cw = Math.round(w * dpr), ch = Math.round(h * dpr);
   if (!cv) { cv = newCanvas(); g2 = cv.getContext('2d'); cv.style.display = ''; } if (cv.width !== cw || cv.height !== ch) { cv.width = cw; cv.height = ch; lastKey = ''; }
   if (!D) return; const { camera } = cc, k = cur + (yb ? yb.firstChild.value : '') + '/' + D.feats.indexOf(sel) + [...off] + camera.matrixWorld.elements.join() + camera.projectionMatrix.elements[0] + w + h + towns().map(b => (b[0] | 0) + ',' + (b[1] | 0));
   if (window.ccPinBoxes !== mine) { window.ccPinBoxes = mine; window.ccPinSig = 'sys' + mine.map(b => (b[0] | 0) + ',' + (b[1] | 0)).join(); } // town names step aside for the dots (bounds.js)

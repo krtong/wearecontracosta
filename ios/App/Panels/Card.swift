@@ -3,7 +3,10 @@ import SwiftUI
 /// The open story, just above the bar. It opens as a short strip (topic, title, date, place); a tap shows the rest. A swipe goes to the next.
 struct Card: View {
     let board: Board, story: Story, most: CGFloat
-    @State private var rest = false, copied = false, slide: CGFloat = 0, height: CGFloat = 0
+    @State private var rest = false
+    @State private var copied = false
+    @State private var slide: CGFloat = 0
+    @State private var height: CGFloat = 0
     @Environment(\.openURL) private var openURL
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {

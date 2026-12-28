@@ -6,33 +6,6 @@ import simd
     var body: some Scene { WindowGroup { Screen().preferredColorScheme(.dark) } }
 }
 
-struct Screen: View {
-    @State private var seal: UIImage?
-    @State private var landed = false
-    @State private var problem: String?
-    @State private var home = 0
-    var body: some View {
-        ZStack(alignment: .topLeading) {
-            MapScreen(home: home, seal: $seal, landed: $landed, problem: $problem).ignoresSafeArea()
-            if landed, let seal {
-                Button { home += 1 } label: { Image(uiImage: seal).resizable().frame(width: 76, height: 76) }
-                    .buttonStyle(.plain).accessibilityLabel("Show the whole county").padding(.leading, 10)
-            }
-            if let problem { Text(problem).multilineTextAlignment(.center).padding().frame(maxWidth: .infinity, maxHeight: .infinity) }
-        }.background(Color(red: 16 / 255, green: 20 / 255, blue: 24 / 255).ignoresSafeArea())
-    }
-}
-
-struct MapScreen: UIViewRepresentable {
-    let home: Int; @Binding var seal: UIImage?; @Binding var landed: Bool; @Binding var problem: String?
-    final class Memo { var home = 0 }
-    func makeCoordinator() -> Memo { Memo() }
-    func makeUIView(context: Context) -> MapView {
-        let v = MapView(); v.start(seal: { seal = $0 }, landed: { landed = true }, problem: { problem = $0 }); return v
-    }
-    func updateUIView(_ v: MapView, context: Context) { if context.coordinator.home != home { context.coordinator.home = home; v.renderer?.home() } }
-}
-
 /// The map on screen and the fingers on it: one finger moves it; two zoom, turn and, moved up or down together, tilt it; a double tap zooms in.
 final class MapView: UIView {
     override class var layerClass: AnyClass { CAMetalLayer.self }

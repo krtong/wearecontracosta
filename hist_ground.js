@@ -40,16 +40,19 @@ async function build() {
   const atlases = new Map(), KEEP = phone ? 4 : 6, N = z => z <= 3 ? 2 ** z : 8;
   const resolveAtlas = key => cat.aliases?.[key] || key, AV = new Set(L.filter(l => l.avif).map(l => String(l.i))), fileOf = id => 'hist/' + id + (/^a_[89]/.test(id) || AV.has(id.slice(id.lastIndexOf('_') + 1)) ? '.avif' : '.webp');
   const crags = (z, x, y, i) => z === 9 && AT.has(`a_9_${x >> 3}_${y >> 3}_${i}`); // rocky ground has pictures of its own at 0.6 m per dot
+  // a sheet let go is closed 4 s later, once nothing reads it any more. Asked for again before that, it comes back as it is: nearby tiles take turns between more sheets than are kept, and opening the same sheet again and again held dozens of copies at once
+  const leaving = new Map(), letGo = (id, q) => leaving.set(id, { q, timer: setTimeout(() => { leaving.delete(id); q.then(im => im && im.close && im.close()); }, 4000) });
   let used = 0; // a sheet not asked for in 6 s: all are let go (the files stay on the device)
-  setInterval(() => { if (!atlases.size || performance.now() - used < 6000) return; for (const q of atlases.values()) q.then(im => im && im.close && setTimeout(() => im.close(), 4000)); atlases.clear(); }, 3000);
+  setInterval(() => { if (!atlases.size || performance.now() - used < 6000) return; for (const [id, q] of atlases) letGo(id, q); atlases.clear(); }, 3000);
   const atlas = (z, x, y, li) => { used = performance.now();
     const n = N(z), key = `a_${z}_${Math.floor(x/n)}_${Math.floor(y/n)}_${li}`;
     const id = resolveAtlas(key);
     if (!AT.has(id)) return null;
+    const back = leaving.get(id); if (back) { clearTimeout(back.timer); leaving.delete(id); atlases.set(id, back.q); }
     let p = atlases.get(id); if (p) atlases.delete(id); else p = fetch(historyURL(fileOf(id), cat)).then(r => r.ok ? r.blob() : null)
       .then(b => b && createImageBitmap(b, { premultiplyAlpha: 'none', colorSpaceConversion: 'none' })).catch(() => null)
-      .then(im => { if (!im) { fails++; if (atlases.get(id) === p) atlases.delete(id); } return im; }); // a failed download is counted (so no tile drawn without it is saved for later visits) and asked for again next time
-    atlases.set(id, p); while (atlases.size > KEEP) { const [k, q] = atlases.entries().next().value; atlases.delete(k); q.then(im => im && im.close && setTimeout(() => im.close(), 4000)); }
+      .then(im => { if (!im) { fails++; if (atlases.get(id) === p) atlases.delete(id); if (leaving.get(id)?.q === p) leaving.delete(id); } return im; }); // a failed download is counted (so no tile drawn without it is saved for later visits) and asked for again next time
+    atlases.set(id, p); while (atlases.size > KEEP) { const [k, q] = atlases.entries().next().value; atlases.delete(k); letGo(k, q); }
     return p.then(im => im && { im, sx: (x % n) * 256, sy: (y % n) * 256 }); };
   const cv = document.createElement('canvas'); cv.width = cv.height = 256; const g2 = cv.getContext('2d', { willReadFrequently: true });
   // one layer's 256x256 pixels for tile z/x/y; deeper than level 5 a layer with no tile there is read from its level-5 tile, cropped and enlarged

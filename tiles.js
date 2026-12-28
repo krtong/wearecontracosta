@@ -359,13 +359,13 @@ export async function setupTiles({ THREE, model, camera, renderer, maskT, shadeT
   const trim = () => { if (active) return; const keep = new Set(shown); for (const [key, c] of cache) { if (c.state === 'loading' || holdS.has(c.mesh) || keep.has(c.mesh) || key[0] < '5') continue;
     if (c.mesh) kill(c.mesh); if (c.next) kill(c.next.mesh); cache.delete(key); } };
   // rest: once nothing has been asked for in a while, the decoded sheets go (17 MB each; the files stay on the device and take a moment
-  // to decode again) and so do the tiles not seen for longest
+  // to decode again) and so do the tiles not seen for longest. Tiles the present view still asks for stay, or they would be drawn and thrown away over and over
   let restF = -1, restN = 0;
   const rest = () => { if (!active && queue.length && !hold && !window.ccLoading) { for (const k of queue) { const c = cache.get(k); if (c && !c.mesh) cache.delete(k); else if (c) c.re = false; } queue.length = 0; } // the map not shown asks for nothing
     if (inflight || queue.length || waiting.length || hold || outgoing.length || window.ccLoading) { restN = 0; return; }
     if (cache.size !== restF) { restF = cache.size; restN = 0; return; } if (++restN !== 3) return;
     for (const m of [sheets, landSheets, atlases]) { for (const v of m.values()) letGo(v); m.clear(); }
-    if (cache.size > RESTKEEP) { const seen = new Set(shown), old = [...cache].filter(([k, c]) => c.mesh && !c.next && c.state === 'ready' && !seen.has(c.mesh) && +k.split('/')[0] > 4).sort((a, b) => a[1].used - b[1].used);
+    if (cache.size > RESTKEEP) { const seen = new Set(shown), old = [...cache].filter(([k, c]) => c.mesh && !c.next && c.state === 'ready' && !seen.has(c.mesh) && frame - c.used > 2 && +k.split('/')[0] > 4).sort((a, b) => a[1].used - b[1].used);
       for (const [k, c] of old.slice(0, cache.size - RESTKEEP)) { kill(c.mesh); cache.delete(k); } restF = cache.size; } };
   setInterval(rest, 2000);
   // Camera clearance over reconstructed hills and former reservoir floors.

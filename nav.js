@@ -39,7 +39,7 @@ export function createNav({ THREE, camera, controls, ground, grid, cx, cy, flat,
     let y = 0; const H = window.ccHome; if (H) { const r = camera.position.distanceTo(t) / wide(H), a = THREE.MathUtils.lerp(60000, 3000, THREE.MathUtils.smoothstep(r, .7, 1.5)), b = THREE.MathUtils.lerp(40000, 2000, THREE.MathUtils.smoothstep(r, .3, 1));
       const l = Math.hypot(x - H.t.x, z - H.t.z), k = Math.max(0, l - a) / (l || 1) * .12, v = t.y - H.t.y; x -= (x - H.t.x) * k; z -= (z - H.t.z) * k; y = -Math.sign(v) * Math.max(0, Math.abs(v) - b) * .12; }
     t.y += y; camera.position.y += y; t.x = x; t.z = z; camera.position.x += x - x0; camera.position.z += z - z0; };
-  const wide = H => H.r * Math.max(1, (H.asp ||= camera.aspect) / camera.aspect); // the distance that shows the whole county; a phone turned upright needs more
+  const wide = H => (H.wide || H.r) * Math.max(1, (H.asp ||= camera.aspect) / camera.aspect); // the distance that shows the whole county; a phone turned upright needs more
   const farthest = () => { const H = window.ccHome; return H ? wide(H) * 1.7 : 4e5; };
 
   const base = controls.update.bind(controls);

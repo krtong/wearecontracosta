@@ -2,6 +2,7 @@
 // Tile files come from build_zoom.py: tiles/{z}/{x}/{y}.jpg and .png, listed in tiles/manifest.json.
 // The tiles are the county's top surface at every distance (index.html draws no whole-county ground mesh).
 import { meldEdges } from './seams.js';
+import { sheetStore } from './sheets.js';
 // Weather uniforms for tile sets made without them (all off)
 let WXOFF = null;
 // The light on every History map: 2 pm on a clear mid-April day, the sun 51 degrees high from 232 degrees, a little warm, and the
@@ -23,17 +24,14 @@ export async function setupTiles({ THREE, model, camera, renderer, maskT, shadeT
     const hdir = ext === 'png' && man.heights ? man.heights : base;
     const d = (await pack(hdir, packOf(key)))[key]; return `data:image/${ext === 'jpg' ? 'jpeg' : 'png'};base64,` + d[ext === 'jpg' ? 0 : 1];
   };
-  // decoded off the drawing thread. As a bitmap a sheet can be let go the moment it is no longer needed: an image element's 17 MB
-  // stayed until the browser got round to clearing it, and moving around the map piled up gigabytes
+  // decoded off the drawing thread. As a bitmap a sheet can be let go the moment it is no longer needed (sheets.js): an image
+  // element's 17 MB stayed until the browser got round to clearing it
   const loadImg = async u => { try { const r = await fetch(u); if (!r.ok) throw Error(u); return await createImageBitmap(await r.blob(), { premultiplyAlpha: 'none', colorSpaceConversion: 'none' }); }
     catch (e) { const im = new Image(); im.src = u; await im.decode(); return im; } };
-  const letGo = v => Promise.resolve(v).then(a => { for (const im of [a].flat()) if (im && im.close) setTimeout(() => im.close(), 4000); }).catch(() => { }); // tiles still being cut from it get a moment to finish
   // atlas sets (manifest atlas): one picture atlas p_<id>.webp and one lossless height atlas h_<id>.webp per level-3 area
-  // and level (t_<z> for the top levels), tile (x, y) at its offset inside; the last few atlases stay decoded
-  const atlases = new Map();
-  const atlas = id => { let v = atlases.get(id); if (v) atlases.delete(id); else v = Promise.all([loadImg(base + 'h_' + id + '.webp'), loadImg(base + 'p_' + id + '.webp')]);
-    atlases.set(id, v); /* a deep-level atlas decodes to 64 MB; phones keep one, plus the small whole-county ones (t_0..t_3) */
-    const deep = [...atlases.keys()].filter(k => k[0] !== 't'); while (deep.length > (lite ? 1 : 3)) { const k = deep.shift(); letGo(atlases.get(k)); atlases.delete(k); } return v; };
+  // and level (t_<z> for the top levels), tile (x, y) at its offset inside
+  const idle = lite ? 3000 : 6000, tops = sheetStore({ max: 8, idle, load: f => loadImg(base + f) }), // the whole-county levels: the picture and heights of four
+    atlases = sheetStore({ max: lite ? 2 : 6, idle, load: f => loadImg(base + f) }); // a deep level's picture unpacks to 64 MB
   // (willReadFrequently: cut on the processor. Otherwise the browser copies the whole 17 MB sheet to the graphics chip for each small tile)
   const cut = (im, i, j, w) => { const c = document.createElement('canvas'); c.width = c.height = w; c.getContext('2d', { willReadFrequently: true }).drawImage(im, i * w, j * w, w, w, 0, 0, w, w); return c; };
   // Small photo files (manifest fine: { from, levels, skip }): from level `from` up, f_<z>_<x>_<y>.avif holds 8 x 8 tiles, so a
@@ -43,25 +41,26 @@ export async function setupTiles({ THREE, model, camera, renderer, maskT, shadeT
   const parent = key => { const [z, x, y] = key.split('/').map(Number), k = Math.max(z - BASE, 0); return `${z - k}/${x >> k}/${y >> k}`; };
   const isFine = key => +key.split('/')[0] > BASE, small = z => FINE && z >= FINE.from;
   const landFile = (z, x, y) => `h_3_${x >> z - 3}_${y >> z - 3}_${z}.webp`, photoFile = (z, x, y) => `f_${z}_${x >> 3}_${y >> 3}.avif`;
-  const recent = (m, id, max, make) => { let v = m.get(id); if (v) m.delete(id); else { v = make(); v.catch(() => m.delete(id)); } m.set(id, v); while (m.size > max) { const k = m.keys().next().value; if (m !== lands) letGo(m.get(k)); m.delete(k); } return v; };
-  const sheets = new Map(), lands = new Map(), landSheets = new Map();
+  const recent = (m, id, max, make) => { let v = m.get(id); if (v) m.delete(id); else { v = make(); v.catch(() => m.delete(id)); } m.set(id, v); while (m.size > max) { const k = m.keys().next().value; m.delete(k); } return v; };
+  const sheets = sheetStore({ max: lite ? 4 : 16, idle, load: f => loadImg(base + f) }), landSheets = sheetStore({ max: lite ? 2 : 6, idle, load: f => loadImg(base + f) }), lands = new Map();
   const landOf = key => recent(lands, key, lite ? 24 : 96, async () => {
-    const [z, x, y] = key.split('/').map(Number), sh = z - 3, lf = landFile(z, x, y), im = await recent(landSheets, lf, lite ? 2 : 6, () => loadImg(base + lf));
-    const d = pixels(cut(im, x - ((x >> sh) << sh), y - ((y >> sh) << sh), man.nv)), h = new Float32Array(man.nv * man.nv); for (let i = 0; i < h.length; i++) h[i] = (d[i * 4] * 256 + d[i * 4 + 1]) / 50 - 60; return h; });
+    const [z, x, y] = key.split('/').map(Number), sh = z - 3, lf = landFile(z, x, y), got = await landSheets.take([lf]); let c;
+    try { const im = got.get(lf); if (!im) throw Error(lf); c = cut(im, x - ((x >> sh) << sh), y - ((y >> sh) << sh), man.nv); } finally { got.done(); }
+    const d = pixels(c), h = new Float32Array(man.nv * man.nv); for (let i = 0; i < h.length; i++) h[i] = (d[i * 4] * 256 + d[i * 4 + 1]) / 50 - 60; return h; });
   const smooth = (h, x0, y0, step) => { // Catmull-Rom through the heights: rows first, then columns. Neighbors share their edge points, so edges meet
     const n = man.nv, at = (a, o, s, u) => { const i = Math.min(n - 2, Math.floor(u)), f = u - i, g = k => a[o + s * k], b = g(i), c = g(i + 1), p = i ? g(i - 1) : 2 * b - c, q = i < n - 2 ? g(i + 2) : 2 * c - b; return b + .5 * f * (c - p + f * (2 * p - 5 * b + 4 * c - q + f * (3 * (b - c) + q - p))); };
     const t = new Float32Array(n * n), o = new Float32Array(n * n); for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) t[j * n + i] = at(h, j * n, 1, x0 + i * step);
     for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) o[j * n + i] = at(t, i, n, y0 + j * step); return o; };
   const finePair = async key => { const [z, x, y] = key.split('/').map(Number), k = Math.max(z - BASE, 0), m = (1 << k) - 1, id = photoFile(z, x, y);
     // the pictures of the tiles around it, so the edges meet: from the same sheet, and at the closest level from the next sheet too
-    const sheet = f => recent(sheets, f, lite ? 4 : 8, () => loadImg(base + f)), around = [-1, 0, 1].flatMap(dy => [-1, 0, 1].map(dx => [x + dx, y + dy]));
+    const around = [-1, 0, 1].flatMap(dy => [-1, 0, 1].map(dx => [x + dx, y + dy]));
     // only where a tile can be seen enlarged: the last two levels, and any tile with nothing sharper under it
     const close = z > LMAX - 2 || !has(`${z + 1}/${2 * x}/${2 * y}`) || !has(`${z + 1}/${2 * x + 1}/${2 * y + 1}`);
-    const next = !close || z < LMAX ? [] : [...new Set(around.filter(([i, j]) => has(`${z}/${i}/${j}`)).map(([i, j]) => photoFile(z, i, j)))].filter(f => f !== id), near = new Map();
-    const [h] = await Promise.all([landOf(parent(key)), sheet(id), ...next.map(async f => near.set(f, await sheet(f).catch(() => null)))]); await turn();
-    const p = await sheet(id); near.set(id, p); // asked for again: it may have been let go while the others loaded
-    const step = 1 / (1 << k), side = (man.nv - 1) * step, pic = cut(p, x & 7, y & 7, man.px);
-    if (close) meldEdges(pic.getContext('2d'), man.px, (dx, dy) => { const i = x + dx, j = y + dy, im = has(`${z}/${i}/${j}`) && near.get(photoFile(z, i, j)); return im ? { im, sx: (i & 7) * man.px, sy: (j & 7) * man.px } : null; });
+    const next = !close || z < LMAX ? [] : [...new Set(around.filter(([i, j]) => has(`${z}/${i}/${j}`)).map(([i, j]) => photoFile(z, i, j)))].filter(f => f !== id);
+    const step = 1 / (1 << k), side = (man.nv - 1) * step, h = await landOf(parent(key)), near = await sheets.take([id, ...next]); let pic;
+    try { const p = near.get(id); if (!p) throw Error(id); await turn(); pic = cut(p, x & 7, y & 7, man.px);
+      if (close) meldEdges(pic.getContext('2d'), man.px, (dx, dy) => { const i = x + dx, j = y + dy, im = has(`${z}/${i}/${j}`) && near.get(photoFile(z, i, j)); return im ? { im, sx: (i & 7) * man.px, sy: (j & 7) * man.px } : null; });
+    } finally { near.done(); }
     const land = (h, x, y) => k ? smooth(h, (x & m) * side, (y & m) * side, step) : h, n = man.nv, own = k ? land(h, x, y) : h.slice();
     // the neighbours' first heights past each edge, so the slope there (its light and shadow) is the same from both sides
     if (close) own.past = await Promise.all([[-1, 0], [1, 0], [0, -1], [0, 1]].map(async ([dx, dy]) => { const i = x + dx, j = y + dy, q = `${z}/${i}/${j}`; if (!has(q)) return null;
@@ -72,9 +71,9 @@ export async function setupTiles({ THREE, model, camera, renderer, maskT, shadeT
     if (small(+key.split('/')[0])) return finePair(key);
     if (!man.atlas) return Promise.all([src(key, 'png').then(loadImg), src(key, 'jpg').then(loadImg)]);
     const [z, x, y] = key.split('/').map(Number), sh = Math.max(z - 3, 0), id = z <= 3 ? 't_' + z : `3_${x >> sh}_${y >> sh}_${z}`;
-    const ox = z <= 3 ? 0 : (x >> sh) << sh, oy = z <= 3 ? 0 : (y >> sh) << sh, [h, p] = await atlas(id);
-    await turn(); // cutting a tile out of its atlas is part of the per-frame share too
-    return [cut(h, x - ox, y - oy, man.nv), cut(p, x - ox, y - oy, man.px)];
+    const ox = z <= 3 ? 0 : (x >> sh) << sh, oy = z <= 3 ? 0 : (y >> sh) << sh, hf = 'h_' + id + '.webp', pf = 'p_' + id + '.webp', got = await (z <= 3 ? tops : atlases).take([hf, pf]);
+    try { const h = got.get(hf), p = got.get(pf); if (!h || !p) throw Error(id); await turn(); // cutting a tile out of its atlas is part of the per-frame share too
+      return [cut(h, x - ox, y - oy, man.nv), cut(p, x - ox, y - oy, man.px)]; } finally { got.done(); }
   };
   if (!WXOFF) WXOFF = { on: { value: 0 }, lit: { value: null }, cloud: { value: null }, night: { value: null }, streets: { value: null }, sbox: { value: new THREE.Vector4(0, 0, 1, 1) }, nk: { value: 0 }, rwOn: { value: 0 }, rwR: { value: 0 }, rwC: { value: Array.from({ length: 32 }, () => new THREE.Vector3()) }, box: { value: new THREE.Vector4(0, 0, 1, 1) }, dir: { value: new THREE.Vector3(0, 1, 0) }, h: { value: 0 }, k: { value: 0 } };
   const { s0: S0, nv: NV, x0: X0, y1: Y1 } = man, LMAX = Math.min(FINE && fine ? FINE.levels : BASE, maxLevel);
@@ -362,7 +361,7 @@ export async function setupTiles({ THREE, model, camera, renderer, maskT, shadeT
     return draw.length > 0;
   };
   // the coarse levels (whole county) decoded up front, so the first frame already has the ground
-  const warm = () => man.atlas ? Promise.all([0, 1, 2, 3].filter(z => z <= LMAX).map(z => atlas('t_' + z))) : Promise.resolve();
+  const warm = () => man.atlas ? tops.take([0, 1, 2, 3].filter(z => z <= LMAX).flatMap(z => ['h_t_' + z + '.webp', 'p_t_' + z + '.webp'])).then(got => got.done()) : Promise.resolve();
   // prune: throw away tiles whose picture is from an earlier repaint round and not yet redone (History: tiles left over from
   // another era's preparation, or out of view when the dial moved). Kept, they showed the wrong map for a moment when they came
   // back into view; without them the coarser, current tile is drawn
@@ -370,13 +369,12 @@ export async function setupTiles({ THREE, model, camera, renderer, maskT, shadeT
   // trim: the other map is up, so this one keeps only its far views and the tiles it last showed; the rest are drawn again on return
   const trim = () => { if (active) return; const keep = new Set(shown); for (const [key, c] of cache) { if (c.state === 'loading' || holdS.has(c.mesh) || keep.has(c.mesh) || key[0] < '5') continue;
     if (c.mesh) kill(c.mesh); if (c.next) kill(c.next.mesh); cache.delete(key); } };
-  // rest: once nothing has been asked for in a while, the decoded sheets go (17 MB each; the files stay on the device and take a moment
-  // to decode again) and so do the tiles not seen for longest. Tiles the present view still asks for stay, or they would be drawn and thrown away over and over
+  // rest: once nothing has been asked for in a while, the tiles not seen for longest go. Tiles the present view still asks for stay, or they would be drawn and thrown away over and over
   let restF = -1, restN = 0;
-  const rest = () => { if (!active && queue.length && !hold && !window.ccLoading) { for (const k of queue) { const c = cache.get(k); if (c && !c.mesh) cache.delete(k); else if (c) c.re = false; } queue.length = 0; } // the map not shown asks for nothing
+  const rest = () => { if (!active) for (let i = 0; i < 4 && waiting.length; i++) waiting.shift()(); // tiles still being made when the other map came up finish and let go of their sheets
+    if (!active && queue.length && !hold && !window.ccLoading) { for (const k of queue) { const c = cache.get(k); if (c && !c.mesh) cache.delete(k); else if (c) c.re = false; } queue.length = 0; } // the map not shown asks for nothing
     if (inflight || queue.length || waiting.length || hold || outgoing.length || window.ccLoading) { restN = 0; return; }
     if (cache.size !== restF) { restF = cache.size; restN = 0; return; } if (++restN !== 3) return;
-    for (const m of [sheets, landSheets, atlases]) { for (const v of m.values()) letGo(v); m.clear(); }
     if (cache.size > RESTKEEP) { const seen = new Set(shown), old = [...cache].filter(([k, c]) => c.mesh && !c.next && c.state === 'ready' && !seen.has(c.mesh) && frame - c.used > 2 && +k.split('/')[0] > 4).sort((a, b) => a[1].used - b[1].used);
       for (const [k, c] of old.slice(0, cache.size - RESTKEEP)) { kill(c.mesh); cache.delete(k); } restF = cache.size; } };
   setInterval(rest, 2000);
@@ -396,5 +394,5 @@ export async function setupTiles({ THREE, model, camera, renderer, maskT, shadeT
     }
     return null;
   };
-  return { plan, files, soon, changed: () => changed, localFloor: bounds ? localFloor : null, prune, trim, refresh: ms => { gen++; fadeMs = ms > 0 ? ms : FADE; if (!hold) { hold = active ? shown.slice() : []; holdS = new Map(hold.map(m => { const { quad, come } = m.material.userData; return [m, [quad.value.toArray(), come.value]]; })); /* each with the quarters finer tiles drew for it then */ holdT = performance.now(); } }, drop: () => { hold = hold && []; holdS = new Map(); for (const c of cache.values()) { if (c.mesh) kill(c.mesh); if (c.next) kill(c.next.mesh); } cache.clear(); queue.length = 0; }, warm, group, texel: S0 / 2 ** LMAX / (man.px || 256), ready: () => active && viewOk && !hold, whole: () => active && viewOk, busy: () => active && (inflight > 0 || queue.length > 0 || fresh > 0 || !!hold), prog: () => { let n = 0, r = 0; for (const c of cache.values()) if (c.used === frame) { n++; if (c.state === 'ready' || c.state === 'failed') r++; } return n ? r / n : 0; }, /* share of the tiles the view needs that are built (loading bar) */ setActive: v => { active = v; group.visible = v; if (!v) for (const m of shown) m.visible = false; }, update };
+  return { plan, files, soon, changed: () => changed, localFloor: bounds ? localFloor : null, prune, trim, refresh: ms => { gen++; fadeMs = ms > 0 ? ms : FADE; if (!hold) { hold = active ? shown.slice() : []; holdS = new Map(hold.map(m => { const { quad, come } = m.material.userData; return [m, [quad.value.toArray(), come.value]]; })); /* each with the quarters finer tiles drew for it then */ holdT = performance.now(); } }, drop: () => { hold = hold && []; holdS = new Map(); for (const c of cache.values()) { if (c.mesh) kill(c.mesh); if (c.next) kill(c.next.mesh); } cache.clear(); queue.length = 0; while (waiting.length) waiting.shift()(); }, warm, group, texel: S0 / 2 ** LMAX / (man.px || 256), ready: () => active && viewOk && !hold, whole: () => active && viewOk, busy: () => active && (inflight > 0 || queue.length > 0 || fresh > 0 || !!hold), prog: () => { let n = 0, r = 0; for (const c of cache.values()) if (c.used === frame) { n++; if (c.state === 'ready' || c.state === 'failed') r++; } return n ? r / n : 0; }, /* share of the tiles the view needs that are built (loading bar) */ setActive: v => { active = v; group.visible = v; if (!v) for (const m of shown) m.visible = false; }, update };
 }

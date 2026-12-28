@@ -34,15 +34,7 @@ const css = document.createElement('style'); css.textContent = `
 #caltrack .ev.on { transform: scale(1.4); box-shadow: 0 0 0 2px #fff; z-index: 2; }
 #caltrack .ev.mt { width: 5px; height: 5px; margin: -2.5px 0 0 -2.5px; border-width: 1px; box-shadow: none; }
 #caltrack .hd { position: absolute; top: 12px; width: 2px; height: 38px; margin-left: -1px; background: #fff; pointer-events: none; }
-#caltrack .lb { position: absolute; top: -2px; transform: translateX(-50%); font-weight: 600; color: #eef0f2; white-space: nowrap; }
-@media (max-width: 700px) {
-  #calcard { left: 6px; right: 6px; width: auto; top: auto; bottom: calc(52px + env(safe-area-inset-bottom)); max-height: 34%; padding: 7px 10px 6px; border-radius: 11px; font-size: 11px; line-height: 1.38; }
-  #calcard .k { font-size: 8.5px; } #calcard h2 { font-size: 12px; margin: 1px 22px 1px 0; } #calcard .m { font-size: 10px; margin-bottom: 3px; }
-  #calcard a, #calcard button { font-size: 9.5px; } #calcard .mt div, #calcard .it div, #calcard .tg { font-size: 10px; } #calcard .sec { margin-top: 4px; padding-top: 4px; } #calcard #cx { font-size: 16px; right: 3px; top: 2px; }
-  #calcard .it { margin-bottom: 4px; } #calcard .it i { top: 4px; width: 7px; height: 7px; }
-  #caltrack { font-size: 8.5px; } #caltrack .rail { top: 18px; } #caltrack .t { top: 25px; }
-  #caltrack .ev { top: 19px; width: 7px; height: 7px; margin: -3.5px 0 0 -3.5px; } #caltrack .ev.mt { width: 4px; height: 4px; margin: -2px 0 0 -2px; } #caltrack .hd { top: 6px; height: 26px; } #caltrack .lb { top: -4px; }
-}`; document.head.append(css);
+#caltrack .lb { position: absolute; top: -2px; transform: translateX(-50%); font-weight: 600; color: #eef0f2; white-space: nowrap; }`; document.head.append(css);
 
 const $ = s => document.querySelector(s);
 const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'], DOW = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -270,4 +262,4 @@ const tab = { id: 'calendar', label: 'Calendar',
   leave() { active = false; cv.style.display = 'none'; cv.width = cv.height = 1; /* a full-screen canvas holds tens of MB */ card.classList.remove('show'); closeMenu(); slotEl = null; anim = null; } };
 if (window.ccTabs) window.ccTabs.add(tab); else addEventListener('cctabs-ready', () => window.ccTabs.add(tab), { once: true });
 addEventListener('resize', () => { drawTrack(); lastKey = ''; });
-import('./bounds.js?v=4');
+import('./bounds.js?v=5');

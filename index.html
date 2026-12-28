@@ -510,7 +510,7 @@ renderer.setAnimationLoop(t => { if (covered && t - lastDraw < 2500) { lastT = 0
   const waitingOnly = !dirty && zb && zoom.localFloor && !moving && t - lastDraw < 500;
   if (dirty > 0) dirty--;
   if (lastT) { const dt = t - lastT; acc += dt; gapMax = Math.max(gapMax, dt); if (++cnt === 20) { const ms = acc / cnt; acc = cnt = 0; if (!covered && moving && gapMax < 250 && document.visibilityState === 'visible') fmsNote(ms); gapMax = 0; /* this device's frame time while moving and on screen (no stall or hidden-tab gap in the sample), for later visits' quality level */
-    const np = ms > 25 ? Math.max(PRMIN, pr - 0.25) : ms < 14 ? Math.min(top, pr + 0.25) : pr; if (np !== pr) { pr = np; renderer.setPixelRatio(pr); size(); } } }
+    const np = PHONE && !moving ? pr : ms > 25 ? Math.max(PRMIN, pr - 0.25) : ms < 14 ? Math.min(top, pr + 0.25) : pr; if (np !== pr) { pr = np; renderer.setPixelRatio(pr); size(); } } }
   fitDepth();
   if (zoom && !hold) { zoom.update(); if (!covered) ahead.idle(t); }
   if (waitingOnly && !zoom.changed()) { lastT = 0; return; }

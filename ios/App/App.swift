@@ -3,6 +3,11 @@ import UIKit
 import simd
 
 @main struct WeAreContraCostaApp: App {
+    init() { // in a test run (-stats YES) a crash is written to the log and the app just ends, without the system's crash window
+        guard UserDefaults.standard.bool(forKey: "stats") else { return }
+        for s in [SIGTRAP, SIGILL, SIGABRT, SIGSEGV, SIGBUS, SIGFPE] { signal(s) { n in
+            print("CRASH signal \(n)\n" + Thread.callStackSymbols.joined(separator: "\n")); fflush(stdout); _exit(1) } }
+    }
     var body: some Scene { WindowGroup { Screen().preferredColorScheme(.dark) } }
 }
 

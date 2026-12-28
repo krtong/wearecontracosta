@@ -87,7 +87,7 @@ import os
             let ring = c.ring, count = ring.count, zmin = Float(c.meta.zmin), R: Float = 1121; var v: [Float] = []; v.reserveCapacity(count * 48)
             func side(_ k: Int) -> (top: [Float], foot: [Float]) {
                 let p = ring[k % count]; var t = SIMD2<Float>(0, 0)
-                for j in stride(from: -40, through: 40, by: 1) { let a = ring[((k + j - 1) % count + count) % count], b = ring[(k + j + 1) % count]; t += SIMD2(b.x - a.x, b.z - a.z) * exp(-Float(j * j) / 800) }
+                for j in stride(from: -40, through: 40, by: 1) { let a = ring[(k + j - 1 + count) % count], b = ring[(k + j + 1 + count) % count]; t += SIMD2(b.x - a.x, b.z - a.z) * exp(-Float(j * j) / 800) }
                 let m = normalize(SIMD2(-t.y, t.x)), u = (Float(k) + 0.5) / Float(count)
                 func vOf(_ h: Float) -> Float { (((1200 - h) / 11200) * (R - 1) + 0.5) / R }
                 return ([p.x, p.y, p.z, m.x, 0, m.y, u, vOf(p.y)], [p.x, zmin, p.z, m.x, 0, m.y, u, vOf(zmin)])

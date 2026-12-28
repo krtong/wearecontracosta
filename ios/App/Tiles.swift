@@ -142,6 +142,7 @@ final class Tiles {
 
         let n = Tiles.n, p = land.bytes.assumingMemoryBound(to: UInt8.self), across = land.w / n, down = land.h / n
         let cx = l.z <= 3 ? l.x : l.x - ((l.x >> sh) << sh), cy = l.z <= 3 ? l.y : l.y - ((l.y >> sh) << sh)
+        guard cx < across, cy < down, has(l) else { throw CocoaError(.fileReadCorruptFile) }
         // heights by grid point from the tile's corner; a point past the edge comes from the tile beside it in the same sheet
         func stored(_ i: Int, _ j: Int) -> Float? {
             var i = i, j = j, a = cx, b = cy

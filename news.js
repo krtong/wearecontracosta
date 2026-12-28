@@ -698,17 +698,18 @@ import('./hist_ground.js?v=15'); // History tab: historic creeks and marshes pai
     return { t, r: Math.max(c.controls.minDistance || 0, Math.min(c.controls.maxDistance || Infinity, d)), p: pol }; };
   b.onclick = e => { e.stopPropagation(); fly(true); };
   // turn: back to the landing direction and the slow spin. Without it (a tab was picked) the map only steps back when it was zoomed in, and never turns
-  window.ccWhole = () => fly(false);
+  window.ccWhole = () => fly(false); window.ccGoHome = () => fly(true);
   const fly = turn => {
     const x = document.getElementById('x'); const card = document.getElementById('card'); if (x && card && card.classList.contains('show')) x.click();
     const c = cc(); if (!c) return; const { camera: cam, controls: ct } = c;
     const t0 = ct.target.clone(), o0 = cam.position.clone().sub(t0), r0 = o0.length(), p0 = Math.acos(Math.max(-1, Math.min(1, o0.y / r0))), az = Math.atan2(o0.x, o0.z), s0 = performance.now(), D = 1600;
-    const H = window.ccHome, home = H ? { t: H.t.clone(), r: H.r, p: H.p, az: H.az } : fitView(c, az), da = !turn || home.az === undefined ? 0 : Math.atan2(Math.sin(home.az - az), Math.cos(home.az - az)); // turns back to the landing direction the short way round; the intro's landing view, fitted only if there is none
+    const H = window.ccHome, home = H ? { t: H.t.clone(), r: H.r, p: H.p, az: H.az, ...(!turn && H.at && H.at(az)) } // an upright screen (frame.js) seen from another side needs its own distance
+       : fitView(c, az), da = !turn || home.az === undefined ? 0 : Math.atan2(Math.sin(home.az - az), Math.cos(home.az - az)); // turns back to the landing direction the short way round; the intro's landing view, fitted only if there is none
     cancelAnimationFrame(anim); anim = 0; ct.autoRotate = false; if (!turn && r0 > home.r * .7) return;
     const step = () => { const k = Math.min(1, (performance.now() - s0) / D), q = k < .5 ? 2 * k * k : 1 - Math.pow(-2 * k + 2, 2) / 2;
       const r = r0 + (home.r - r0) * q, p = p0 + (home.p - p0) * q; ct.target.lerpVectors(t0, home.t, q);
       const a = az + da * q; cam.position.set(ct.target.x + r * Math.sin(p) * Math.sin(a), ct.target.y + r * Math.cos(p), ct.target.z + r * Math.sin(p) * Math.cos(a)); cam.lookAt(ct.target); ct.update();
-      if (k < 1) anim = requestAnimationFrame(step); else { anim = 0; if (turn && window.ccTier !== 'light') { ct.autoRotate = true; ct.autoRotateSpeed = .45; } b.classList.remove('moved'); } };
+      if (k < 1) anim = requestAnimationFrame(step); else { anim = 0; if (turn && window.ccTier !== 'light') { window.ccSpin(); } b.classList.remove('moved'); } };
     anim = requestAnimationFrame(step); };
 })();
 

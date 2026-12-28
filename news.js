@@ -52,6 +52,8 @@ const yOfDate = t => { const y0 = new Date(t.getFullYear(), 0, 1); return t.getF
 let TNOW = yOfDate(new Date());
 // History: scrubbing moves the "|" freely, never snaps to an event; each event appears at its date and fades over 6% of the track
 const RANY = 1823, RANEND = 1899; // first grant, and the first map sheet that prints the ranchos itself
+// the History years in which each overlay is drawn; the Layers list shows a row only in those years
+const HAS = { tribes: Y => Y >= -5000 && Y <= 1811, towns: Y => Y >= window.ccTownsFrom, ranchos: Y => Y >= RANY && Y < 1947, sheets: Y => Y >= 1895 && Y < 1947, oldmaps: Y => Y >= 1868 && Y < 1947 }; // ccTownsFrom: bounds.js
 const hlife = d => { const H = window.ccHistYear; if (H == null || d.kind !== 'history') return 1; const p = pos(H), a = pos(d.y), b = pos(d.y2 && d.y2 > d.y ? d.y2 : d.y);
   if (H >= RANY && (d.y2 || d.y) < RANY) return 0; // the rancho years show their own events, not the missions' (tapping one of those would turn the ranchos off)
   return p < a - .001 ? 0 : p <= b ? 1 : Math.max(0, 1 - (p - b) / .06); };
@@ -145,15 +147,22 @@ let topicRows, setTopic; // the same list, for the drop-down under News
   addEventListener('pointerdown', e => { if (!e.target.closest('#cat')) shut(); }, true); addEventListener('keydown', e => { if (e.key === 'Escape') shut(); });
   window.ccKeyPaint = paint; paint(); }
 catVis();
-// Layers button beside Key: turn labels, town boundaries and the rail / creek / freeway lines that stories add on and off
+// Layers button beside Key: turns dots and overlays on and off. News and History each have their own list, and History lists only what the dial's year can show
 {
 
-  const lb = $('#layb'), lm = $('#laym'), ROWS = [['dots', 'Story and event dots'], ['areas', 'Story outlines'], ['towns', 'Town and tribe names and boundaries'], ['rail', 'BART, train and bus lines'], ['creeks', 'Creeks and shoreline'], ['freeways', 'Freeways'], ['sites', 'Historic sites (History)'], ['ranchos', 'Ranchos (History)'], ['oldmaps', 'Old map lines (History)']]; // dots and every overlay can be turned off
-  const paint = () => { lm.innerHTML = ROWS.map(([k, l]) => `<button role="menuitemcheckbox" aria-checked="${window.ccLayers[k]}" data-k="${k}" class="${window.ccLayers[k] ? 'on' : ''}">${l}<em>${window.ccLayers[k] ? 'on' : 'off'}</em></button>`).join(''); };
-  lb.onclick = e => { e.stopPropagation(); catSel.classList.remove('open'); const o = catSel.classList.toggle('lopen'); lb.setAttribute('aria-expanded', o); };
+  const lb = $('#layb'), lm = $('#laym');
+  const NEWS_ROWS = [['dots', 'Story dots'], ['areas', 'Story outlines'], ['towns', 'Town names and boundaries'], ['rail', 'BART, train and bus lines'], ['creeks', 'Creeks and shoreline'], ['freeways', 'Freeways']];
+  const histRows = Y => [HIST.some(d => d.xz && hlife(d) > .02) && ['dots', 'Event dots'], HAS.tribes(Y) && ['towns', 'Tribe names and boundaries'], HAS.towns(Y) && ['towns', 'Town names and boundaries'],
+    ['sites', 'Historic sites'], HAS.ranchos(Y) && ['ranchos', 'Ranchos'], HAS.oldmaps(Y) && ['oldmaps', 'Old map lines']].filter(Boolean);
+  let shown = '';
+  const paint = () => { const rows = mode === 'hist' ? histRows(window.ccHistYear ?? 1700) : NEWS_ROWS;
+    const html = rows.map(([k, l]) => `<button role="menuitemcheckbox" aria-checked="${window.ccLayers[k]}" data-k="${k}" class="${window.ccLayers[k] ? 'on' : ''}">${l}<em>${window.ccLayers[k] ? 'on' : 'off'}</em></button>`).join('');
+    if (html !== shown) lm.innerHTML = shown = html; };
+  lb.onclick = e => { e.stopPropagation(); paint(); catSel.classList.remove('open'); const o = catSel.classList.toggle('lopen'); lb.setAttribute('aria-expanded', o); };
   lm.onclick = e => { const b = e.target.closest('button'); if (!b) return; e.stopPropagation(); const k = b.dataset.k; window.ccLayers[k] = !window.ccLayers[k]; window.ccLabels = window.ccLayers.towns; dispatchEvent(new Event('cclayers'));
     try { localStorage.setItem('cc-layers2', JSON.stringify(window.ccLayers)); } catch (e) { } paint(); lastKey = ''; try { updatePins(true); } catch (e) { } if (cc) cc.controls.dispatchEvent({ type: 'change' }); };
   addEventListener('pointerdown', e => { if (!e.target.closest('#cat')) { catSel.classList.remove('lopen'); lb.setAttribute('aria-expanded', 'false'); } }, true);
+  addEventListener('histyear', () => { if (catSel.classList.contains('lopen')) paint(); }); // the dial moved, or the tab changed, with the list open
   $('#keyb').addEventListener('click', () => catSel.classList.remove('lopen')); paint(); }
 {
   const md = $('#mode'); if (md) document.body.append(md);
@@ -537,8 +546,8 @@ function drawTowns(cam, v, w, h, Y) {
 }
 function drawRegions(cam, v, w, h) {
   const Y = window.ccHistYear, F = 'system-ui, -apple-system, Segoe UI, sans-serif';
-  if (Y >= 1895 && Y < 1947 && window.ccLayers.oldmaps) drawSheets(cam, v, w, h, Y); // from 1947 the dated city limits (bounds.js) take over
-  if (Y >= 1868 && Y < 1947 && window.ccLayers.oldmaps) drawTowns(cam, v, w, h, Y); // old map lines stop when the aerial photos and dated city limits take over
+  if (HAS.sheets(Y) && window.ccLayers.oldmaps) drawSheets(cam, v, w, h, Y); // from 1947 the dated city limits (bounds.js) take over
+  if (HAS.oldmaps(Y) && window.ccLayers.oldmaps) drawTowns(cam, v, w, h, Y); // old map lines stop when the aerial photos and dated city limits take over
   const labs = [];
   for (const r of RAN) { if (!window.ccLayers.ranchos) continue;
     if (Y < r.granted) { if (Y < RANY) continue; // not granted yet: a thin outline, so no rancho comes and goes while stepping through these years
@@ -581,7 +590,7 @@ function drawShapes() {
   pc = pc || camera.clone(); pc.copy(camera); pc.near = 1; pc.far = 1e7; pc.updateProjectionMatrix(); const cam = pc;
   if (below(camera)) return; // looking from under the block
   if (mode === 'hist' && LAY.regions && window.ccHistYear >= 1769) drawRegions(cam, v, w, h); // ranchos and period maps
-  if (mode === 'hist' && LAY.tribes && window.ccLayers.towns !== false && window.ccHistYear >= -5000 && window.ccHistYear <= 1811) drawTribes(cam, v, w, h); // local tribes at Spanish entry (Milliken et al. 2009, fig. 12): the top (and everything drawn on it) is hidden
+  if (mode === 'hist' && LAY.tribes && window.ccLayers.towns !== false && HAS.tribes(window.ccHistYear)) drawTribes(cam, v, w, h); // local tribes at Spanish entry (Milliken et al. 2009, fig. 12): the top (and everything drawn on it) is hidden
   const open = !!sel && $('#card').classList.contains('show');
   if (mode !== 'hist' && ((open && (sel.overlays || []).length) || window.ccLayers.rail || window.ccLayers.creeks || window.ccLayers.freeways)) drawTransit(cam, v, w, h); // today's train, bus, freeway and creek lines never lie over an old map
   // areas of interest stay on screen: every 2026 item's site/fire/road area, drawn dimmer when not selected
@@ -665,7 +674,7 @@ function updatePins(rebuild) {
 drawTrack(); $('#head').style.display = 'none'; addEventListener('resize', drawTrack);
 // redraw the dots whenever the track's width changes (a tab button or the topic picker joining the bar), so none run off the bar
 { let tw0 = track.clientWidth; new ResizeObserver(() => { const tw = track.clientWidth; if (tw && tw !== tw0) { tw0 = tw; drawTrack(); if (sel && $('#head').style.display !== 'none') setHead(sel); } }).observe(track); }
-import('./hist_ground.js?v=15'); // History tab: historic creeks and marshes painted into the terrain, not an overlay
+import('./hist_ground.js?v=16'); // History tab: historic creeks and marshes painted into the terrain, not an overlay
 
 // The seal, top left: pointing at it slides the tabs out (end of this file); a click closes the card, eases the camera back to the overview and resumes the slow spin.
 // Always solid. The class 'moved' says the visitor has moved the map or opened a card, so a tap flies back (see the menu below).

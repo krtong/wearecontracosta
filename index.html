@@ -95,7 +95,7 @@ document.documentElement.dataset.tier = window.ccTier;
 import * as THREE from './three.module.js';
 import { OrbitControls } from './OrbitControls.js';
 import { makeWall } from './walls.js?v=2';
-import { setupTiles } from './tiles.js?v=14';
+import { setupTiles } from './tiles.js?v=15';
 import { createStream } from './stream.js';
 import { createNav } from './nav.js';
 import { historyURL } from './hist_water.js?v=3';
@@ -260,7 +260,7 @@ const warm = (async () => { await mapIn; const q = WARM.slice(); await Promise.a
       // Module preload and import share the browser's module map.
       const link = document.createElement('link');
       link.rel = 'modulepreload';
-      link.href = u === 'hist_ground.js' ? 'hist_ground.js?v=16' : u === 'hist_water.js' ? 'hist_water.js?v=3' : u === 'news.js' ? NEWS_MODULE : u === 'calendar.js' ? 'calendar.js?v=5' : u === 'bounds.js' ? 'bounds.js?v=4' : u === 'fb.js' ? 'fb.js?v=1' : u;
+      link.href = u === 'hist_ground.js' ? 'hist_ground.js?v=17' : u === 'hist_water.js' ? 'hist_water.js?v=3' : u === 'news.js' ? NEWS_MODULE : u === 'calendar.js' ? 'calendar.js?v=5' : u === 'bounds.js' ? 'bounds.js?v=4' : u === 'fb.js' ? 'fb.js?v=1' : u;
       link.onload = link.onerror = () => fin(want(u));
       document.head.append(link);
     } else if (u.endsWith('.json')) {
@@ -416,6 +416,7 @@ controls.minDistance = 20; controls.maxDistance = 400000; controls.zoomToCursor 
 // one finger or the mouse pans, two fingers or the wheel zoom
 if (LIGHT) { model.traverse(o => { if (o.isMesh && (o === wallMesh || o.material === baseM)) o.visible = false; }); shadow.visible = false;
   controls.target.set(0, 0, 0); controls.minPolarAngle = controls.maxPolarAngle = 0; controls.enableRotate = false; controls.screenSpacePanning = true;
+  controls.mouseButtons.LEFT = THREE.MOUSE.PAN; controls.touches.ONE = THREE.TOUCH.PAN; controls.touches.TWO = THREE.TOUCH.DOLLY_PAN;
   const bb = new THREE.Box3(); model.updateMatrixWorld(true); model.traverseVisible(o => { if (o.isMesh && o.geometry) { if (!o.geometry.boundingBox) o.geometry.computeBoundingBox(); bb.union(o.geometry.boundingBox.clone().applyMatrix4(o.matrixWorld)); } });
   const c = bb.getCenter(new THREE.Vector3()), sz = bb.getSize(new THREE.Vector3());   // the county's visible surface
   const a = innerWidth / Math.max(1, innerHeight), t = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)), d = Math.max((sz.z / 2) / (.80 * t), (sz.x / 2) / (.94 * t * a));
@@ -495,7 +496,7 @@ const NEAREST = 50, closest = () => { if (aerMeta && aerMeta.fine) return NEARES
 const keepAbove = () => { const p = camera.position, g = ground(p.x, p.z), cl = closest(); controls.minDistance = cl; if (g !== null && p.y < g + cl && p.y > g - 10500) p.y = g + cl;
   // close in, the point the camera turns around and zooms toward sits on the ground, not inside the block under it
   const t = controls.target; if (p.distanceTo(t) < 3000) { const tg = ground(t.x, t.z); if (tg !== null && t.y < tg - 1) t.y = tg; } };
-// dragging, turning, tilting and zooming, the limits that keep the view on the map, and the on-screen buttons
+// limits that keep the view on the map and above the ground, whatever the visitor drags or zooms
 window.cc.nav = createNav({ THREE, camera, controls, ground, grid: () => gF, cx, cy, flat: LIGHT, ready: () => !covered });
 // draw only when something changed: the camera moved, tiles are loading or arrived, or the viewer touched the page;
 // otherwise a frame every half second. While moving, the drawing resolution follows the frame time (down to 1 pixel per

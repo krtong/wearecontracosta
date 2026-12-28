@@ -96,24 +96,36 @@ export async function setupTiles({ THREE, model, camera, renderer, maskT, shadeT
   // This is that rectangle in county uv, with 330 m of the open water around it for the part-black edge dots of the far levels
   const GAP = `vMaskUv.x < ${((554960 - meta.x0) / W).toFixed(5)} && vMaskUv.y > ${((4205950 - meta.y0) / H).toFixed(5)}`;
 
+  // Trees stand up from the 3D ground where a picture has its own shade (cOwn). The picture looks straight down, so on a crown's steep side one dot would run
+  // down it as a streak. There the dot is read from a spot that shifts with height, and leaf clusters worked out in three dimensions break it up.
+  const LEAFFN = `float lh(vec3 p) { p = fract(p * vec3(0.1031, 0.1030, 0.0973)); p += dot(p, p.yxz + 33.33); return fract((p.x + p.y) * p.z); }
+  float ln(vec3 p) { vec3 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f); vec2 e = vec2(0.0, 1.0); return mix(mix(mix(lh(i), lh(i + e.yxx), f.x), mix(lh(i + e.xyx), lh(i + e.yyx), f.x), f.y), mix(mix(lh(i + e.xxy), lh(i + e.yxy), f.x), mix(lh(i + e.xyy), lh(i + e.yyy), f.x), f.y), f.z); }`;
+  const LEAFFS = `if (cOwn > 0.5) { vec3 dx = dFdx(vWxP), dy = dFdy(vWxP), gn = cross(dx, dy); float steep = 1.0 - smoothstep(0.6, 0.94, abs(gn.y) / max(length(gn), 1e-6)), step1 = max(length(dx), length(dy)); vec3 c0 = diffuseColor.rgb;
+  float leafy = smoothstep(0.97, 1.07, c0.g / max(c0.r, 0.001)) * steep * (1.0 - smoothstep(1.2, 4.0, step1));
+  if (leafy > 0.02) { vec3 p = mod(vWxP, 4096.0); vec2 off = (vec2(ln(p / 1.7), ln(p / 1.7 + 71.0)) - 0.5) * 4.5; vec3 c1 = texture2D(map, vMapUv + vec2(off.x, -off.y) / cSide).rgb; float green = smoothstep(0.98, 1.12, c1.g / max(c1.r, 0.001));
+    float near1 = 1.0 - smoothstep(0.35, 1.1, step1), near2 = 1.0 - smoothstep(0.12, 0.4, step1), tuft = 0.0; vec3 up = vec3(-0.7070, 0.5577, 0.4349);
+    // leaf clusters in two sizes, each lighter toward the sun and darker behind and between
+    if (near1 > 0.0) { float a = ln(p / 1.3 + 13.0), d = ln(p / 3.1 + 43.0); tuft += near1 * ((a - 0.5) * 0.7 + (a - ln((p + up * 0.55) / 1.3 + 13.0)) * 1.5 + (d - ln((p + up * 1.2) / 3.1 + 43.0)) * 1.2); } if (near2 > 0.0) { float b = ln(p / 0.5 + 29.0); tuft += near2 * ((b - 0.5) * 0.7 + (b - ln((p + up * 0.22) / 0.5 + 29.0)) * 1.5); } diffuseColor.rgb = mix(c0, mix(c0, c1, green) * clamp(1.0 + tuft, 0.2, 2.2), leafy); } }`;
   // one material per tile (own photo), sharing the county mask so tiles stop at the county line
   const makeMat = (tex, shaded, look = 0, ink = null, far = 0, level = 1, own = 0) => { // ink: a picture of map lines and colors laid over the ground, its colors already multiplied by its alpha. far: 1 takes the light from lightT. level: the light on level ground. own: 1 for pictures that hold all their light and shade
     const m = new THREE.MeshStandardMaterial({ map: tex, roughness: 1, metalness: 0, side: THREE.DoubleSide });
     const quad = m.userData.quad = { value: new THREE.Vector4() }; // how much of each quarter finer tiles draw (0 to 1)
     const come = m.userData.come = { value: 1 }; // how far this tile has dissolved in over the coarser one
+    m.userData.side = { value: 1 }; // meters across
     m.onBeforeCompile = sh => {
+      sh.uniforms.cSide = m.userData.side;
       sh.uniforms.cMask = { value: maskT }; sh.uniforms.cQuad = quad; sh.uniforms.cCome = come; if (water) { sh.uniforms.cLook = { value: look }; sh.uniforms.cFar = { value: far }; sh.uniforms.cLevel = { value: level }; sh.uniforms.cOwn = { value: own }; sh.uniforms.cLight = { value: lightT || shadeT }; } if (ink) sh.uniforms.cInk = { value: ink }; sh.uniforms.cShade = { value: shadeT };
       // Weather tab (weather.js): real sun or moon light, cast shadows of the hills and the clouds' shadows; off elsewhere
       const X0w = wx || WXOFF; sh.uniforms.cWxOn = X0w.on; sh.uniforms.cWxLit = X0w.lit; sh.uniforms.cWxCloud = X0w.cloud; sh.uniforms.cWxBox = X0w.box; sh.uniforms.cWxSun = X0w.dir; sh.uniforms.cWxH = X0w.h; sh.uniforms.cWxK = X0w.k; sh.uniforms.cWxN = X0w.night || WXOFF.night; sh.uniforms.cWxS = X0w.streets || WXOFF.streets; sh.uniforms.cWxSB = X0w.sbox || WXOFF.sbox; sh.uniforms.cWxNk = X0w.nk || WXOFF.nk; sh.uniforms.cRwOn = X0w.rwOn || WXOFF.rwOn; sh.uniforms.cRwR = X0w.rwR || WXOFF.rwR; sh.uniforms.cRwC = X0w.rwC || WXOFF.rwC;
       sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec2 vMaskUv; varying vec3 vWxP;')
         .replace('#include <begin_vertex>', `#include <begin_vertex>\nvWxP = (modelMatrix * vec4(position, 1.0)).xyz; vMaskUv = vec2((position.x + ${cx.toFixed(1)}) / ${W.toFixed(1)}, 1.0 - (position.z + ${cy.toFixed(1)}) / ${H.toFixed(1)});`);
-      sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform sampler2D cMask; uniform vec4 cQuad; uniform float cCome; uniform sampler2D cShade; varying vec2 vMaskUv;\nuniform float cWxOn, cWxH, cWxK, cWxNk, cRwOn, cRwR; uniform vec3 cRwC[32]; uniform sampler2D cWxLit, cWxCloud, cWxN, cWxS; uniform vec4 cWxBox, cWxSB; uniform vec3 cWxSun; varying vec3 vWxP;' + (water ? 'uniform float cLook, cFar, cLevel, cOwn; uniform sampler2D cLight;' : '') + (ink ? 'uniform sampler2D cInk;' : ''))
+      sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform sampler2D cMask; uniform vec4 cQuad; uniform float cCome; uniform sampler2D cShade; varying vec2 vMaskUv;\nuniform float cWxOn, cWxH, cWxK, cWxNk, cRwOn, cRwR; uniform vec3 cRwC[32]; uniform sampler2D cWxLit, cWxCloud, cWxN, cWxS; uniform vec4 cWxBox, cWxSB; uniform vec3 cWxSun; varying vec3 vWxP;' + (water ? 'uniform float cLook, cFar, cLevel, cOwn, cSide; uniform sampler2D cLight;\n' + LEAFFN : '') + (ink ? 'uniform sampler2D cInk;' : ''))
         .replace('#include <clipping_planes_fragment>', '#include <clipping_planes_fragment>\nif (texture2D(cMask, vMaskUv).r < 0.5) discard;\n{ vec2 qs = step(0.5, vMapUv); float dq = mix(mix(cQuad.z, cQuad.w, qs.x), mix(cQuad.x, cQuad.y, qs.x), qs.y), dn = fract(52.9829189 * fract(dot(floor(gl_FragCoord.xy), vec2(0.06711056, 0.00583715)))); if (dn < dq || dn >= cCome) discard; }')
         // the photo's missing rectangle (black) takes a plain bay-water colour like the photo's nearby water; nothing outside it is changed
         .replace('#include <map_fragment>', '#include <map_fragment>\n' + (water ? 'if (cLook < 0.0 && ' : 'if (') + GAP + ') { float nd = 1.0 - clamp(max(diffuseColor.r, max(diffuseColor.g, diffuseColor.b)) / 0.2, 0.0, 1.0); diffuseColor.rgb += vec3(0.37, 0.5, 0.44) * nd; }\n' /* in History only on today's photo (cLook -1); edge texels, part black, get only the missing part added, so no dark seam */ + (shaded || water ? '' : 'diffuseColor.rgb *= mix(' + SHADE + ', 1.0, cWxOn);') + (water ?
           // picture alpha = water code: bay < 0.75, creek ~0.784, land 1 (glossy water with the sky reflected, as hist_ground.js had it)
           // (so the drawn alpha is the material's opacity, not the picture's: a fading tile of a map change thins out)
-          '\nfloat bay = clamp((0.75 - sampledDiffuseColor.a) * 4.0, 0.0, 1.0); float river = clamp(1.0 - abs(sampledDiffuseColor.a - 0.784) * 8.0, 0.0, 1.0) * (1.0 - bay); diffuseColor.a = opacity;' + (ink ? '\nvec4 ink = texture2D(cInk, vMapUv); diffuseColor.rgb = diffuseColor.rgb * (1.0 - ink.a) + ink.rgb;' : '') :
+          '\n' + LEAFFS + '\nfloat bay = clamp((0.75 - sampledDiffuseColor.a) * 4.0, 0.0, 1.0); float river = clamp(1.0 - abs(sampledDiffuseColor.a - 0.784) * 8.0, 0.0, 1.0) * (1.0 - bay); diffuseColor.a = opacity;' + (ink ? '\nvec4 ink = texture2D(cInk, vMapUv); diffuseColor.rgb = diffuseColor.rgb * (1.0 - ink.a) + ink.rgb;' : '') :
           // History rewind (weather.js): today's map is kept only inside circles around each town's centre that shrink
           // as time runs back, so the old map shows first in the open country and last in the town centres
           '\nif (cRwOn > 0.0) { float rm = 0.0; for (int i = 0; i < 32; i++) { vec3 rc = cRwC[i]; if (rc.z <= 0.0) continue; float rr = cRwR * rc.z; float dd = length(vWxP.xz - rc.xy); rm = max(rm, 1.0 - smoothstep(rr * 0.05, rr * 1.3 + 1.0, dd)); } diffuseColor.a *= mix(1.0, rm, cRwOn); }'))
@@ -185,7 +197,7 @@ export async function setupTiles({ THREE, model, camera, renderer, maskT, shadeT
     let tex; if (pt) tex = pt.tex; else { tex = new THREE.Texture(img); tex.flipY = true; tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 8; tex.needsUpdate = true; }
     tex.onUpdate = () => { const im = tex.image; if (im && im.getContext) im.width = im.height = 1; else if (im && im.data) im.data = null; }; // once on the GPU, drop the CPU copy (memory)
     const mesh = new THREE.Mesh(g, makeMat(tex, man.shaded || !!pt?.height, pt ? (pt.look ? 1 : 0) : -1, pt?.ink, lightT && sp >= 20 && !pt?.ownShade ? 1 : 0, pt?.paper ? 0.8 : pt?.level || 1, pt?.ownLight ? 1 : 0)); // level: how light a map is shown beside today's photo, the same for every color. white paper gets a little less light, or its sunny slopes could not show brighter // -1: no painted picture, today's photo
-    mesh.userData.earlyRelief = !!pt?.height; mesh.userData.ink = pt?.ink; mesh.userData.nv = NV;
+    mesh.material.userData.side.value = S; mesh.userData.earlyRelief = !!pt?.height; mesh.userData.ink = pt?.ink; mesh.userData.nv = NV;
     mesh.visible = false;  mesh.matrixAutoUpdate = false; group.add(mesh); return mesh;
   };
 

@@ -6,8 +6,8 @@
 //   ground   bunchgrass, bare crust and stones on soil; broken blocks on bare rock; rounded stones on gravel
 // Colors come only from the picture. Shape, sun and shade decide how light a spot is against its own surroundings (about 2 m), so
 // a tile keeps the average color of the picture it replaces.
-const KIND = 10, SHAPES = 10, REACH = 40; // REACH: meters drawn past the tile's edge, for the shadows of trees outside it
-const CELLS = [15, 9.5, 6, 3.7, 2.2], LEAST = [6.6, 4.3, 2.7, 1.55, .8], MOST = [10, 6.6, 4.3, 2.7, 1.55], TALL = [2.9, 2.5, 1.9, 1.05, 1.3, .95, .62, .8, 2.3, .5];
+const KIND = 11, SHAPES = 10, REACH = 40; // REACH: meters drawn past the tile's edge, for the shadows of trees outside it
+const CELLS = [15, 9.5, 6, 3.7, 2.2], LEAST = [6.6, 4.3, 2.7, 1.55, .8], MOST = [10, 6.6, 4.3, 2.7, 1.55], HIGH = [5.4, 3.2, 4.6, 3.9, 9.5, 5.6, 2.4, 4.2, 6, 1, 8.4], CURVE = [1.28, 1.6, 1.35, .75, .5, .52, .7, .68, .8, 1, 1.04]; // height in m = HIGH * radius ** CURVE, as in trees.py
 const hash = (i, j, s) => { let v = (Math.imul(i, 374761393) + Math.imul(j, 668265263) + Math.imul(s, 1442695041)) >>> 0; v = Math.imul(v ^ (v >>> 13), 1274126177) >>> 0; v = Math.imul(v ^ (v >>> 15), 2246822519) >>> 0; return ((v ^ (v >>> 16)) & 0xffffff) / 16777216; };
 
 // Trees of one 2,560 m sheet. The generator draws every tree from its cell in grids tied to the ground, so the file only says
@@ -58,13 +58,14 @@ export function createClose({ THREE, renderer, crowns, colors }) { // colors: li
   const u = { base: { value: null }, plants: { value: null }, light: { value: null }, crowns: { value: crowns }, origin: { value: new THREE.Vector2() }, span: { value: 1 }, dot_: { value: 1 }, side: { value: 1 }, reach: { value: REACH }, slope: { value: new THREE.Vector2() }, kinds: { value: null }, rise: { value: null }, straw: { value: new THREE.Vector3(...colors.straw) }, last: { value: new THREE.Vector3(...colors.last) }, stone: { value: new THREE.Vector3(...colors.stone) }, dead: { value: new THREE.Vector3(...colors.dead) } };
   // 1. what stands on the ground: height in m, kind of cover (1 crown, .5 brush), a draw of its own, height within the plant
   const treeMat = raw(`in vec3 position; in vec4 tree; in vec2 pick; uniform float span; out vec2 q, at; flat out vec2 cell; flat out float size; flat out float tall, own;
-    const float WIDE[10] = float[10](1.3563, 1.0935, 1.2561, 1.5758, 1.3461, 1.355, 1.5985, 1.2483, 2.5512, 1.8383); const float T[10] = float[10](${TALL.map(v => v.toFixed(3)).join()});
-    void main() { int k = int(tree.w + .5); float R = 1.15 * tree.z * WIDE[k], t = 6.2832 * fract(pick.y * 997.), f = pick.x < .5 ? 1. : -1.; tall = 2. * tree.z * T[k] * (.85 + .3 * pick.x); own = pick.x; size = R; cell = vec2(floor(pick.y * 9.999), float(k));
+    const float WIDE[11] = float[11](1.3563, 1.0935, 1.2561, 1.5758, 1.3461, 1.355, 1.5985, 1.2483, 2.5512, 1.8383, 1.3267); const float HA[11] = float[11](${HIGH.map(v => v.toFixed(3)).join()}); const float HP[11] = float[11](${CURVE.map(v => v.toFixed(3)).join()});
+    void main() { int code = int(tree.w + .5), k = code % 16, step_ = code / 16; // the kind, and how much taller or shorter this species is
+      float R = 1.15 * tree.z * WIDE[k], t = 6.2832 * fract(pick.y * 997.), f = pick.x < .5 ? 1. : -1.; tall = HA[k] * pow(tree.z, HP[k]) * (.85 + .3 * pick.x) * (step_ == 0 ? 1. : pow(1.12, float(step_ - 8))); own = pick.x; size = R; cell = vec2(floor(pick.y * 9.999), float(k));
       vec2 p = position.xy; at = tree.xy + p * R; vec2 w = vec2(p.x, -p.y); q = vec2(w.x * cos(t) * f + w.y * sin(t), w.y * cos(t) - w.x * sin(t) * f) * .5 + .5; // turned and mirrored as in the picture
       gl_Position = vec4((tree.xy + p * R) / span * 2. - 1., 0., 1.); }`,
     `uniform sampler2D crowns; uniform float span; uniform vec2 origin; in vec2 q, at; flat in float size; flat in vec2 cell; flat in float tall, own; out vec4 o; ${NOISE}
-    void main() { if (min(q.x, q.y) < .006 || max(q.x, q.y) > .994) discard; vec2 w = origin + at, e = .5 * (.3 * vec2(noise(w / .7, 3), noise(w / .7, 4)) + .16 * vec2(noise(w / .3, 7), noise(w / .3, 8))) / size; float z = texture(crowns, (cell + clamp(q + e, .006, .994)) / ${KIND}.).r; if (z < .12) discard;
-      float h = z * tall; o = vec4(h, cell.y > 7.5 && cell.y < 8.5 ? .85 : 1., own, z); gl_FragDepth = 1. - h / 90.; }`, { crowns: u.crowns, span: u.span, origin: u.origin }, { depthTest: true, depthWrite: true });
+    void main() { if (min(q.x, q.y) < .006 || max(q.x, q.y) > .994) discard; vec2 w = origin + at, e = .5 * (.3 * vec2(noise(w / .7, 3), noise(w / .7, 4)) + .16 * vec2(noise(w / .3, 7), noise(w / .3, 8))) / size; float z = texture(crowns, (cell + clamp(q + e, .006, .994)) / vec2(${SHAPES}., ${KIND}.)).r; if (z < .12) discard;
+      float h = z * tall; o = vec4(h, cell.y > 7.5 && cell.y < 8.5 ? .85 : 1., own, z); gl_FragDepth = 1. - h / 130.; }`, { crowns: u.crowns, span: u.span, origin: u.origin }, { depthTest: true, depthWrite: true });
   const brushMat = raw(FULL, `uniform sampler2D base, kinds; uniform vec2 origin; uniform float span, dot_; in vec2 uv; out vec4 o; ${NOISE}
     vec4 pic(vec2 q) { return texture(base, vec2(q.x, 1. - q.y)); }
     vec3 kindAt(vec2 q, vec2 w) { vec2 p = q + .55 * vec2(noise(w / 1.6, 141), noise(w / 1.6, 142)) / span; return texture(kinds, vec2(p.x, 1. - p.y)).rgb; }
@@ -74,13 +75,13 @@ export function createClose({ THREE, renderer, crowns, colors }) { // colors: li
         float turn = 1.2 * noise(w / 17., 151) + .7 * noise(w / 5., 152), c = cos(turn), s = sin(turn); vec2 g = vec2(c * w.x + s * w.y, c * w.y - s * w.x); float stand = .5 + .5 * noise(w / 2.8, 153), stem = clamp(.5 + .42 * noise(g / vec2(1.1, .26), 154) + .34 * noise(g / vec2(.55, .17), 155) + .2 * noise(w / .16, 157), 0., 1.);
         // tule spreads from its roots into round stands of a few meters, tallest in the middle, with litter and mud in the gaps; poor spots of the picture have more gaps
         float full = leafy(pic(uv).rgb), clump = noise(w / 4.6, 156) + .55 * noise(w / 1.9, 157) + .22 * noise(w / .7, 159), grown = smoothstep(-.55, .5, clump + .9 * full - .35);
-        float h = 2.7 * grown * (.75 + .25 * stand) * (.72 + .34 * stem) * smoothstep(.5, .75, what.r); if (h < .25) discard; o = vec4(h, .6, h1(ivec2(floor(w / 1.4)), 158), stem); gl_FragDepth = 1. - h / 90.; return; }
+        float h = 2.7 * grown * (.75 + .25 * stand) * (.72 + .34 * stem) * smoothstep(.5, .75, what.r); if (h < .25) discard; o = vec4(h, .6, h1(ivec2(floor(w / 1.4)), 158), stem); gl_FragDepth = 1. - h / 130.; return; }
       // two sizes of plant, each a rounded heap of leaves standing where the picture is leafy at its own spot
       for (int l = 0; l < 2; l++) { float s = l == 0 ? 1.7 : .85; ivec2 c0 = ivec2(floor(w / s));
         for (int j = -1; j < 2; j++) for (int i = -1; i < 2; i++) { ivec2 c = c0 + ivec2(i, j); vec2 m = (vec2(c) + .5 + .8 * (vec2(h1(c, 11 + l), h1(c, 13 + l)) - .5)) * s; vec4 at = pic((m - origin) / span); float leaf = at.a < .9 ? 0. : leafy(at.rgb), r1 = h1(c, 17 + l); // nothing grows on open water
           if (leaf < .3 + .45 * r1) continue; vec2 d = w - m; float a = atan(d.y, d.x), R = s * (.5 + .34 * h1(c, 19 + l)) * (1. + .16 * sin(a * 3. + 6.3 * r1) + .1 * sin(a * 7. + 17. * r1)), e = length(d) / R; if (e >= 1.) continue;
           float h = s * (.45 + .5 * r1) * sqrt(1. - e * e); if (h > best) { best = h; own = h1(c, 23 + l); rel = 1. - e; } } }
-      if (best < .05) discard; o = vec4(best, .5, own, rel); gl_FragDepth = 1. - best / 90.; }`, { base: u.base, kinds: u.kinds, origin: u.origin, span: u.span, dot_: u.dot_ }, { depthTest: true, depthWrite: true });
+      if (best < .05) discard; o = vec4(best, .5, own, rel); gl_FragDepth = 1. - best / 130.; }`, { base: u.base, kinds: u.kinds, origin: u.origin, span: u.span, dot_: u.dot_ }, { depthTest: true, depthWrite: true });
   // 2. how light each spot is: sun through and past the plants, open sky, the turn of the leaves. Leaves and ground are kept apart (light, share, light, share), so their averages stay apart too
   const lightMat = raw(FULL, `uniform sampler2D plants, kinds, rise; uniform vec2 origin, slope; uniform float span, dot_, side, reach; in vec2 uv; out vec4 o; ${NOISE}
     const vec3 SUN = vec3(-.7070, -.4349, .5577); // toward the sun: east, north, up; as in tiles.js

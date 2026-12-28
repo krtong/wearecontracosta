@@ -29,8 +29,8 @@ async function build() {
   const L5 = cat.levels, DEEP = phone ? Math.min(8, cat.deep || L5) : cat.close ? Math.max(cat.deep, 11) : cat.deep || L5, D5 = new Set(cat.d5 || []), D6 = new Set(cat.d6 || []), AT = new Set(cat.atl || []);
   const allow = k => { const [z, x, y] = k.split('/').map(Number); return z > 8 ? allow(`8/${x >> z - 8}/${y >> z - 8}`) && FINEH.has(`h_8_${x >> z - 5}_${y >> z - 5}`) : z > 7 ? Y < FIRSTMAP && sharp(x, y) && allow(`7/${x >> 1}/${y >> 1}`) : z <= L5 || (z === 7 && Y < FIRSTMAP && D6.has(`6/${x >> 1}/${y >> 1}`)) || (z === 6 && D5.has(`5/${x >> 1}/${y >> 1}`)); };
   // sheets of close-up heights (cat.relief.fine), and how many vertices a side the 1500s tiles get: four times the triangles of today's close by, the same farther off, where the picture's own light carries the relief
-  // While only part of the first ground is made with its whole light in the picture, cat.whole lists those tiles; finer tiles go by the 1.25 m sheet they are cut from. No list: all of them.
-  const WHOLE = cat.whole && new Set(cat.whole), whole = (z, x, y) => { if (!WHOLE) return true; const d = Math.max(z - 8, 0); return WHOLE.has(`${z - d}/${x >> d}/${y >> d}`); };
+  // While only part of the first ground is made with its whole light in the picture, cat.whole lists those sheets (8 x 8 tiles each); finer tiles go by the 1.25 m sheet they are cut from. No list: all of them.
+  const WHOLE = cat.whole && new Set(cat.whole), whole = (z, x, y) => { if (!WHOLE) return true; const d = Math.max(z - 8, 0); const k = d + (z > 3 ? 3 : z); return WHOLE.has(`${z - d}/${x >> k}/${y >> k}`); };
   const FINEH = new Set(cat.relief?.fine || []), vertices = z => phone || z < 9 ? NV : z > 10 ? 33 : z > 9 ? 65 : 129; // never finer than the 1.25 m the heights have
   // the level past the photo map's own (1.25 m per dot) has the ground before the first map only, 8x8 tiles to a file
   const sharp = (x, y) => AT.has(`a_8_${x >> 3}_${y >> 3}_${PRE.i}`);
@@ -171,7 +171,9 @@ async function build() {
 
   // Close views add the survey's own ridges, gullies, rocks and plants to that lattice: hist/h_8_* every 1.25 m, hist/h_7_* every
   // 5 m, as the difference from the 10 m heights (a gray picture, finest near zero: v = 127.5 + 127.5 * sign(d) * sqrt(|d| / 40)).
-  const fineSheets = new Map(), GAP = Float32Array.from({ length: 256 }, (_, v) => { const t = (v - 127.5) / 127.5; return Math.abs(t) < .005 ? 0 : Math.sign(t) * t * t * 40; });
+  const fineSheets = new Map(), GAP = Float32Array.from({ length: 256 }, (_, v) => { const t = (v - 127.5) / 127.5; return Math.abs(t) < .005 ? 0 : Math.sign(t) * t * t; });
+  // meters at the ends of a sheet's height scale: 40, or relief.range where trees stand in the heights too (relief.wide lists those sheets; no list: all)
+  const TALLH = cat.relief?.wide && new Set(cat.relief.wide), rangeOf = id => !TALLH || TALLH.has(id) ? cat.relief?.range || 40 : 40;
   function readFine(id) {
     let job = fineSheets.get(id);
     if (job) fineSheets.delete(id);
@@ -195,7 +197,7 @@ async function build() {
     const VN = vertices(z), span = side / space, stride = span / (VN - 1);
     const left = x * span, top = y * span;
     const id = overview ? 'overview' : Math.floor(left / samples) + '_' + Math.floor(top / samples), fid = fineId(z, x, y);
-    const [sheet, fine] = await Promise.all([readSheet(id), fid && readFine(fid)]);
+    const reach = fid && rangeOf(fid), [sheet, fine] = await Promise.all([readSheet(id), fid && readFine(fid)]);
     if (!sheet) return null;
     const { width, height, grid } = sheet;
     const col = 1 + (overview ? left : left % samples);
@@ -205,7 +207,7 @@ async function build() {
       if (!u && !v) return grid[p]; return (grid[p] * (1 - u) + grid[p + (u ? 1 : 0)] * u) * (1 - v) + (grid[p + (v ? width : 0)] * (1 - u) + grid[p + (v ? width : 0) + (u ? 1 : 0)] * u) * v; };
     const gap = side / (VN - 1), fs = z >= 8 ? 1.25 : 5, k = gap / fs, n = 8 << Math.max(0, z - 8), fx = 1 + (x % n) * side / fs, fy = 1 + (y % n) * side / fs;
     // height in meters at a vertex, or part of a step from one
-    const ground = (i, j) => at(col + i * stride, row0 + j * stride) / unitsPerMeter + (fine ? GAP[fine.grid[(fy + j * k) * fine.width + fx + i * k]] : 0);
+    const ground = (i, j) => at(col + i * stride, row0 + j * stride) / unitsPerMeter + (fine ? reach * GAP[fine.grid[(fy + j * k) * fine.width + fx + i * k]] : 0);
     const h = new Float32Array(VN * VN), normal = new Float32Array(3 * VN * VN);
     for (let j = 0; j < VN; j++) for (let i = 0; i < VN; i++) h[j * VN + i] = ground(i, j);
     // Slopes come from the vertices around each one. On the tile's edges, and between the points of the 10 m grid, they come from the

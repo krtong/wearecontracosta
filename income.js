@@ -14,8 +14,9 @@ export async function load() {
   const feats = LINES.flatMap((l, i) => Object.entries(tracts[i].tracts).map(([t, { a }]) => { const city = town[l][t], no = +t.slice(0, 4) + (t.slice(4) === '00' ? '' : '.' + t.slice(4)); return { k: 'tract', set: l, tract: t, city, n: `Tract ${no}${city ? ', ' + city : ''}`, a }; }));
   for (const p of periods) for (const [city, s] of Object.entries(p.shapes || {})) feats.push({ set: p.label, city, n: city, ...(s.p ? { k: 'place', p: s.p, r: 9 } : { k: 'city', a: s.a, drawn: s.y }) });
   const real = (p, v) => round(v[0] * p.x), figure = (f, p) => f.k === 'tract' ? p.tracts[f.tract] : p.cities[f.city];
-  // by year, for the periods that measure the same thing: the tract while its outline stays the same, and the city it is in
-  const chart = (now, name, P, val) => { const pts = P.map(p => [p.label, val(p) ? real(p, val(p)) : null]); return pts.filter(q => q[1] != null).length > 1 ? [{ title: `${name}: median ${now.who} income, ${base} dollars`, pts, at: P.indexOf(now) }] : []; };
+  // by year, for the periods that measure the same thing: the tract while its outline stays the same, and the city it is in.
+  // An "or more" figure is a cap, not a median, so it is left blank: two caps adjusted for inflation would look like a rise or fall that was never measured
+  const chart = (now, name, P, val) => { const pts = P.map(p => [p.label, val(p) && !val(p)[2] ? real(p, val(p)) : null]), capped = P.some(p => val(p)?.[2]); return pts.filter(q => q[1] != null).length > 1 ? [{ title: `${name}: median ${now.who} income, ${base} dollars${capped ? ' (blank: no figure, or only an “or more” one)' : ''}`, pts, at: P.indexOf(now) }] : []; };
   const out = { kinds, feats, years: periods.map(p => p.label), setYear(i) { const p = periods[i]; out.kinds = []; // nothing to turn off: one level at a time
       const shown = feats.filter(f => { f.hide = f.set === (p.lines || p.label) ? 0 : 1; return !f.hide; }), same = periods.filter(q => q.who === p.who);
       out.rows = [[`Median ${p.who} income, ${base} dollars`, 'transparent'], ...BINS.slice().reverse().map(b => [b[2], b[1]]), ...(shown.some(f => !figure(f, p)) ? [['No figure published', NONE]] : [])];

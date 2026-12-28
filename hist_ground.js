@@ -245,7 +245,8 @@ async function build() {
     if (!surface || !pics.some(Boolean)) return null;
     pc.width = pc.height = size; pics.forEach((a, i) => a && pg.drawImage(a.im, jobs[i][0] * 2048 - px, jobs[i][1] * 2048 - py)); const patch = new Uint8Array(pg.getImageData(0, 0, size, size).data.buffer);
     const V = surface.nv, h = surface.height, row = (j, i0) => { let s = 0; for (let i = 0; i < V; i++) s += h[i0 ? j * V + i : i * V + j]; return s / V; }, slope = [(row(V - 1, false) - row(0, false)) / side, (row(0, true) - row(V - 1, true)) / side];
-    return { tex: c.tile({ west, north, side, patch, size, slope, lists: lists.filter(Boolean) }), look: true, ownShade: !!PRE.ownShade, ownLight: !!PRE.ownShade && whole(z, x, y), level: cat.level || 1, ink: inkOf(z, x, y, y0), ...surface }; };
+    const rise = new Float32Array(2 * V * V), M = surface.normal; for (let j = 0, p = 0; j < V; j++) for (let i = 0; i < V; i++) { const q = 3 * ((V - 1 - j) * V + i); rise[p++] = -M[q] / M[q + 1]; rise[p++] = M[q + 2] / M[q + 1]; }
+    return { tex: c.tile({ west, north, side, patch, size, slope, rise, lists: lists.filter(Boolean) }), look: true, ownShade: !!PRE.ownShade, ownLight: !!PRE.ownShade && whole(z, x, y), level: cat.level || 1, ink: inkOf(z, x, y, y0), ...surface }; };
   const paint = async (key, z, x, y) => {
     const y0 = paintYear; if (y0 >= 2024) return null; // NAIP 2024: today's tile as it is
     if (z > 8 && cat.close && y0 < FIRSTMAP) { const t = await closeTile(z, x, y, y0); if (t) return t; }

@@ -12,12 +12,12 @@ struct TopBar: View {
                 }.padding(.horizontal, 9).padding(.vertical, 4).frame(minHeight: 40).panel().accessibilityElement(children: .combine) }
                 Spacer(minLength: 0)
                 Pickers(board: board)
-            }.padding(.leading, 54).padding(.trailing, 6).padding(.top, 2).opacity(board.menu ? 0 : 1).allowsHitTesting(!board.menu)
+            }.padding(.leading, 54).padding(.trailing, 6).padding(.top, 2).opacity(board.menu ? 0 : 1).allowsHitTesting(!board.menu).accessibilityHidden(board.menu)
             if board.picker != nil, !board.menu { PickerList(board: board).padding(.horizontal, 6).padding(.top, 48).padding(.bottom, 64) }
             VStack(alignment: .leading, spacing: 0) {
                 band.padding(.leading, 28).padding(.trailing, 6).padding(.top, 2)
                 if board.menu, let t = board.drop { Hang(at: t == .news ? 54 : 180) { list(t) }.padding(.horizontal, 6).padding(.bottom, 64) }
-            }.mask(alignment: .leading) { Rectangle().padding(.bottom, -2000).scaleEffect(x: board.menu ? 1 : 0, anchor: .leading) }.allowsHitTesting(board.menu)
+            }.mask(alignment: .leading) { Rectangle().padding(.bottom, -2000).scaleEffect(x: board.menu ? 1 : 0, anchor: .leading) }.allowsHitTesting(board.menu).accessibilityHidden(!board.menu)
             Button { board.tapSeal() } label: { Image(uiImage: seal).resizable().frame(width: 44, height: 44).shadow(color: .black.opacity(0.6), radius: 1.5, y: 1) }
                 .buttonStyle(.plain).padding(.leading, 6).accessibilityLabel("Menu, and back to the whole county")
         }.foregroundStyle(Look.text).animation(.easeOut(duration: 0.26), value: board.menu)

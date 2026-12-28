@@ -52,8 +52,8 @@ fragment float4 tileF(Ground in [[stage_in]], texture2d<float> photo [[texture(0
 }
 // Tiles the county line runs through, and tiles or whole maps changing over, which dissolve dot by dot. How much of this dot the tile covers
 static float edge(Ground in, constant TileU& t, texture2d<float> mask) {
-  if (any(in.county < 0) || any(in.county > 1)) return 0; // the outline's picture ends here, and its last dots would run on
   float m = mask.sample(wideS, in.county).r, a = saturate((m - 0.5) / max(fwidth(m), 0.02) + 0.5);
+  if (any(in.county < 0) || any(in.county > 1)) return 0; // the outline's picture ends here, and its last dots would run on
   uint q = (in.uv.x >= 0.5 ? 1 : 0) + (in.uv.y >= 0.5 ? 2 : 0); float2 at = floor(in.pos.xy);
   float dots = fract(52.9829189 * fract(dot(at, float2(0.06711056, 0.00583715)))), maps = fract(52.9829189 * fract(dot(at + 47, float2(0.00583715, 0.06711056))));
   return dots < t.quads[q] || dots >= t.come || maps < t.keep.x || maps >= t.keep.y ? 0 : a;

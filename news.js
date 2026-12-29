@@ -683,7 +683,7 @@ function updatePins(rebuild) {
 drawTrack(); $('#head').style.display = 'none'; addEventListener('resize', drawTrack);
 // redraw the dots whenever the track's width changes (a tab button or the topic picker joining the bar), so none run off the bar
 { let tw0 = track.clientWidth; new ResizeObserver(() => { const tw = track.clientWidth; if (tw && tw !== tw0) { tw0 = tw; drawTrack(); if (sel && $('#head').style.display !== 'none') setHead(sel); } }).observe(track); }
-import('./hist_ground.js?v=16'); // History tab: historic creeks and marshes painted into the terrain, not an overlay
+import('./hist_ground.js?v=17'); // History tab: historic creeks and marshes painted into the terrain, not an overlay
 
 // The seal, top left: pointing at it slides the tabs out (end of this file); a click closes the card, eases the camera back to the overview and resumes the slow spin.
 // Always solid. The class 'moved' says the visitor has moved the map or opened a card, so a tap flies back (see the menu below).
@@ -746,7 +746,7 @@ import('./hist_ground.js?v=16'); // History tab: historic creeks and marshes pai
     const wait = () => (cc && !document.body.classList.contains('intro')) ? setTimeout(go, 400) : setTimeout(wait, 250); wait(); };
   open(); addEventListener('hashchange', open); })();
 // the menu: the tabs slide out of the seal, and most of them have a drop-down (News: topics, History: eras, the others: whatever their menu() lists).
-// With a mouse it opens on pointing and folds away again; on a touch screen a tap on the seal opens it and a tap on a tab opens its drop-down.
+// With a mouse it opens on pointing and folds away two seconds after the pointer leaves; on a touch screen a tap on the seal opens it and a tap on a tab opens its drop-down.
 // When the map first appears it is already open, for GREET ms, so visitors know it exists; using it in that time leaves it to them.
 (() => {
   const GREET = 5000;
@@ -779,7 +779,7 @@ import('./hist_ground.js?v=16'); // History tab: historic creeks and marshes pai
   addEventListener('pointerdown', e => { touch = e.pointerType !== 'mouse'; if (!isOpen()) return;
     if (e.target.closest('#seal, #mode, #navm')) { clearTimeout(timer); greet = 0; } else if (performance.now() >= greet) shut(); else shutDrop(); }, true); // dragging the map right away does not cut the opening showing short
   seal.addEventListener('click', e => { if (!touch || !e.isTrusted) return; const was = isOpen(); was ? shut() : open(); if (!was || !seal.classList.contains('moved')) e.stopImmediatePropagation(); }, true);
-  const later = () => { clearTimeout(timer); timer = setTimeout(() => { if (!row.contains(document.activeElement) || !document.activeElement.matches(':focus-visible')) shut(); }, Math.max(450, greet - performance.now())); };
+  const later = () => { clearTimeout(timer); timer = setTimeout(() => { if (!row.contains(document.activeElement) || !document.activeElement.matches(':focus-visible')) shut(); }, Math.max(2000, greet - performance.now())); };
   for (const el of [seal, row, drop]) { el.addEventListener('pointerenter', e => { if (e.pointerType === 'mouse' && !e.buttons) open(); }); el.addEventListener('pointerleave', e => { if (e.pointerType === 'mouse') later(); }); }
   row.addEventListener('pointerover', e => { const b = e.pointerType === 'mouse' && e.target.closest('button'); if (b) openDrop(keyOf(b)); });
   // keyboard: the seal takes the focus and opens the row; down goes into the drop-down

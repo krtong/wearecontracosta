@@ -67,11 +67,12 @@ async function build() {
     return !(b < f.e0 - pad || a > f.e0 + f.S + pad || d < f.n0 - pad || c > f.n0 + f.S + pad); };
   const tribesOn = y0 => !!window.ccTribeLines && !window.ccRwNoTribes && y0 >= -5000 && y0 <= 1811 && !(window.ccLayers && window.ccLayers.towns === false);
   // tribe borders (Milliken et al. 2009, from news.js), on with the Towns layer switch
-  const tribeMask = (z, x, y, y0) => { if (!tribesOn(y0)) return null; const f = frame(z, x, y), pad = 4 / f.k;
+  const tribeMask = (z, x, y, y0) => { if (!tribesOn(y0)) return null; const f = frame(z, x, y), pad = 10 / f.k;
     mg.setTransform(1, 0, 0, 1, 0, 0); mg.clearRect(0, 0, 256, 256); mg.beginPath(); let any = false;
     for (const ln of window.ccTribeLines) { if (!near(ln, f, pad)) continue; any = true;
       ln.forEach(([a, b], i) => { const px = (a - f.e0) * f.k, py = (b - f.n0) * f.k; i ? mg.lineTo(px, py) : mg.moveTo(px, py); }); }
-    if (!any) return null; mg.lineJoin = mg.lineCap = 'round'; mg.lineWidth = 1.5; mg.strokeStyle = '#fff'; mg.stroke(); return mg.getImageData(0, 0, 256, 256).data; };
+    if (!any) return null; mg.lineJoin = mg.lineCap = 'round'; // a pale line with a dark edge, so it reads on dry grass and on shaded hills alike
+    mg.lineWidth = 8.5; mg.strokeStyle = 'rgba(18,12,6,.62)'; mg.stroke(); mg.lineWidth = 4.6; mg.strokeStyle = '#f0dfb4'; mg.stroke(); return mg.getImageData(0, 0, 256, 256).data; };
   // Use grant order for colors until the first map sheet supplies the names.
   const HUE = [28, 95, 200, 330, 55, 160, 255, 10, 125, 290, 75, 185, 345, 40, 220, 140];
   const WASH = 900; // meters the color reaches in from a rancho's border
@@ -93,7 +94,7 @@ async function build() {
     const n = lines ? 256 : 128, s = 256 / n, out = new Uint8Array(n * n * 4); let any = false;
     for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) { const q = ((n - 1 - r) * n + c) * 4; let R = 0, G = 0, B = 0, A = 0;
       for (let j = 0; j < s; j++) for (let i = 0; i < s; i++) { const k = ((r * s + j) * 256 + c * s + i) * 4; if (!d[k + 3]) continue;
-        const a = d[k + 3] / 255 * (lines ? .9 : .62) / (s * s); A += a; R += a * LIN[lines ? 245 : d[k]]; G += a * LIN[lines ? 236 : d[k + 1]]; B += a * LIN[lines ? 214 : d[k + 2]]; }
+        const a = d[k + 3] / 255 * (lines ? 1 : .62) / (s * s); A += a; R += a * LIN[d[k]]; G += a * LIN[d[k + 1]]; B += a * LIN[d[k + 2]]; }
       if (A) { any = true; out[q] = srgb(R); out[q + 1] = srgb(G); out[q + 2] = srgb(B); out[q + 3] = Math.round(A * 255); } }
     return any ? tex0(out) : null; };
   const eraAt = y0 => { let e = null; for (const l of BASE) if (l.y <= y0) e = l; return e; };

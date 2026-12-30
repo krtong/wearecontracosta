@@ -12,12 +12,12 @@ import { make3d } from './sys3d.js';
 //   t: label on the map when it is not the name, exit: 'in'|'out'|'both' (xp: [x, z], xt: text) = arrow where it crosses the county edge,
 //   id / on: a facility lights up with the area whose id is its `on`; grp: 'x' or ['x', 'y'] = lights up together }
 // Scene: x = UTM10 E - centre, z = centre - N, metres at 1:1.
-const SYS = [['water', 'Water'], ['power', 'Power'], ['fire', 'Fire'], ['police', 'Police'], ['schools', 'Schools'], ['traffic', 'Traffic'], ['income', 'Income'], ['waterquality', 'Water quality'], ['cost', 'Cost of living']];
+const SYS = [['water', 'Water'], ['power', 'Power'], ['fire', 'Fire'], ['police', 'Police'], ['schools', 'Schools'], ['traffic', 'Traffic'], ['roads', 'Road conditions'], ['crime', 'Crime'], ['flood', 'Flooding'], ['income', 'Income'], ['waterquality', 'Water quality'], ['cost', 'Cost of living']];
 // Systems built in 3D: open(id, g) puts them on the map and returns { labels, pick, select, key } (see safety.js). Their stations become feats with no dot.
-const IN3D = { power: () => import('./power3d.js'), water: () => import('./water.js'), fire: () => import('./safety.js'), police: () => import('./safety.js') };
+const IN3D = { power: () => import('./power3d.js'), water: () => import('./water.js'), fire: () => import('./safety.js'), police: () => import('./safety.js'), roads: () => import('./roads.js'), flood: () => import('./flood.js') };
 // Systems that change by year: load() returns what sys/<id>.json would hold, plus years: [label, ...] and setYear(i), which rewrites its feats
 // for that year (hide: 1 = not there that year; series: [{ title, pts: [[label, value or null], ...], at: i }] = a small chart on the card).
-const BYYEAR = { schools: () => import('./schools.js'), traffic: () => import('./traffic.js'), income: () => import('./income.js'), waterquality: () => import('./water_quality.js'), cost: () => import('./cost.js') };
+const BYYEAR = { schools: () => import('./schools.js'), traffic: () => import('./traffic.js'), income: () => import('./income.js'), waterquality: () => import('./water_quality.js'), cost: () => import('./cost.js'), crime: () => import('./crime.js') };
 const css = document.createElement('style'); css.textContent = `
 #syscard { position: fixed; right: 12px; top: 12px; width: 310px; box-sizing: border-box; max-height: calc(100% - 24px); overflow: auto; z-index: 20; display: none;
   font: 13px/1.45 system-ui, -apple-system, Segoe UI, sans-serif; color: #eef0f2; background: rgba(14,16,20,.78); backdrop-filter: blur(10px);
@@ -105,7 +105,7 @@ let keyT = 0;
 function seeKey() {
   if (!key || !D?.rows?.some(r => r[2])) return; const { camera, THREE } = cc, v = new THREE.Vector3(), tints = G ? G.tints() : new Set();
   const seen = (x, z, far) => { v.set(x, ground(x, z) || 0, z); if (v.distanceTo(camera.position) > far) return false; v.project(camera); return v.z < 1 && Math.abs(v.x) < 1 && Math.abs(v.y) < 1; };
-  const s = { tints, near: (k, far = 1e9) => D.feats.some(f => f.k === k && seen(f.p[0], f.p[1], far)), sees: at => at.some(p => seen(p[0], p[1], 1e9)) };
+  const s = { tints, on: k => !off.has(k), near: (k, far = 1e9) => D.feats.some(f => f.k === k && seen(f.p[0], f.p[1], far)), sees: at => at.some(p => seen(p[0], p[1], 1e9)) };
   key.querySelectorAll('.kr').forEach((e, i) => { const w = D.rows[i][2]; if (w) e.hidden = !w(s); });
 }
 
@@ -175,8 +175,8 @@ function frame(t) {
 let down = null;
 addEventListener('pointerdown', e => { down = active && D && e.target.tagName === 'CANVAS' ? [e.clientX, e.clientY, performance.now()] : null; }, true);
 addEventListener('pointerup', e => { if (!down || !active || !D) return; const [x, y, t] = down; down = null; if (Math.hypot(e.clientX - x, e.clientY - y) > 7 || performance.now() - t > 500) return;
-  let best = null, bd = PHONE ? 18 : 12; if (L3) { const h = L3.pick(x, y); if (h) best = D.feats.find(f => f.sid === h.id) || null; for (const p of placed) if (!best && p.t && Math.abs(p.tx - x) < g2.measureText(p.t).width / 2 + 8 && Math.abs(p.ty - 4 - y) < 14) best = p.f; } if (!best) for (const [dx, dy, f] of dots) { const d = Math.hypot(dx - x, dy - y); if (d < Math.max(bd, best ? 0 : rOf(f) + 3)) { bd = d; best = f; } }
-  if (!best) { g2.setTransform(1, 0, 0, 1, 0, 0); g2.lineWidth = PHONE ? 18 : 11; g2.setLineDash([]); let A = Infinity;
+  let best = null, bd = PHONE ? 18 : 12; let spare = null; if (L3) { const h = L3.pick(x, y, PHONE); if (h) { const f = D.feats.find(f => f.sid === h.id) || null; if (h.card) spare = [f, h.card]; else best = f; } for (const p of placed) if (!best && p.t && Math.abs(p.tx - x) < g2.measureText(p.t).width / 2 + 8 && Math.abs(p.ty - 4 - y) < 14) best = p.f; } if (!best) for (const [dx, dy, f] of dots) { const d = Math.hypot(dx - x, dy - y); if (d < Math.max(bd, best ? 0 : rOf(f) + 3)) { bd = d; best = f; } }
+  if (!best && spare) { best = Object.assign(spare[0], spare[1]); } if (!best) { g2.setTransform(1, 0, 0, 1, 0, 0); g2.lineWidth = PHONE ? 18 : 11; g2.setLineDash([]); let A = Infinity;
     for (let i = items.length; i-- && !best;) if (items[i][1].l && g2.isPointInStroke(items[i][0], x, y)) best = items[i][1];
     if (!best) for (const [p, f, B] of items) { const a = (B[2] - B[0]) * (B[3] - B[1]); if (f.a && a < A && g2.isPointInPath(p, x, y, 'evenodd')) { A = a; best = f; } } }
   if (best) pick(best); else if (sel) pick(null); }, true);

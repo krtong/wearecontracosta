@@ -8,7 +8,7 @@ let WXOFF = null;
 // The light on every History map: 2 pm on a clear mid-April day, the sun 51 degrees high from 232 degrees, a little warm, and the
 // blue of the sky. The two add up to exactly 1 in red, green and blue on level ground, so a map's colors show there as they are in its
 // picture; slopes toward the sun come out brighter and a touch warmer, slopes away from it darker and cooler. make_hist_light.py uses the same light.
-const HSUN = 'vec3(-0.7070, 0.5577, 0.4349)', HSUNUP = '0.5577', HSUNC = 'vec3(0.8595, 0.835, 0.7974)', HSKYC = 'vec3(0.1405, 0.165, 0.2026)'; // toward the sun (east, up, south): 34 degrees high from 238 degrees, 3 pm by the sun at the equinox; shares of the light on level ground
+const HSUN = 'vec3(-0.4959, 0.7771, 0.3874)', HSUNC = 'vec3(0.828, 0.798, 0.752)', HSKYC = 'vec3(0.172, 0.202, 0.248)'; // toward the sun (east, up, south); shares of the light on level ground
 export async function setupTiles({ THREE, model, camera, renderer, maskT, shadeT, meta, cx, cy, lite = false, base = 'tiles/', manP = null, maxLevel = 99, bounds = null, paint = null, water = false, allow = null, wx = null, fine = false, filesOf = null, lightT = null }) {
   // water: the History ground, lit as above. lightT: that light on 20 m ground (hist_light.jpg), for tiles too coarse to show the hills' shape
   // paint(key, z, x, y) may supply a texture plus either absolute relief or height offsets.
@@ -95,36 +95,24 @@ export async function setupTiles({ THREE, model, camera, renderer, maskT, shadeT
   // This is that rectangle in county uv, with 330 m of the open water around it for the part-black edge dots of the far levels
   const GAP = `vMaskUv.x < ${((554960 - meta.x0) / W).toFixed(5)} && vMaskUv.y > ${((4205950 - meta.y0) / H).toFixed(5)}`;
 
-  // Trees stand up from the 3D ground where a picture has its own shade (cOwn). The picture looks straight down, so on a crown's steep side one dot would run
-  // down it as a streak. There the dot is read from a spot that shifts with height, and leaf clusters worked out in three dimensions break it up.
-  const LEAFFN = `float lh(vec3 p) { p = fract(p * vec3(0.1031, 0.1030, 0.0973)); p += dot(p, p.yxz + 33.33); return fract((p.x + p.y) * p.z); }
-  float ln(vec3 p) { vec3 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f); vec2 e = vec2(0.0, 1.0); return mix(mix(mix(lh(i), lh(i + e.yxx), f.x), mix(lh(i + e.xyx), lh(i + e.yyx), f.x), f.y), mix(mix(lh(i + e.xxy), lh(i + e.yxy), f.x), mix(lh(i + e.xyy), lh(i + e.yyy), f.x), f.y), f.z); }`;
-  const LEAFFS = `if (cOwn > 0.5) { vec3 dx = dFdx(vWxP), dy = dFdy(vWxP), gn = cross(dx, dy); float steep = 1.0 - smoothstep(0.6, 0.94, abs(gn.y) / max(length(gn), 1e-6)), step1 = max(length(dx), length(dy)); vec3 c0 = diffuseColor.rgb;
-  float leafy = smoothstep(0.97, 1.07, c0.g / max(c0.r, 0.001)) * steep * (1.0 - smoothstep(1.2, 4.0, step1));
-  if (leafy > 0.02) { vec3 p = mod(vWxP, 4096.0); vec2 off = (vec2(ln(p / 1.7), ln(p / 1.7 + 71.0)) - 0.5) * 4.5; vec3 c1 = texture2D(map, vMapUv + vec2(off.x, -off.y) / cSide).rgb; float green = smoothstep(0.98, 1.12, c1.g / max(c1.r, 0.001));
-    float near1 = 1.0 - smoothstep(0.35, 1.1, step1), near2 = 1.0 - smoothstep(0.12, 0.4, step1), tuft = 0.0; vec3 up = vec3(-0.7070, 0.5577, 0.4349);
-    // leaf clusters in two sizes, each lighter toward the sun and darker behind and between
-    if (near1 > 0.0) { float a = ln(p / 1.3 + 13.0), d = ln(p / 3.1 + 43.0); tuft += near1 * ((a - 0.5) * 0.7 + (a - ln((p + up * 0.55) / 1.3 + 13.0)) * 1.5 + (d - ln((p + up * 1.2) / 3.1 + 43.0)) * 1.2); } if (near2 > 0.0) { float b = ln(p / 0.5 + 29.0); tuft += near2 * ((b - 0.5) * 0.7 + (b - ln((p + up * 0.22) / 0.5 + 29.0)) * 1.5); } diffuseColor.rgb = mix(c0, mix(c0, c1, green) * clamp(1.0 + tuft, 0.2, 2.2), leafy); } }`;
   // one material per tile (own photo), sharing the county mask so tiles stop at the county line
-  const makeMat = (tex, shaded, look = 0, ink = null, far = 0, level = 1, own = 0) => { // ink: a picture of map lines and colors laid over the ground, its colors already multiplied by its alpha. far: 1 takes the light from lightT. level: the light on level ground. own: 1 for pictures that hold all their light and shade
+  const makeMat = (tex, shaded, look = 0, ink = null, far = 0, level = 1) => { // ink: a picture of map lines and colors laid over the ground, its colors already multiplied by its alpha. far: 1 takes the light from lightT. level: the light on level ground
     const m = new THREE.MeshStandardMaterial({ map: tex, roughness: 1, metalness: 0, side: THREE.DoubleSide });
     const quad = m.userData.quad = { value: new THREE.Vector4() }; // how much of each quarter finer tiles draw (0 to 1)
     const come = m.userData.come = { value: 1 }; // how far this tile has dissolved in over the coarser one
-    m.userData.side = { value: 1 }; // meters across
     m.onBeforeCompile = sh => {
-      sh.uniforms.cSide = m.userData.side;
-      sh.uniforms.cMask = { value: maskT }; sh.uniforms.cQuad = quad; sh.uniforms.cCome = come; if (water) { sh.uniforms.cLook = { value: look }; sh.uniforms.cFar = { value: far }; sh.uniforms.cLevel = { value: level }; sh.uniforms.cOwn = { value: own }; sh.uniforms.cLight = { value: lightT || shadeT }; } if (ink) sh.uniforms.cInk = { value: ink }; sh.uniforms.cShade = { value: shadeT };
+      sh.uniforms.cMask = { value: maskT }; sh.uniforms.cQuad = quad; sh.uniforms.cCome = come; if (water) { sh.uniforms.cLook = { value: look }; sh.uniforms.cFar = { value: far }; sh.uniforms.cLevel = { value: level }; sh.uniforms.cLight = { value: lightT || shadeT }; } if (ink) sh.uniforms.cInk = { value: ink }; sh.uniforms.cShade = { value: shadeT };
       // Weather tab (weather.js): real sun or moon light, cast shadows of the hills and the clouds' shadows; off elsewhere
       const X0w = wx || WXOFF; sh.uniforms.cWxOn = X0w.on; sh.uniforms.cWxLit = X0w.lit; sh.uniforms.cWxCloud = X0w.cloud; sh.uniforms.cWxBox = X0w.box; sh.uniforms.cWxSun = X0w.dir; sh.uniforms.cWxH = X0w.h; sh.uniforms.cWxK = X0w.k; sh.uniforms.cWxN = X0w.night || WXOFF.night; sh.uniforms.cWxS = X0w.streets || WXOFF.streets; sh.uniforms.cWxSB = X0w.sbox || WXOFF.sbox; sh.uniforms.cWxNk = X0w.nk || WXOFF.nk; sh.uniforms.cRwOn = X0w.rwOn || WXOFF.rwOn; sh.uniforms.cRwR = X0w.rwR || WXOFF.rwR; sh.uniforms.cRwC = X0w.rwC || WXOFF.rwC;
       sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec2 vMaskUv; varying vec3 vWxP;')
         .replace('#include <begin_vertex>', `#include <begin_vertex>\nvWxP = (modelMatrix * vec4(position, 1.0)).xyz; vMaskUv = vec2((position.x + ${cx.toFixed(1)}) / ${W.toFixed(1)}, 1.0 - (position.z + ${cy.toFixed(1)}) / ${H.toFixed(1)});`);
-      sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform sampler2D cMask; uniform vec4 cQuad; uniform float cCome; uniform sampler2D cShade; varying vec2 vMaskUv;\nuniform float cWxOn, cWxH, cWxK, cWxNk, cRwOn, cRwR; uniform vec3 cRwC[32]; uniform sampler2D cWxLit, cWxCloud, cWxN, cWxS; uniform vec4 cWxBox, cWxSB; uniform vec3 cWxSun; varying vec3 vWxP;' + (water ? 'uniform float cLook, cFar, cLevel, cOwn, cSide; uniform sampler2D cLight;\n' + LEAFFN : '') + (ink ? 'uniform sampler2D cInk;' : ''))
+      sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform sampler2D cMask; uniform vec4 cQuad; uniform float cCome; uniform sampler2D cShade; varying vec2 vMaskUv;\nuniform float cWxOn, cWxH, cWxK, cWxNk, cRwOn, cRwR; uniform vec3 cRwC[32]; uniform sampler2D cWxLit, cWxCloud, cWxN, cWxS; uniform vec4 cWxBox, cWxSB; uniform vec3 cWxSun; varying vec3 vWxP;' + (water ? 'uniform float cLook, cFar, cLevel; uniform sampler2D cLight;' : '') + (ink ? 'uniform sampler2D cInk;' : ''))
         .replace('#include <clipping_planes_fragment>', '#include <clipping_planes_fragment>\nif (texture2D(cMask, vMaskUv).r < 0.5) discard;\n{ vec2 qs = step(0.5, vMapUv); float dq = mix(mix(cQuad.z, cQuad.w, qs.x), mix(cQuad.x, cQuad.y, qs.x), qs.y), dn = fract(52.9829189 * fract(dot(floor(gl_FragCoord.xy), vec2(0.06711056, 0.00583715)))); if (dn < dq || dn >= cCome) discard; }')
         // the photo's missing rectangle (black) takes a plain bay-water colour like the photo's nearby water; nothing outside it is changed
         .replace('#include <map_fragment>', '#include <map_fragment>\n' + (water ? 'if (cLook < 0.0 && ' : 'if (') + GAP + ') { float nd = 1.0 - clamp(max(diffuseColor.r, max(diffuseColor.g, diffuseColor.b)) / 0.2, 0.0, 1.0); diffuseColor.rgb += vec3(0.37, 0.5, 0.44) * nd; }\n' /* in History only on today's photo (cLook -1); edge texels, part black, get only the missing part added, so no dark seam */ + (shaded || water ? '' : 'diffuseColor.rgb *= mix(' + SHADE + ', 1.0, cWxOn);') + (water ?
           // picture alpha = water code: bay < 0.75, creek ~0.784, land 1 (glossy water with the sky reflected, as hist_ground.js had it)
           // (so the drawn alpha is the material's opacity, not the picture's: a fading tile of a map change thins out)
-          '\n' + LEAFFS + '\nfloat bay = clamp((0.75 - sampledDiffuseColor.a) * 4.0, 0.0, 1.0); float river = clamp(1.0 - abs(sampledDiffuseColor.a - 0.784) * 8.0, 0.0, 1.0) * (1.0 - bay); diffuseColor.a = opacity;' + (ink ? '\nvec4 ink = texture2D(cInk, vMapUv); diffuseColor.rgb = diffuseColor.rgb * (1.0 - ink.a) + ink.rgb;' : '') :
+          '\nfloat bay = clamp((0.75 - sampledDiffuseColor.a) * 4.0, 0.0, 1.0); float river = clamp(1.0 - abs(sampledDiffuseColor.a - 0.784) * 8.0, 0.0, 1.0) * (1.0 - bay); diffuseColor.a = opacity;' + (ink ? '\nvec4 ink = texture2D(cInk, vMapUv); diffuseColor.rgb = diffuseColor.rgb * (1.0 - ink.a) + ink.rgb;' : '') :
           // History rewind (weather.js): today's map is kept only inside circles around each town's centre that shrink
           // as time runs back, so the old map shows first in the open country and last in the town centres
           '\nif (cRwOn > 0.0) { float rm = 0.0; for (int i = 0; i < 32; i++) { vec3 rc = cRwC[i]; if (rc.z <= 0.0) continue; float rr = cRwR * rc.z; float dd = length(vWxP.xz - rc.xy); rm = max(rm, 1.0 - smoothstep(rr * 0.05, rr * 1.3 + 1.0, dd)); } diffuseColor.a *= mix(1.0, rm, cRwOn); }'))
@@ -148,11 +136,9 @@ export async function setupTiles({ THREE, model, camera, renderer, maskT, shadeT
   float sv = mix(1.0, wl.r * (1.0 - cWxK * cd), cWxOn); reflectedLight.directDiffuse *= sv; reflectedLight.directSpecular *= sv; reflectedLight.indirectDiffuse *= mix(1.0, wl.g, cWxOn);
   if (cWxNk > 0.0) { vec2 nu = (vWxP.xz - cWxBox.xy) / cWxBox.zw; float nl = texture2D(cWxN, nu).r; vec3 pc = diffuseColor.rgb; float lu = dot(pc, vec3(0.3, 0.59, 0.11)), sa = max(pc.r, max(pc.g, pc.b)) - min(pc.r, min(pc.g, pc.b)); vec2 su = (vWxP.xz - cWxSB.xy) / cWxSB.zw; float rm = (su.x < 0.0 || su.x > 1.0 || su.y < 0.0 || su.y > 1.0) ? 0.0 : texture2D(cWxS, su).r; float lit = smoothstep(0.22, 0.6, lu) * (1.0 - smoothstep(0.04, 0.16, sa)) * rm; float lr = fract(sin(dot(floor(vWxP.xz / 90.0), vec2(12.9898, 78.233))) * 43758.5453); /* each 90 m of street has its own photocell level (weather.js lampsOn) */ totalEmissiveRadiance += (vec3(1.0, 0.72, 0.4) * lit * pow(nl, 1.3) * 1.4) * smoothstep(lr * 0.9, lr * 0.9 + 0.1, cWxNk) * cWxOn; } }`;
   // History: its own fixed light in place of the page's, handing over to the Weather light while the rewind runs
-  const HISTFS = `\n{ vec3 hn = inverseTransformDirection(normal, viewMatrix); float hs = max(dot(hn, ${HSUN}), 0.0) / ${HSUNUP}, hk = 0.5 + 0.5 * hn.y;
-  if (cFar > 0.0) { float hl = texture2D(cLight, vMaskUv).r * 1.5; hs = max(hl - 0.165, 0.0) / 0.835; hk = min(hl / 0.165, 1.0); }
-  // Pictures with their own shade (cOwn) hold the whole light, worked out on the 1.25 m survey: the 3D ground, which is coarser, then only says how much of it is warm sun and how much blue sky
-  vec3 hc = ${HSUNC} * hs + ${HSKYC} * hk; if (cOwn > 0.5) hc /= dot(hc, vec3(0.2126, 0.7152, 0.0722));
-  reflectedLight.directDiffuse = mix(diffuseColor.rgb * cLevel * hc, reflectedLight.directDiffuse, cWxOn); reflectedLight.indirectDiffuse *= cWxOn; }`;
+  const HISTFS = `\n{ vec3 hn = inverseTransformDirection(normal, viewMatrix); float hs = max(dot(hn, ${HSUN}), 0.0) / 0.7771, hk = 0.5 + 0.5 * hn.y;
+  if (cFar > 0.0) { float hl = texture2D(cLight, vMaskUv).r * 1.5; hs = max(hl - 0.202, 0.0) / 0.798; hk = min(hl / 0.202, 1.0); }
+  reflectedLight.directDiffuse = mix(diffuseColor.rgb * cLevel * (${HSUNC} * hs + ${HSKYC} * hk), reflectedLight.directDiffuse, cWxOn); reflectedLight.indirectDiffuse *= cWxOn; }`;
   // night: the towns' lights from space (NASA Black Marble, weather.js), switched on from sunset to sunrise; the glow sits on the
   // photo's grey street pixels (bright, unsaturated), only on roads (lights/mask_*.webp: Census TIGER 2024 roads widened by class,
   // Overture Maps building outlines cut out, so roofs, farmland and hills stay dark). a coloured-in look, not a night photo
@@ -160,17 +146,15 @@ export async function setupTiles({ THREE, model, camera, renderer, maskT, shadeT
 
   const pixels = im => { const c = document.createElement('canvas'); c.width = im.width; c.height = im.height; const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(im, 0, 0); const d = g.getImageData(0, 0, im.width, im.height).data; c.width = c.height = 1; if (im.getContext) im.width = im.height = 1; return d; };
 
-  const shapes = new Map(); // texture places and triangles by vertices per side, shared by all tiles with that many
-  // pt.nv: a picture that brings its own heights may bring more of them than the set's tiles have (the 1500s ground does)
-  const NOPAST = [];
+  let UV = null, uvA = null, indexA = null; const NOPAST = [];
   const build = (z, x, y, hIm, img, pt = null) => {
-    const NV = pt?.nv || man.nv, { S, x0, z0 } = box(z, x, y), sp = S / (NV - 1), own = pt?.height || (hIm instanceof Float32Array ? hIm : null), hp = own ? null : pixels(hIm), N = NV * NV, past = !pt?.height && own?.past;
+    const { S, x0, z0 } = box(z, x, y), sp = S / (NV - 1), own = pt?.height || (hIm instanceof Float32Array ? hIm : null), hp = own ? null : pixels(hIm), N = NV * NV, past = !pt?.height && own?.past;
     const shift = !!own && !pt?.height && !!pt?.dz, h = shift ? own.slice() : own || new Float32Array(N); // a copy: other years share the stored heights
     if (hp) for (let i = 0; i < N; i++) h[i] = (hp[i * 4] * 256 + hp[i * 4 + 1]) / 50 - 60 + (pt && pt.dz ? pt.dz[i] : 0);
     if (shift) for (let i = 0; i < N; i++) h[i] += pt.dz[i]; // the old ground, where a year's map changes it
-    const sk = Math.max(4, S / 30), nE = 4 * NV, P = new Float32Array((N + nE) * 3), sh = shapes.get(NV), U = sh ? null : new Float32Array((N + nE) * 2), Nn = new Float32Array((N + nE) * 3);
+    const sk = Math.max(4, S / 30), nE = 4 * NV, P = new Float32Array((N + nE) * 3), U = UV || new Float32Array((N + nE) * 2), Nn = new Float32Array((N + nE) * 3);
     for (let j = 0; j < NV; j++) for (let i = 0; i < NV; i++) {
-      const k = j * NV + i; P[k * 3] = x0 + i * sp; P[k * 3 + 1] = h[k]; P[k * 3 + 2] = z0 + j * sp; if (U) U[k * 2] = (0.5 + 255 * i / (NV - 1)) / 256; if (U) U[k * 2 + 1] = 1 - (0.5 + 255 * j / (NV - 1)) / 256; // texel centres at the edges, so no bleed
+      const k = j * NV + i; P[k * 3] = x0 + i * sp; P[k * 3 + 1] = h[k]; P[k * 3 + 2] = z0 + j * sp; if (!UV) U[k * 2] = (0.5 + 255 * i / (NV - 1)) / 256; if (!UV) U[k * 2 + 1] = 1 - (0.5 + 255 * j / (NV - 1)) / 256; // texel centres at the edges, so no bleed
       if (pt?.normal) continue;
       const hl = h[j * NV + Math.max(i - 1, 0)], hr = h[j * NV + Math.min(i + 1, NV - 1)], hu = h[Math.max(j - 1, 0) * NV + i], hd = h[Math.min(j + 1, NV - 1) * NV + i];
       let dx = (hr - hl) / (sp * ((i > 0) + (i < NV - 1))), dz = (hd - hu) / (sp * ((j > 0) + (j < NV - 1)));
@@ -183,20 +167,20 @@ export async function setupTiles({ THREE, model, camera, renderer, maskT, shadeT
     // skirts: a short wall hanging from each edge hides cracks against neighbours at other levels
     const edge = []; for (let i = 0; i < NV; i++) edge.push(i); for (let j = 0; j < NV; j++) edge.push(j * NV + NV - 1);
     for (let i = NV - 1; i >= 0; i--) edge.push((NV - 1) * NV + i); for (let j = NV - 1; j >= 0; j--) edge.push(j * NV);
-    edge.forEach((k, e) => { const v = N + e; P[v * 3] = P[k * 3]; P[v * 3 + 1] = P[k * 3 + 1] - sk; P[v * 3 + 2] = P[k * 3 + 2]; /* straight down, so it fills any crack against a neighbour at another level */ if (U) { U[v * 2] = U[k * 2]; U[v * 2 + 1] = U[k * 2 + 1]; } Nn.set(Nn.subarray(k * 3, k * 3 + 3), v * 3); });
-    if (U) {
-    const I = new (N + nE > 65535 ? Uint32Array : Uint16Array)((NV - 1) * (NV - 1) * 6 + nE * 6); let t = 0;
+    edge.forEach((k, e) => { const v = N + e; P[v * 3] = P[k * 3]; P[v * 3 + 1] = P[k * 3 + 1] - sk; P[v * 3 + 2] = P[k * 3 + 2]; /* straight down, so it fills any crack against a neighbour at another level */ if (!UV) { U[v * 2] = U[k * 2]; U[v * 2 + 1] = U[k * 2 + 1]; } Nn.set(Nn.subarray(k * 3, k * 3 + 3), v * 3); });
+    if (!UV) { UV = U;
+    const I = new Uint16Array((NV - 1) * (NV - 1) * 6 + nE * 6); let t = 0;
     for (let j = 0; j < NV - 1; j++) for (let i = 0; i < NV - 1; i++) { const a = j * NV + i, b = a + 1, d = a + NV, f = d + 1; I[t++] = a; I[t++] = d; I[t++] = b; I[t++] = b; I[t++] = d; I[t++] = f; } // same winding as the 20 m surface: up normals face front
     for (let e = 0; e < (SKIRT ? nE - 1 : 0); e++) { const a = edge[e], b = edge[e + 1], c = N + e, d = N + e + 1; I[t++] = a; I[t++] = b; I[t++] = c; I[t++] = c; I[t++] = b; I[t++] = d; }
-    shapes.set(NV, { uv: new THREE.BufferAttribute(U, 2), index: new THREE.BufferAttribute(I.subarray(0, t), 1) }); } // the same for every tile, so there is one of each
+    uvA = new THREE.BufferAttribute(U, 2); indexA = new THREE.BufferAttribute(I.subarray(0, t), 1); } // the same for every tile, so there is one of each
     const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.BufferAttribute(P, 3)); g.setAttribute('uv', shapes.get(NV).uv); const N16 = new Int16Array(Nn.length / 3 * 4); for (let i = 0, k = 0; i < Nn.length; i += 3, k += 4) for (let j = 0; j < 3; j++) N16[k + j] = Math.round(Nn[i + j] * 32767); const nA = new THREE.BufferAttribute(N16, 4, true); /* a third less memory than full numbers, and no visible difference */ nA.onUpload(function () { this.array = null; }); g.setAttribute('normal', nA);
-    g.setIndex(shapes.get(NV).index); g.computeBoundingSphere(); g.computeBoundingBox();
+    g.setAttribute('position', new THREE.BufferAttribute(P, 3)); g.setAttribute('uv', uvA); const nA = new THREE.BufferAttribute(Nn, 3); nA.onUpload(function () { this.array = null; }); g.setAttribute('normal', nA);
+    g.setIndex(indexA); g.computeBoundingSphere(); g.computeBoundingBox();
     g.boundingSphere.radius += maxDrop(x0, z0, S);
     let tex; if (pt) tex = pt.tex; else { tex = new THREE.Texture(img); tex.flipY = true; tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 8; tex.needsUpdate = true; }
     tex.onUpdate = () => { const im = tex.image; if (im && im.getContext) im.width = im.height = 1; else if (im && im.data) im.data = null; }; // once on the GPU, drop the CPU copy (memory)
-    const mesh = new THREE.Mesh(g, makeMat(tex, man.shaded || !!pt?.height, pt ? (pt.look ? 1 : 0) : -1, pt?.ink, lightT && sp >= 20 && !pt?.ownShade ? 1 : 0, pt?.paper ? 0.8 : pt?.level || 1, pt?.ownLight ? 1 : 0)); // level: how light a map is shown beside today's photo, the same for every color. white paper gets a little less light, or its sunny slopes could not show brighter // -1: no painted picture, today's photo
-    mesh.material.userData.side.value = S; mesh.userData.earlyRelief = !!pt?.height; mesh.userData.ink = pt?.ink; mesh.userData.nv = NV;
+    const mesh = new THREE.Mesh(g, makeMat(tex, man.shaded || !!pt?.height, pt ? (pt.look ? 1 : 0) : -1, pt?.ink, lightT && sp >= 20 && !pt?.ownShade ? 1 : 0, pt?.paper ? 0.8 : 1)); // white paper gets a little less light, or its sunny slopes could not show brighter // -1: no painted picture, today's photo
+    mesh.userData.earlyRelief = !!pt?.height; mesh.userData.ink = pt?.ink;
     mesh.visible = false;  mesh.matrixAutoUpdate = false; group.add(mesh); return mesh;
   };
 
@@ -369,13 +353,13 @@ export async function setupTiles({ THREE, model, camera, renderer, maskT, shadeT
   // trim: the other map is up, so this one keeps only its far views and the tiles it last showed; the rest are drawn again on return
   const trim = () => { if (active) return; const keep = new Set(shown); for (const [key, c] of cache) { if (c.state === 'loading' || holdS.has(c.mesh) || keep.has(c.mesh) || key[0] < '5') continue;
     if (c.mesh) kill(c.mesh); if (c.next) kill(c.next.mesh); cache.delete(key); } };
-  // rest: once nothing has been asked for in a while, the tiles not seen for longest go. Tiles the present view still asks for stay, or they would be drawn and thrown away over and over
+  // rest: once nothing has been asked for in a while, the tiles not seen for longest go
   let restF = -1, restN = 0;
   const rest = () => { if (!active) for (let i = 0; i < 4 && waiting.length; i++) waiting.shift()(); // tiles still being made when the other map came up finish and let go of their sheets
     if (!active && queue.length && !hold && !window.ccLoading) { for (const k of queue) { const c = cache.get(k); if (c && !c.mesh) cache.delete(k); else if (c) c.re = false; } queue.length = 0; } // the map not shown asks for nothing
     if (inflight || queue.length || waiting.length || hold || outgoing.length || window.ccLoading) { restN = 0; return; }
     if (cache.size !== restF) { restF = cache.size; restN = 0; return; } if (++restN !== 3) return;
-    if (cache.size > RESTKEEP) { const seen = new Set(shown), old = [...cache].filter(([k, c]) => c.mesh && !c.next && c.state === 'ready' && !seen.has(c.mesh) && frame - c.used > 2 && +k.split('/')[0] > 4).sort((a, b) => a[1].used - b[1].used);
+    if (cache.size > RESTKEEP) { const seen = new Set(shown), old = [...cache].filter(([k, c]) => c.mesh && !c.next && c.state === 'ready' && !seen.has(c.mesh) && +k.split('/')[0] > 4).sort((a, b) => a[1].used - b[1].used);
       for (const [k, c] of old.slice(0, cache.size - RESTKEEP)) { kill(c.mesh); cache.delete(k); } restF = cache.size; } };
   setInterval(rest, 2000);
   // Camera clearance over reconstructed hills and former reservoir floors.
@@ -387,7 +371,7 @@ export async function setupTiles({ THREE, model, camera, renderer, maskT, shadeT
       const col = Math.floor(east / side), row = Math.floor(south / side);
       const m = cache.get(level + '/' + col + '/' + row)?.mesh;
       if (!m?.visible || !m.userData.earlyRelief) continue;
-      const NV = m.userData.nv, i = Math.floor((east / side - col) * (NV - 1));
+      const i = Math.floor((east / side - col) * (NV - 1));
       const j = Math.floor((south / side - row) * (NV - 1));
       const p = m.geometry.attributes.position, k = j * NV + i;
       return Math.max(p.getY(k), p.getY(k + 1), p.getY(k + NV), p.getY(k + NV + 1));

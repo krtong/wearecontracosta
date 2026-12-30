@@ -1,6 +1,6 @@
 """Writes hist_light.jpg: how much light each 20 m of ground gets on the old maps (History), from the ground's shape alone.
 
-Light and formula are the ones in tiles.js (HSUN, HSUNC, HSKYC): a sun 34 degrees high from 238 degrees (3 pm by the sun at the equinox)
+Light and formula are the ones in tiles.js (HSUN, HSUNC, HSKYC): a sun 51 degrees high from 232 degrees (2 pm in mid April)
 plus skylight, which hills and gully walls partly hide. Level open ground is 1.0. Gray value = light / 1.5 x 255.
 Ground: the 20 m heights of today's map (tpk_naip/h_3_*_6.webp). Needs numpy and Pillow. Run: python3 make_hist_light.py
 """
@@ -9,8 +9,8 @@ import numpy as np
 from PIL import Image
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
-SUN = np.array([-0.7070, 0.4349, 0.5577])  # east, south, up
-SUN_SHARE, SKY_SHARE = 0.835, 0.165  # of the light on level ground (the green values in tiles.js)
+SUN = np.array([-0.4959, 0.3874, 0.7771])  # east, south, up
+SUN_SHARE, SKY_SHARE = 0.798, 0.202  # of the light on level ground (the green values in tiles.js)
 STEP, N = 20.0, 4096
 
 man = json.load(open(f'{ROOT}/tpk_naip/manifest.json'))
@@ -33,7 +33,7 @@ h = np.where(np.isnan(h), 0, h)  # outside the county: never drawn
 gy, gx = np.gradient(h, STEP)
 up = 1 / np.sqrt(1 + gx**2 + gy**2)
 sun = np.maximum(0, (-gx * SUN[0] - gy * SUN[1] + SUN[2]) * up) / SUN[2]
-# no shadows across the ground here: at 20 m few slopes are over 34 degrees
+# a sun this high throws no shadow across the ground at 20 m: that takes a slope over 51 degrees
 # share of the sky left open: the horizon in 16 directions, out to 640 m
 sky = np.zeros_like(h)
 for a in np.arange(16) * np.pi / 8:

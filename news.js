@@ -673,6 +673,7 @@ function updatePins(rebuild) {
     const own = d === sel && $('#card').classList.contains('show') && (d.shapes || []).some(s => s.kind === 'site' || s.kind === 'venue'); // the outline marks it
     const lf = d === sel ? 1 : life(d), on = !hide && !own && lf > .02 && v.z < 1 && v.z > -1 && Math.abs(v.x) < 1.05 && Math.abs(v.y) < 1.05; e.style.display = on ? '' : 'none'; e.style.opacity = lf;
     if (on) { const px = (v.x + 1) / 2 * w, py = (1 - v.y) / 2 * h; e.style.left = px + 'px'; e.style.top = py + 'px'; if (lf > .3) pb.push([px - 6, py - 6, px + 6, py + 6]); } }
+  if (document.body.classList.contains('ccsys')) return; // systems.js has its own dots there
   window.ccPinBoxes = pb; const sig = pb.map(b => b[0] | 0).join(); if (sig !== window.ccPinSig) { window.ccPinSig = sig; lastKey = ''; } // map names keep clear of the pins (bounds.js, drawRegions)
 }
 (function loop() { requestAnimationFrame(loop);
